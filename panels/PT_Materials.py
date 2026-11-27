@@ -271,10 +271,10 @@ def _effective_kind(tm_props, action_is_update: bool) -> str:
 
 class TM_PT_Materials_Library(ViewPanelMixin, Panel):
     view_id = "materials_v2"
-    view_label = "Materials V2"
+    view_label = "Materials"
     #view_group = "materials"
 
-    bl_label = "Materials V2"
+    bl_label = "Materials"
     bl_idname = "OBJECT_PT_TM_Materials_V2"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
     bl_order = 50
@@ -296,17 +296,19 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "Material Infos"
+        op.title = "Materials Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Here you can configure your materials",
-            "-> Materials need to be created or updated with the addon",
-            "-> Materials can have any name, TM_ or MP_ will be added automatically to differ from other materials",
-            "-> Materials can have optionally a custom physic, if not set, default will be used",
-            "-> Some Materials can be colored (TM2020 only)",
-            "-> Some Materials can have a second physic called 'Gameplay' (TM2020 only)",
-            "-> Materials need to be linked to an existing material created by nadeo",
-            "----> Those materials are pre defined in the NadeoImporerMaterialLib.txt file",
-            "-> Materials can have custom, non game, textures (Maniaplanet only)",
+            "Create materials or update existing ones",
+            "- Materials need to be created or updated here to be exported",
+            "",
+            "Types (TM2020):",
+            "- Linked: a Nadeo game material from the Material Lib (MaterialLib.txt)",
+            "----> optional physic, 'Gameplay' physic and color (some links only)",
+            "- Texture Set: tree model material made of Image assets",
+            "- Custom: own or game textures on a Nadeo shading model",
+            "----> Texture Set and Custom live only in this .blend",
+            "",
+            "TM_ or MP_ is added to the name automatically",
         ) 
 
     def draw_library_shader(self, left, right, tm_props, collection_name: str) -> None:

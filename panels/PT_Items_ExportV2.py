@@ -15,9 +15,9 @@ from ..utils.FunctionsV2      import *
 
 class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
     view_id = "items_export_v2"
-    view_label = "Export Items V2"
+    view_label = "Export Items"
 
-    bl_label   = "Export Items V2"
+    bl_label   = "Export Items"
     bl_idname  = "TM_PT_Items_ExportV2"
     bl_context = "objectmode"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
@@ -41,20 +41,17 @@ class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "Export Infos"
+        op.title = "Export Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Here configure the export settings",
-            "1. Select your game",
-            "2. Select your destination folder (needs to be in Trackmania/Works/Items/<HERE>)",
-            "3. Choose your preferred way of the collection which will be exported",
-            "4. Enable optional features",
-            "----> 'Multi Convert' will convert your exported items all at the same time", 
-            "----> 'Notify' will make a popup in windows which informs you that the convert is finished", 
-            "5. Export your collection(s)",
-            "----> Files for the meshmodeler import can be generated optionally", 
+            "Export and convert your items",
+            "1. Game: Trackmania 2020 or ManiaPlanet",
+            "2. Folder: destination below Work/Items",
+            "3. Limit by: items of the selected or of all visible objects",
+            "4. Type: Prefab (all features) or MeshModeler (mesh only, editable in game)",
+            "5. Export: converts every item found, or only the selected collections",
             "",
-            "Keep in mind, collections are exported, not individual objects",
-            "-> If you want to export objecs only, mark them as _item_",
+            "Collections are exported, not single objects:",
+            "-> each item collection becomes one item",
             "",
             "Embed size = compressed item size + referenced files (textures, Texture.Gbx, ...)",
             "-> per item shown as '<item> +<files> kB', shared files count once in 'Embed all'",
@@ -157,19 +154,21 @@ def draw_export_panel(self:Panel) -> None:
 
     objs = selected_objects if exportActionIsSelected else visible_objects
 
-    #exportable_cols  = get_exportable_collections(objs=objs)# kills performance
-    collection_count = len(objs)
-    enableExportButton = collection_count > 0
+    # counting the exportable collections per redraw kills performance -> name the scope instead of a count
+    enableExportButton = len(objs) > 0
 
-    text = f"Export & Convert Collection{'s' if collection_count > 1 else ''}" if enableExportButton else "No exportable collections found"
+    if enableExportButton:
+        text = "Export & Convert Selected" if exportActionIsSelected else "Export & Convert All Visible"
+    else:
+        text = "Nothing selected" if exportActionIsSelected else "Nothing visible"
     row = layout.row(align=True)
     row.scale_y = 1.5
-    row.enabled = enableExportButton 
+    row.enabled = enableExportButton
     row.alert   = not enableExportButton #red button, 0 selected
     row.operator(TM_OT_Items_ExportV2.bl_idname, text=text, icon=ICON_CONVERT)
 
     row = layout.row(align=True)
-    op = row.operator(TM_OT_Items_ExportV2.bl_idname, text="Export Active Collection", icon=ICON_CONVERT)
+    op = row.operator(TM_OT_Items_ExportV2.bl_idname, text="Export Selected Collections", icon="OUTLINER_COLLECTION")
     op.scope = "COLLECTIONS"
 
 
@@ -480,7 +479,7 @@ class TM_PT_ExportV2_Placement(Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "Placement Configuration Infos"
+        op.title = "Placement Configuration Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
             "Here you can configure the global exported item placement",
             "-> This will only be used if 'Force' is enabled, or the collection has 'Auto' enabled.",
@@ -489,16 +488,16 @@ class TM_PT_ExportV2_Placement(Panel):
             "-> Choose a placement value for X and Y axis in meters",
             "-> Choose a placement value for the Z axis in meters (one block in-game is 32x32x8 meters)",
             "-> 'Ghostmode' will allow you to place it inside/ontop other objects",
-            "-> 'Auto Rotation' will auto rotate your object based on the location (grid X, Y & Z needs to be 0/manget)",
+            "-> 'Auto Rotation' will auto rotate your object based on the location (grid X, Y & Z needs to be 0 or magnet)",
             "",
             "Advanced config",
             "-> You can sync the placement settings for X, Y & Z ",
             "-> Set the placement params for X, Y & Z ",
             "-> Set the placement offset (0 is recommended from docs) ",
             "-> 'Ghostmode' will allow you to place it inside/ontop other objects",
-            "-> 'Auto Rotation' will auto rotate your object based on the location (grid X, Y & Z needs to be 0/manget)",
+            "-> 'Auto Rotation' will auto rotate your object based on the location (grid X, Y & Z needs to be 0 or magnet)",
             "-> 'Not on Item' the item cannot be placed on another item",
-            "-> 'One Axis Rotation' the item can only be roated in the Z axis (! might be wrong)",
+            "-> 'One Axis Rotation' the item can only be rotated around the Z axis (! might be wrong)",
             "-> 'Pivots' are placement variants, aka offsets from the original origin (choose custom positions)",
             "----> If the switch is activated, you need to manually pivot with the Q/A key",
             "----> Snap distance will snap other items to this pivot", 

@@ -13,6 +13,7 @@ from ..operators.OT_Imports import TM_OT_ImportItem
 class TM_PT_Imports(ViewPanelMixin, Panel):
     view_id = "imports"
     view_label = "Imports"
+    view_group = "Map & Tools"
 
     bl_label = "Imports"
     bl_idname = "TM_PT_Imports"

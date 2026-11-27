@@ -18,6 +18,7 @@ from ..utils.Constants import (
 class TM_PT_UIEditorTrails(ViewPanelMixin, bpy.types.Panel):
     view_id = "editor_trails"
     view_label = "Editor Trails"
+    view_group = "Map & Tools"
 
     bl_label   = "Editor Trails"
     bl_idname  = "TM_PT_UIEditorTrails"

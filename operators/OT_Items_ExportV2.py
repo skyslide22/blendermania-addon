@@ -26,6 +26,14 @@ class TM_OT_Items_ExportV2(Operator):
     )
 
     @classmethod
+    def description(cls, context, properties):
+        if properties.scope == "COLLECTIONS":
+            return "Export and convert the collections selected in the Outliner (or the active collection)"
+        if properties.scope == "PANEL":
+            return "Export and convert the items of the objects chosen in 'Limit by'"
+        return cls.bl_description
+
+    @classmethod
     def poll(cls, context):
         if not is_editor_object_mode():
             cls.poll_message_set("Only available in Object Mode")  # Blender 3.0+

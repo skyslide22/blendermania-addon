@@ -30,9 +30,9 @@ from ..ui.drawers.tree_model import draw_tree_model_collection
     
 class TM_PT_ObjectManipulationsV2(ViewPanelMixin, Panel):
     view_id = "object_manipulations_v2"
-    view_label = "ManipulationsV2"
+    view_label = "Manipulations"
 
-    bl_label   = "ManipulationsV2"
+    bl_label   = "Manipulations"
     bl_idname  = "TM_PT_ObjectManipulationsV2"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
     bl_order = 20
@@ -56,37 +56,33 @@ class TM_PT_ObjectManipulationsV2(ViewPanelMixin, Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "Manipulation Infos"
+        op.title = "Manipulations Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Here you can manipulate the behavior of collections and objects",
+            "Set how the selected object and its collections are exported.",
             "",
-            "Collections:",
-            "-> f.e. checkpoint(blue icon) or another waypoint type",
-            "-> 'NICE', <! TODO !> aka NadeoImporterCommunityEdition will allow you to use non official features like gates",
-            "-> 'No Export', the collection will not be exported",
-            "-> Multi-Scale, export in different sizes, child collections optionally too",
-            "-> Use a Item-XML template(add in export panel), those are the placement settings in the editor",
-            "-> Display specific uv layers for the entire collection, or edit them for all",
+            "Item collection (the collection that becomes one item):",
+            "- No Export: the collection is skipped",
+            "- Waypoint type (checkpoint, start, finish, ...), placement, lightmap and scale",
+            "- LODs: distance list, objects pick their LODs with the LOD buttons",
+            "- UV layers: show or edit one UV layer on all meshes of the collection",
+            "",
+            "Collection types (sub collections):",
+            "- Moving Group: animated part, with anchor and translation/rotation animations",
+            "- Container: structure only, no item data",
+            "- Attachments / Attachment: attachment points and options",
+            "- Variant: one full model of an item with variants",
+            "- Tree Model: vegetation tree (texture set materials, propagation)",
             "",
             "Objects:",
-            "-> 'No Export', the object will not be exported, but other objects will!",
-            "-> 'Item', the object can be exported by itself, a collection is not required",
-            "-> 'Icon Dummy', the object will be used for icon only",
-            "-> 'Origin', the object will be the origin of the collection",
-            "----> If none is set, the first object found in the collection will be the origin",
-            "-> waypoint related object",
-            "----> 'Trigger' should be a mesh without materials and uv maps (drive through = checkpoint triggered)",
-            "----> 'Spawnpoint' can be anything, its location and rotation data will be used for respawns",
-            "-> 'Not Visible' will make your object invisible, it will still have a hitbox!",
-            "-> 'Not Collidable' will make your object act like a ghost, no collisions",
-            "-> 'Highpoly' or 'Lowpoly'",
-            "----> Need to be used together on 2 different objects in the collection",
-            "----> Highpoly object will be rendered when you are in front of it",
-            "----> Lowpoly object will be rendered when you are far away, (low quality version of you object)",
-            "-> 'Shade Smooth' will make your object look smooth between angles",
-            "-> 'Shade Flat' will make your object look flat, sharp corners",
-            "-> 'Auto Smooth' will make your object look smooth but limits it to an angle",
-            "-> 'X Y Z' Lock the movement, rotation and scale of your object (only in blender)",
+            "- No Export: only this object is skipped",
+            "- Origin / Pivot / Magnet: helper objects (empty or mesh)",
+            "- Not Visible: invisible, still collides",
+            "- Not Collidable: visible, no collision",
+            "- Trigger Effect / Trigger Waypoint: trigger meshes (gameplay effect or waypoint)",
+            "- No Merge: keep the mesh separate in the item",
+            "- Spawn: location and rotation are used for respawns",
+            "- Override Lightmap Size, shading, transform locks (Blender only)",
+            "- Empties: Particle FX; lights: day/night, color, power, radius",
         )
 
 
@@ -108,7 +104,7 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
         layout.enabled = len(bpy.context.selected_objects) > 0
         
         objs = bpy.context.selected_objects
-        obj_name = objs[0].name if len(objs) > 0 else "Select any object !"
+        obj_name = objs[0].name if len(objs) > 0 else "No object selected"
 
         row = layout.row()
 
@@ -122,8 +118,9 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
         tm_props = get_global_props()
         row = layout.row(align=True)
 
-        obj = bpy.context.object
-        name = obj.name if obj else "None"
+        objs = bpy.context.selected_objects   # same object as the header label and the panel body
+        row.enabled = len(objs) > 0
+        name = objs[0].name if objs else "None"
 
         row.operator("wm.tm_renameobject", text="", icon=ICON_EDIT).obj_name = name       
 
@@ -133,14 +130,19 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
         tm_props        = get_global_props()
 
         current_item_collection      = get_active_item_collection_of_selected_object()
-        current_collection_name = current_item_collection.name if current_item_collection is not None else "Select any object !"
-
         if current_item_collection is None:
+            col = layout.column(align=True)
+            col.scale_y = 0.8
+            if bpy.context.selected_objects:
+                col.label(text="Not part of an exportable item", icon=ICON_INFO)
+                col.label(text="Move it into an item collection", icon="BLANK1")
+            else:
+                col.label(text="Select an object to edit its settings", icon=ICON_INFO)
             return
 
         obj          = None
-        obj_name_raw = "Select any object !"
-        obj_name     = "Select any object !"
+        obj_name_raw = "No object selected"
+        obj_name     = "No object selected"
 
         if bpy.context.selected_objects:
             obj           = bpy.context.selected_objects[0]
@@ -430,7 +432,7 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
         layout.enabled = current_collection is not None
         
 
-        current_collection_name = current_collection.name if current_collection is not None else "Select any object !"
+        current_collection_name = current_collection.name if current_collection is not None else "No item collection"
 
         row = layout.row()
 
@@ -450,7 +452,7 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
         row = layout.row(align=True)
     
         current_collection      = get_active_item_collection()
-        current_collection_name = current_collection.name if current_collection is not None else "Select any object !"
+        current_collection_name = current_collection.name if current_collection is not None else "No item collection"
 
         row.operator("wm.tm_renameobject", text="", icon=ICON_EDIT).col_name = current_collection_name        
         
@@ -462,7 +464,7 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
         tm_props = get_global_props()
 
         
-        current_collection_name = current_collection.name if current_collection is not None else "Select any object !"
+        current_collection_name = current_collection.name if current_collection is not None else "No item collection"
 
         if current_collection is None:
             return
@@ -903,7 +905,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         current_collection      = get_active_group_collection()
         layout.enabled = current_collection is not None
   
-        current_collection_name = current_collection.name if current_collection is not None else "Select any object !"
+        current_collection_name = current_collection.name if current_collection is not None else "No collection"
 
         row = layout.row()
 
@@ -923,7 +925,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         row = layout.row(align=True)
     
         current_collection      = get_active_group_collection()
-        current_collection_name = current_collection.name if current_collection is not None else "Select any object !"
+        current_collection_name = current_collection.name if current_collection is not None else "No collection"
 
         row.operator("wm.tm_renameobject", text="", icon=ICON_EDIT).col_name = current_collection_name        
 
@@ -1181,7 +1183,7 @@ def draw_dangerous_manual_manipulation_material(self, layout):
     right.prop(tm_props, "LI_dangerous_manual_manipulation_mat", text="")
 
     if not mat:
-        layout.label(text="Select/Add a material !")
+        layout.label(text="Select or add a material")
         return
     
     left.separator(factor=0.8)
@@ -1222,11 +1224,11 @@ def draw_dangerous_manual_manipulation_object(self, layout):
     tm_props = get_global_props()
     obj = bpy.context.object
     if not obj:
-        layout.label(text="Select any object !")
+        layout.label(text="No object selected")
         return
     
     if len(bpy.context.selected_objects) > 1:
-        layout.label(text="Select only one object !")
+        layout.label(text="Select only one object")
         return
 
     # object
@@ -1277,7 +1279,7 @@ def draw_dangerous_manual_manipulation_object(self, layout):
     if is_light:
         rrow.prop(obj.data, "night_only", text="Disable in day & sunrise")     
     else:
-        rrow.label(text="Only for lights !")
+        rrow.label(text="Only for lights")
         
 
 def draw_dangerous_manual_manipulation_collection(self, layout):

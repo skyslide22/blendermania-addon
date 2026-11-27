@@ -29,6 +29,7 @@ from ..operators.OT_WikiLink import add_ui_wiki_icon
 class PT_UIMapManipulation(ViewPanelMixin, bpy.types.Panel):
     view_id = "map"
     view_label = "Map"
+    view_group = "Map & Tools"
 
     bl_label   = "Map"
     bl_idname  = "TM_PT_Map_Manipulate"

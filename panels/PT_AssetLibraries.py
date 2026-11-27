@@ -38,6 +38,7 @@ ASSET_LIBRARY_INFO = (
 class TM_PT_AssetLibraries(ViewPanelMixin, Panel):
     view_id = "asset_libraries"
     view_label = "Asset Library"
+    view_group = "Assets"
 
     locals().update(PANEL_CLASS_COMMON_DEFAULT_PROPS)
     bl_label = "Asset Library"

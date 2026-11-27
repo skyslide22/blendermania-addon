@@ -359,7 +359,7 @@ class TM_PT_Settings_Views(Panel):
  
         for group, classes in groups.items():
             box = layout.box()
-            box.label(text=group)
+            box.label(text="Items (Minimal)" if group == "Core" else group)
             col = box.column(align=True)
             for cls in classes:
                 hidden = is_hidden(cls.view_id, context)
@@ -375,7 +375,7 @@ class TM_PT_Settings_Views(Panel):
         # presets
         row = layout.row(align=True)
         row.operator("tm.view_preset", text="All").preset = "ALL"
-        row.operator("tm.view_preset", text="Minimal").preset = "MINIMAL"
+        row.operator("tm.view_preset", text="Minimal (Items only)").preset = "MINIMAL"
         row.operator("tm.view_preset", text="None").preset = "NONE"
  
         # status line so a missing panel never feels like a bug

@@ -18,6 +18,7 @@ from .. import bl_info
 class TM_PT_Textures(ViewPanelMixin, Panel):
     view_id = "textures"
     view_label = "Textures"
+    view_group = "Assets"
 
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
     bl_label = "Textures"
