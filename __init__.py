@@ -35,6 +35,7 @@ bl_info = {
 
 
 from .utils.Constants      import *
+from .utils.Wiki           import NAME_EXTENDED
 from .utils.Descriptions   import *
 from .utils.Dotnet         import *
 from .utils.Functions      import *
@@ -318,6 +319,8 @@ classes = (
 
     TM_PT_Items_IconV2,
     TM_OT_Items_Icon_TestV2,
+    TM_PT_Items_UVmaps_LightMapV2,
+    TM_PT_Items_UVmaps_BaseMaterial_CubeProjectV2,
 
     # uvs
     TM_PT_Items_UVmaps_LightMap,
@@ -487,9 +490,9 @@ def register():
     bpy.types.Material.gameplayId       = StringProperty(       name="GameplayId",          default="")
     bpy.types.Material.useGameplayId    = BoolProperty(         name="Use GameplayId",      default=False)
     bpy.types.Material.useColor         = BoolProperty(         name="Use Color",           default=False)
-    bpy.types.Material.isLibraryMaterial = BoolProperty(        name="Created with materiallib (V2)", default=False)
-    bpy.types.Material.libraryEnvironment = StringProperty(     name="Materiallib collection (V2)", default="")
-    bpy.types.Material.libraryAsset     = StringProperty(       name="TM2020 Material Assets Library material the shader was copied from (V2)", default="")
+    bpy.types.Material.isLibraryMaterial = BoolProperty(        name=f"Created with materiallib ({NAME_EXTENDED})", default=False)
+    bpy.types.Material.libraryEnvironment = StringProperty(     name=f"Materiallib collection ({NAME_EXTENDED})", default="")
+    bpy.types.Material.libraryAsset     = StringProperty(       name=f"TM2020 Material Assets Library material the shader was copied from ({NAME_EXTENDED})", default="")
     bpy.types.Material.model            = EnumProperty(         name="Model",               default="TDSN",    items=getMaterialModelTypes())
     bpy.types.Material.environment      = EnumProperty(         name="Collection",          default="Stadium", items=getMaterialCollectionTypes())#Material."collection" not allowed
     # the size should be 4 (for BSDF) but to keep backward compability we have to keep it with size=3 (we convert it later in the code)

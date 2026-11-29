@@ -58,7 +58,9 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg.Materials = _get_material_configs(all_objs, assets)
     cfg.VegetTrees = _get_veget_tree_configs(collection, all_objs, assets)
     cfg.Lights = _get_light_configs(all_objs, variants)
-    cfg.ParticleFx = _get_particle_fx_configs(item.objects, variants, assets)
+    # fx empties of instanced collections are template entries like their meshes/lights, the converter clones them per instance
+    fx_objs = list(dict.fromkeys(list(item.objects) + get_instanced_particle_fx(item.objects)))
+    cfg.ParticleFx = _get_particle_fx_configs(fx_objs, variants, assets)
     cfg.Meshes = _get_mesh_configs(all_objs, collection, variants)
     cfg.Instances = _get_instance_configs(item.objects, variants)
     cfg.InstanceCollections = _get_instance_collection_configs(item.objects)
@@ -141,7 +143,8 @@ def _apply_plan_lightmap_overrides(meshes: list[MeshConfig], collection: bpy.typ
 # particle fx
 # -----------------------------
 def _get_particle_fx_configs(objs, variants: VariantResolver, assets: dict[str, AssetConfig]) -> list[ParticleFxConfig]:
-    """one entry per particle fx empty of the item (not of instanced collections), placed at the fbx node of the same name.
+    """one entry per particle fx empty, placed at the fbx node of the same name. Empties of instanced collections are
+    templates (listed in InstanceCollections[].ParticleFx), the converter clones them per instance copy.
     Bitmaps of the fx are Bitmap assets of the item, referenced by asset id like the veget tree bitmaps."""
     from ..FX import api as fx_api
 
@@ -194,6 +197,7 @@ def _get_instance_collection_configs(objs) -> list[InstanceCollectionConfig]:
             Meshes=sorted(o.name for o in get_template_objects(col) if o.type == EXPORTABLE_OBJECT_MESH),
             Lights=sorted(o.name for o in get_template_objects(col) if o.type == EXPORTABLE_OBJECT_LIGHT
                           and o.data.type in (LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT)),
+            ParticleFx=sorted(o.name for o in get_template_particle_fx(col)),
             Instances=sorted(o.name for o in col.all_objects if is_collection_instance(o)),
         )
         for col in get_instanced_collections(objs)

@@ -136,16 +136,11 @@ def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: 
             config.Rotations.append(Vec3.from_seq([math.degrees(a) for a in euler]))
 
     identity = Matrix.Identity(4)
-    global _auto_placeholder
-    _auto_placeholder = True
-    try:
-        for col in get_item_attachment_collections(item_collection):
-            add(col, identity, variants.of_collection(col))
-        for inst_col, to_world, inst in _iter_instance_occurrences(item_objects):
-            for col in get_item_attachment_collections(inst_col):
-                add(col, to_world, variants.of_object(inst))
-    finally:
-        _auto_placeholder = False
+    for col in get_item_attachment_collections(item_collection):
+        add(col, identity, variants.of_collection(col))
+    for inst_col, to_world, inst in _iter_instance_occurrences(item_objects):
+        for col in get_item_attachment_collections(inst_col):
+            add(col, to_world, variants.of_object(inst))
 
     return list(configs.values())
 
@@ -154,7 +149,6 @@ def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: 
 # particles
 # -----------------------------
 PLACEHOLDER_OBJECT_PREFIX = "_ignore_placeholder_"
-_auto_placeholder = False
 
 # placeholder kind -> fbx file (None: not available yet). Add new placeholder models here.
 PLACEHOLDER_FILES: dict[str, str | None] = {
@@ -203,7 +197,8 @@ def get_placeholder_object(kind: str) -> bpy.types.Object | None:
     return bpy.data.objects.get(PLACEHOLDER_OBJECT_PREFIX + kind)
 
 def get_particle_placeholder(kind: str = "Spectator") -> bpy.types.Object | None:
-    """placeholder object of the kind (fbx of PLACEHOLDER_FILES), imported once"""
+    """placeholder object of the kind (fbx of PLACEHOLDER_FILES), imported once. Drawn by the viewport overlay at the
+    attachment points (ui/drawers/attachments.py), never used as particle render object."""
     obj = get_placeholder_object(kind)
     if obj is not None:
         return obj
@@ -235,42 +230,39 @@ def get_particle_placeholder(kind: str = "Spectator") -> bpy.types.Object | None
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     obj.name = PLACEHOLDER_OBJECT_PREFIX + kind
 
-    # not linked to any collection: it stays out of the scene/outliner and is only used as particle render object
+    # not linked to any collection: it stays out of the scene/outliner, only the viewport overlay draws it
     obj.select_set(False)
     obj.use_fake_user = True   # unlinked objects are not saved otherwise
     for c in list(obj.users_collection):
         c.objects.unlink(obj)
     return obj
 
-def apply_particle_placeholder(objs, kind: str | None) -> bool:
-    """render the particle systems of the objects as the placeholder object of the kind, unless they already render objects/collections"""
-    if kind is None:
-        return False
+def renders_placeholder(settings) -> bool:
+    """the particle settings render a placeholder object (older addon versions set it as render object)"""
+    inst = settings.instance_object
+    return settings.render_type == 'OBJECT' and inst is not None and inst.name.startswith(PLACEHOLDER_OBJECT_PREFIX)
+
+def release_particle_placeholders(objs) -> bool:
+    """undo the placeholder render object older addon versions set on particle systems. Blender's object instancing
+    shows the placeholder too small (particle size) and turned (hair: Y along the strand), so the placeholders are
+    drawn by the viewport overlay instead."""
     changed = False
-    placeholder = None
     for obj in objs:
         for psys in obj.particle_systems:
             settings = psys.settings
-            if settings.render_type == 'COLLECTION' or (settings.render_type == 'OBJECT' and settings.instance_object is not None):
-                continue
-            if placeholder is None:
-                placeholder = get_particle_placeholder(kind)
-                if placeholder is None:
-                    return False
-            settings.render_type = 'OBJECT'
-            settings.instance_object = placeholder
-            changed = True
-    if changed:
-        bpy.context.view_layer.update()
+            if renders_placeholder(settings):
+                settings.instance_object = None
+                settings.render_type = 'PATH' if settings.type == 'HAIR' else 'HALO'   # Blender defaults
+                changed = True
     return changed
 
 def _particle_instance_matrices(obj_eval: bpy.types.Object, psys, depsgraph) -> list[Matrix] | None:
     """
-    World matrices of the objects Blender instances for this particle system (render as Object/Collection). They include
-    everything of the Rotation panel (global Z, randomize, phase, ...), which hair/emitter data does not expose.
-    None if the system does not instance objects.
+    World matrices of the objects Blender instances for this particle system (render as Object/Collection of the
+    user's own choice). They include everything of the Rotation panel (global Z, randomize, phase, ...), which
+    hair/emitter data does not expose. None if the system does not instance objects or only renders a placeholder.
     """
-    if psys.settings.render_type not in ('OBJECT', 'COLLECTION'):
+    if psys.settings.render_type not in ('OBJECT', 'COLLECTION') or renders_placeholder(psys.settings):
         return None
     matrices = [inst.matrix_world.copy() for inst in depsgraph.object_instances
                 if inst.is_instance
@@ -309,8 +301,6 @@ def _particles_source(col: bpy.types.Collection) -> list[Matrix]:
     objs = [o for o in col.objects if o.particle_systems and not getattr(o, ObjectProp.IGNORE, False)]
     if not objs:
         return []
-    if _auto_placeholder:   # only while exporting; never while drawing (no data changes/imports allowed there)
-        apply_particle_placeholder(objs, get_attachment_placeholder_kind(getattr(col, CollectionProp.ATTACHMENT, None)))
     depsgraph = bpy.context.evaluated_depsgraph_get()
     matrices: list[Matrix] = []
     for obj in sorted(objs, key=lambda o: o.name):

@@ -2,6 +2,7 @@ import os
 import json
 
 from .. import bl_info
+from .WikiPages import WIKI_URL, WIKI_TOPICS
 
 MIN_BLENDER_VERSION = bl_info["blender"]
 
@@ -181,7 +182,7 @@ MAP_VOLUME_NODES_CUBE_NODE_NAME = "Volume Cube"
 MAP_VOLUME_NODES_SETPOSITION_NODE_NAME = "Set Cube Position"
 
 MAX_EMBED_SIZE_MANIAPLANET = 1024 # kB
-MAX_EMBED_SIZE_TRACKMANIA2020 = 4096 # kB
+MAX_EMBED_SIZE_TRACKMANIA2020 = 7 * 1024 # kB: known limit of TM2020 servers (7 MB); no limit known for maps played offline
 
 # used for visibility/selection
 ALL_OBJECTS             = "__ALL__"
@@ -222,7 +223,7 @@ if not os.path.isfile(PATH_DEFAULT_SETTINGS_JSON) and os.path.isfile(_PATH_LEGAC
 
 # Links
 URL_BLENDER_DOWNLOAD = "https://www.blender.org/download/"
-URL_DOCUMENTATION    = "https://github.com/skyslide22/blendermania-addon/wiki/01.-Install-&-Configuration"
+URL_DOCUMENTATION    = f"{WIKI_URL}/Home"  # workflow-specific pages: utils/Wiki.wiki_url(topic)
 URL_BUG_REPORT       = "https://github.com/skyslide22/blendermania-addon"
 URL_DISCORD          = "https://discord.gg/s3WgRBCbG5"
 URL_GITHUB           = "https://github.com/skyslide22/blendermania-addon"
@@ -232,7 +233,7 @@ URL_REGEX            = "https://regex101.com/"
 # maps with custom items/textures need them embedded (the editor embeds only the item gbx, not the files it uses)
 URL_EMBED_ITEMS      = "https://github.com/AchimBunke/EmbedItems/releases"
 
-URL_WORKAROUND_PHYSICID = "https://github.com/skyslide22/blendermania-addon/wiki/06.-Converting-Troubleshooting#physicid-workaround-for-customxxx-materials"
+URL_WORKAROUND_PHYSICID = f"{WIKI_URL}/{WIKI_TOPICS['troubleshooting']['classic']}#physicid-workaround-for-custommodxxx-materials"
 
 # dotnet addon name and version
 BLENDERMANIA_DOTNET = "Blendermania_Dotnet_v1.0.0"

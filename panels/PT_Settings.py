@@ -9,6 +9,7 @@ from .PT_DownloadProgress import render_donwload_progress_bar
 from ..utils.Functions      import *
 from ..utils.Dotnet         import *
 from ..utils.Constants      import *
+from ..utils.Wiki           import NAME_CLASSIC, NAME_EXTENDED, CONVERTER_CLASSIC, EXTENDED, support_status, wiki_url
 from .. import bl_info
 
 
@@ -105,7 +106,7 @@ class TM_PT_Settings(Panel):
         row = col.row(align=True)
         row.operator("view3d.tm_open_url", text="",icon_value=get_addon_icon("GITHUB")).url = URL_GITHUB
         row.operator("view3d.tm_open_url", text="",icon_value=get_addon_icon("DISCORD")).url = URL_DISCORD
-        row.operator("view3d.tm_open_url", text="Open Wiki").url = URL_DOCUMENTATION
+        row.operator("view3d.tm_open_url", text="Open Wiki").url = wiki_url("start")
         
         col = box.column(align=True)
         row = col.row(align=True)
@@ -135,7 +136,12 @@ class TM_PT_Settings(Panel):
 
         row = layout.row(align=True)
         row.enabled = True if not tm_props.CB_converting else False
-        row.prop(tm_props, "CB_blendermaniaV2", text="Blendermania V2")
+        row.prop(tm_props, "CB_legacyWorkflow", text=f"{NAME_CLASSIC} ({CONVERTER_CLASSIC})")
+
+        if tm_props.CB_blendermaniaV2 and is_game_maniaplanet() and support_status(EXTENDED, "maniaplanet") in ("untested", "unsupported"):
+            col = layout.column(align=True)
+            col.label(text=f"{NAME_EXTENDED} is {support_status(EXTENDED, 'maniaplanet')} for Maniaplanet,", icon=ICON_ERROR)
+            col.label(text=f"{NAME_CLASSIC} is recommended (check {NAME_CLASSIC})", icon=ICON_BLANK)
 
         nadeoini_invalid = draw_nadeoini_required_message(self)
         if nadeoini_invalid:
@@ -186,7 +192,7 @@ class TM_PT_Settings_BlenderRelated(Panel):
 
 class TM_PT_Settings_NadeoImporter(Panel):
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
-    bl_label = "NadeoImporter"
+    bl_label = CONVERTER_CLASSIC
     bl_idname = "TM_PT_Settings_NadeoImporter"
     bl_parent_id = "TM_PT_Settings"
     
@@ -203,9 +209,9 @@ class TM_PT_Settings_NadeoImporter(Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "NadeoImporter Infos"
+        op.title = f"{CONVERTER_CLASSIC} Infos"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Configure the NadeoImporter",
+            f"Configure the {CONVERTER_CLASSIC} (NadeoImporter.exe, used by {NAME_CLASSIC})",
             "-> The NadeoImporter is a program by Nadeo which will convert",
             "-> the exported FBX files to the game format GBX, this addon only",
             "-> prepares the necessesary things for this program",

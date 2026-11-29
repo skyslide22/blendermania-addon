@@ -233,7 +233,7 @@ class TM_OT_Items_Attachment_LoadPreset(Operator):
 class TM_OT_Items_Attachment_HidePlaceholder(Operator):
     bl_idname = "view3d.tm_attachment_hide_placeholder"
     bl_label = "Hide Placeholder"
-    bl_description = "Hide the placeholder models of this attachment (viewport preview and particle render objects)"
+    bl_description = "Hide the placeholder models of this attachment (viewport preview)"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -241,15 +241,9 @@ class TM_OT_Items_Attachment_HidePlaceholder(Operator):
         if col is None:
             self.report({'ERROR'}, "No attachment collection in context")
             return {'CANCELLED'}
-        from ..utils.Attachments import PLACEHOLDER_OBJECT_PREFIX
+        from ..utils.Attachments import release_particle_placeholders
         col["tm_placeholder_hidden"] = True
-        for obj in col.objects:
-            for psys in obj.particle_systems:
-                settings = psys.settings
-                inst = settings.instance_object
-                if settings.render_type == 'OBJECT' and inst is not None and inst.name.startswith(PLACEHOLDER_OBJECT_PREFIX):
-                    settings.instance_object = None
-                    settings.render_type = 'NONE'
+        release_particle_placeholders(col.objects)   # render object set by older addon versions
         for area in context.screen.areas:
             area.tag_redraw()
         return {'FINISHED'}
@@ -266,7 +260,7 @@ class TM_OT_Items_Attachment_ParticlePlaceholder(Operator):
         if col is None:
             self.report({'ERROR'}, "No attachment collection in context")
             return {'CANCELLED'}
-        from ..utils.Attachments import apply_particle_placeholder, get_particle_placeholder, get_attachment_placeholder_kind
+        from ..utils.Attachments import release_particle_placeholders, get_particle_placeholder, get_attachment_placeholder_kind
         from ..utils.FunctionsV2 import is_attachment_collection
         # create the placeholders of all attachments of the scene (the viewport preview of empties needs them)
         for c in [col, *context.scene.collection.children_recursive]:
@@ -277,7 +271,9 @@ class TM_OT_Items_Attachment_ParticlePlaceholder(Operator):
         kind = get_attachment_placeholder_kind(getattr(col, CollectionProp.ATTACHMENT, None))
         if kind is None:
             self.report({'INFO'}, "No placeholder model for this attachment type")
-        apply_particle_placeholder([o for o in col.objects if o.particle_systems], kind)
+        # drawn by the viewport overlay at the attachment points (real size, same rotation as exported);
+        # older addon versions rendered the particles as the placeholder object: undo that
+        release_particle_placeholders(col.objects)
         col["tm_placeholder_hidden"] = False
         for area in context.screen.areas:
             area.tag_redraw()

@@ -471,10 +471,11 @@ class InstanceConfig:
 class InstanceCollectionConfig:
     # content of an instanced collection, defined once no matter how often it is instanced.
     # all entries are original object names: Meshes -> ItemConfig.Meshes, Lights -> ItemConfig.Lights,
-    # Instances -> ItemConfig.Instances (nested instancing empties)
+    # ParticleFx -> ItemConfig.ParticleFx, Instances -> ItemConfig.Instances (nested instancing empties)
     Name: str = ""
     Meshes: list[str] = field(default_factory=list)
     Lights: list[str] = field(default_factory=list)
+    ParticleFx: list[str] = field(default_factory=list)
     Instances: list[str] = field(default_factory=list)
 
 
@@ -883,7 +884,7 @@ def get_placement_config_from_properties(placement_props: PlacementProperties) -
     placement.SwitchPivotManually = bool(placement_props.CB_pivotSwitch)
     placement.GridSnapHOffset = float(placement_props.NU_gridXoffset)
     placement.GridSnapVOffset = float(placement_props.NU_gridYoffset)
-    placement.FlyVOffset = float(placement_props.NU_leviXoffset)
+    placement.FlyVOffset = float(placement_props.NU_leviYoffset)   # vertical levitation offset (↕), not the horizontal one
     placement.PivotSnapDistance = float(placement_props.NU_pivotSnapDis)
     placement.CubeSize = float(placement_props.NU_cubeSize)
     placement.CubeCenter = Vec3.from_seq(placement_props.PT_cubeCenter)

@@ -40,10 +40,10 @@ def unregister_attachment_callbacks():
         _draw_handle = None
 
 
-# viewport preview of the placeholder models (original material colors) at the empties of every attachment,
-# nothing is added to the scene/item. Which model is shown depends on the attachment (see PLACEHOLDER_RULES).
-# Particle points already show the placeholder as particle render object. Needs the placeholder objects to exist
-# (created by the "Show Placeholder" button or the export).
+# viewport preview of the placeholder models (original material colors) at the attachment points of every attachment
+# (empties and particles, the same matrices the export writes, at real size), nothing is added to the scene/item.
+# Which model is shown depends on the attachment (see PLACEHOLDER_RULES). Needs the placeholder objects to exist
+# (created by the "Show Placeholder" button).
 _draw_handle = None
 _batch_cache: dict = {}
 _LIGHT_DIR = np.array([0.35, 0.45, 0.82], dtype=np.float32) / np.linalg.norm([0.35, 0.45, 0.82])
@@ -145,14 +145,14 @@ def _get_placeholder_batch(mesh):
     return batch
 
 def _draw_attachment_placeholders():
-    # placeholder kind -> world matrices of the empties of all attachments showing it
+    # placeholder kind -> world matrices of the attachment points of all attachments showing it
     by_kind: dict[str, list] = {}
     for c in bpy.context.scene.collection.children_recursive:
         if not is_attachment_collection(c) or c.hide_viewport or is_collection_ignored(c) or c.get("tm_placeholder_hidden"):
             continue
         kind = get_attachment_placeholder_kind(getattr(c, CollectionProp.ATTACHMENT, None))
-        if kind:
-            by_kind.setdefault(kind, []).extend(_empties_source(c))
+        if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholder"
+            by_kind.setdefault(kind, []).extend(get_attachment_locators(c))
     if not by_kind:
         return
 

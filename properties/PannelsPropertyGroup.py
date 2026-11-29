@@ -11,6 +11,7 @@ from ..utils.Descriptions   import *
 from .Functions             import *
 from .MapObjectProperties   import *
 from ..utils.Animations import *
+from ..utils.Wiki import NAME_CLASSIC, NAME_EXTENDED, CONVERTER_CLASSIC, CONVERTER_EXTENDED
 
 
 
@@ -109,7 +110,12 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     LI_blenderClipStart         : EnumProperty(items=getClipStartSizes(),    default=1, update=apply_custom_blender_clip_start_end)
     LI_blenderClipEnd           : EnumProperty(items=getClipEndSizes(),      default=1, update=apply_custom_blender_clip_start_end)
 
-    CB_blendermaniaV2           : BoolProperty(  name="Blendermania V2", default=True, description="On: new export pipeline and UI (variants, tree models, particle FX, assets, attachments). Off: the legacy V1 workflow, unchanged", update=lambda s, c: disable_animation_preview())
+    # stored flag (kept for saved files): True = Standard workflow, False = Legacy
+    CB_blendermaniaV2           : BoolProperty(  name=NAME_EXTENDED, default=True, description=f"On: {NAME_EXTENDED} ({CONVERTER_EXTENDED}). Off: {NAME_CLASSIC} ({CONVERTER_CLASSIC})", update=lambda s, c: disable_animation_preview())
+    # the checkbox shown in Settings, inverse view of CB_blendermaniaV2
+    CB_legacyWorkflow           : BoolProperty(  name=NAME_CLASSIC, description=f"On: {NAME_CLASSIC}, the original workflow that exports with the {CONVERTER_CLASSIC} (Nadeo's NadeoImporter.exe), UI unchanged. Off (default): {NAME_EXTENDED}, exports with the {CONVERTER_EXTENDED} (variants, tree models, particle FX, assets, attachments)",
+                                                 get=lambda s: not s.CB_blendermaniaV2,
+                                                 set=lambda s, v: setattr(s, "CB_blendermaniaV2", not v))
 
 
     # textures

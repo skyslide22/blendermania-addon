@@ -23,6 +23,7 @@ from ..utils.Functions import (
 )
 from ..utils.Constants import * 
 from ..operators.OT_WikiLink import add_ui_wiki_icon
+from ..utils.Wiki import wiki_url
 
 
 
@@ -56,7 +57,7 @@ class PT_UIMapManipulation(ViewPanelMixin, bpy.types.Panel):
         
         op = layout.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.title = "Export Infos"
-        op.link = "https://github.com/skyslide22/blendermania-addon/wiki/08.-Map-export"
+        op.link = wiki_url("map_export")
 
     def draw(self, context):
         layout = self.layout

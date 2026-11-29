@@ -228,9 +228,11 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
         _fix_uv_layers_name(list(objs) + template_objs)
 
 
-        if overwrite_lightmaps: 
+        # plan_only (Analyze Lightmap Groups) must not change the model: the analysis is there to inspect
+        # the current (often hand-made) uvs, regenerating them would replace exactly those
+        if overwrite_lightmaps and not plan_only:
             generate_lightmap(coll, use_lightmap_overlapping_check)
-        if overwrite_basematerials: 
+        if overwrite_basematerials and not plan_only:
             generate_base_material_cube_projection(coll)
 
         # tm2020 socket fix

@@ -476,6 +476,20 @@ def get_instanced_moving_groups(cols: list[bpy.types.Collection]) -> list[bpy.ty
         walk(col)
     return list(groups.values())
 
+def get_template_particle_fx(col: bpy.types.Collection) -> list[bpy.types.Object]:
+    """particle fx empties of an instanced collection (own sub collections included, nested instances excluded)"""
+    return [o for o in col.all_objects
+            if is_particle_fx_node(o)
+            and not any(is_helper_collection(c) for c in o.users_collection)]
+
+def get_instanced_particle_fx(objs) -> list[bpy.types.Object]:
+    """all particle fx empties living in collections instanced by objs (recursive), unique"""
+    result: dict[str, bpy.types.Object] = {}
+    for col in get_instanced_collections(objs):
+        for o in get_template_particle_fx(col):
+            result.setdefault(o.name, o)
+    return list(result.values())
+
 def get_instanced_template_objects(objs) -> list[bpy.types.Object]:
     """all meshes/lights living in collections instanced by objs (recursive), unique"""
     result: dict[str, bpy.types.Object] = {}

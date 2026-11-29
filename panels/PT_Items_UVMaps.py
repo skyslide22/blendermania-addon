@@ -6,18 +6,9 @@ from ..properties.Functions import is_convert_panel_active
 
 from ..utils.Functions import *
 
-class TM_PT_Items_UVmaps_LightMap(Panel):
-    # region bl_
-    """Creates a Panel in the Object properties window"""
-    bl_category = 'ManiaPlanetAddon'
-    bl_label = ""
-    bl_idname = "TM_PT_Items_UVMaps_LightMap"
-    bl_parent_id = "TM_PT_Items_Export"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_context = "objectmode"
-    # endregion
-    
+class _LightMapUVPanel:
+    """drawing of the lightmap uv generation settings, shared by the Legacy and the Standard export panel"""
+
     @classmethod
     def poll(cls, context):
         return not is_convert_panel_active()
@@ -52,7 +43,10 @@ class TM_PT_Items_UVmaps_LightMap(Panel):
             "-> The lightmap is used to calculate the shadows of your object",
             "----> Think of a 32x32 pixel image, your uv map(lightmap) will be used for this texture", 
             "-> The lightmap should NOT have overlapping islands",
-            "-> The lightmap is shared between all objects in a collection, as all objects were one object!",
+            ("-> The lightmap is shared by all meshes of a mesh group (Manipulations > Lightmap Configuration > Analyze)"
+             if tm_props.CB_blendermaniaV2 else
+             "-> The lightmap is shared between all objects in a collection, as all objects were one object!"),
+            "-> Generated on every export while this is enabled: turn it off to keep a hand-made lightmap",
             "-> Best to make your own lightmap",
             "----> Use 'Mark Seam' (CTRL + E) and then (U) > Unwrap", 
             "----> 'Smart UV Project' (U) is OK, check the addon wiki for more info" , 
@@ -116,15 +110,9 @@ class TM_PT_Items_UVmaps_LightMap(Panel):
         layout.separator(factor=UI_SPACER_FACTOR)
 
 
-class TM_PT_Items_UVmaps_BaseMaterial_CubeProject(Panel):
-    # region bl_
-    """Creates a Panel in the Object properties window"""
-    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
-    bl_label = ""
-    bl_idname = "TM_PT_Items_UVMaps_BaseMaterial_CubeProject"
-    bl_parent_id = "TM_PT_Items_Export"
-    # endregion
-    
+class _BaseMaterialUVPanel:
+    """drawing of the basematerial cube projection settings, shared by the Legacy and the Standard export panel"""
+
     @classmethod
     def poll(cls, context):
         return not is_convert_panel_active()
@@ -192,3 +180,42 @@ class TM_PT_Items_UVmaps_BaseMaterial_CubeProject(Panel):
             row.prop(tm_props, "NU_uv_cubeProjectSize")
                     
         layout.separator(factor=UI_SPACER_FACTOR)
+
+
+# Legacy export panel
+class TM_PT_Items_UVmaps_LightMap(_LightMapUVPanel, Panel):
+    # region bl_
+    """Creates a Panel in the Object properties window"""
+    bl_category = 'ManiaPlanetAddon'
+    bl_label = ""
+    bl_idname = "TM_PT_Items_UVMaps_LightMap"
+    bl_parent_id = "TM_PT_Items_Export"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_context = "objectmode"
+    # endregion
+
+
+class TM_PT_Items_UVmaps_BaseMaterial_CubeProject(_BaseMaterialUVPanel, Panel):
+    # region bl_
+    """Creates a Panel in the Object properties window"""
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = ""
+    bl_idname = "TM_PT_Items_UVMaps_BaseMaterial_CubeProject"
+    bl_parent_id = "TM_PT_Items_Export"
+    # endregion
+
+
+# Standard export panel: the export reads the same settings (ItemsExportV2.export_collections)
+class TM_PT_Items_UVmaps_LightMapV2(_LightMapUVPanel, Panel):
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = ""
+    bl_idname = "TM_PT_Items_UVMaps_LightMapV2"
+    bl_parent_id = "TM_PT_Items_ExportV2"
+
+
+class TM_PT_Items_UVmaps_BaseMaterial_CubeProjectV2(_BaseMaterialUVPanel, Panel):
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = ""
+    bl_idname = "TM_PT_Items_UVMaps_BaseMaterial_CubeProjectV2"
+    bl_parent_id = "TM_PT_Items_ExportV2"

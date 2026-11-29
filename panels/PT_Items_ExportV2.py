@@ -12,6 +12,8 @@ from ..operators.OT_Items_ExportV2 import TM_OT_Items_ExportV2
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 
 from ..utils.FunctionsV2      import *
+from ..utils.Wiki             import CONVERTER_EXTENDED
+from ..properties.Functions   import is_convert_panel_active
 
 class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
     view_id = "items_export_v2"
@@ -43,7 +45,7 @@ class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
         op.link = ""
         op.title = "Export Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Export and convert your items",
+            f"Export and convert your items with the {CONVERTER_EXTENDED}",
             "1. Game: Trackmania 2020 or ManiaPlanet",
             "2. Folder: destination below Work/Items",
             "3. Limit by: items of the selected or of all visible objects",
@@ -56,9 +58,10 @@ class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
             "Embed size = compressed item size + referenced files (textures, Texture.Gbx, ...)",
             "-> per item shown as '<item> +<files> kB', shared files count once in 'Embed all'",
             "-> game files (Nadeo materials) are not embedded and not counted",
-            "The total map maximums embed size are:",
-            f"-> {MAX_EMBED_SIZE_TRACKMANIA2020} kilobytes for trackmania2020",
-            f"-> {MAX_EMBED_SIZE_MANIAPLANET} kilobytes for maniaplanet",
+            "Known embed size limits of a map:",
+            f"-> Trackmania 2020: {MAX_EMBED_SIZE_TRACKMANIA2020} kilobytes (7 MB) on servers,",
+            "----> no limit known for maps played offline",
+            f"-> Maniaplanet: {MAX_EMBED_SIZE_MANIAPLANET} kilobytes",
             "",
             "Items using custom textures (own assets, default assets, Material Library):",
             "-> the editor embeds only the item, not the files it uses",
@@ -322,7 +325,8 @@ def draw_convert_panel(self:Panel) -> None:
     row.scale_y = .7
     row.alert = embed_space > MAX_EMBED_SIZE
     row.label(text="Embed all:")
-    row.label(text=f"{embed_space} kB ({embed_space_in_percent}%)")
+    limit_name = "of server limit" if is_game_trackmania2020() else "of limit"   # TM2020: 7 MB is the known server limit
+    row.label(text=f"{embed_space} kB ({embed_space_in_percent}% {limit_name})")
     if shared_refs:
         row = box.row()
         row.scale_y = .7
@@ -458,10 +462,10 @@ class TM_PT_ExportV2_Placement(Panel):
     bl_parent_id = "TM_PT_Items_ExportV2"
     # endregion
 
-    # @classmethod
-    # def poll(cls, context):
-    #     current_collection      = get_active_collection()
-    #     return not getattr(current_collection, CollectionProp.MOVING_GROUP, False)
+    @classmethod
+    def poll(cls, context):
+        # the export panel shows the conversion results instead of the settings after an export
+        return not is_convert_panel_active()
 
     # def draw_header(self, context):
     #     layout = self.layout
@@ -516,9 +520,6 @@ class TM_PT_ExportV2_Placement(Panel):
         layout = self.layout
         tm_props        = get_global_props()
 
-        if tm_props.CB_showConvertPanel:
-            return
-        
         item_config = tm_props.PT_cfg_export_config
 
         placement_ref = getattr(item_config, "placement")
