@@ -439,10 +439,11 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         right.prop(tm_props, "ST_materialAddName", text="")
 
         if is_game_trackmania2020() and not action_is_update:
-            hint = layout.column(align=True)
-            hint.scale_y = 0.8
-            hint.label(text="Tip: drag library materials from the Asset Browser", icon=ICON_INFO)
-            hint.label(text="directly. Create here to change color/physic/gameplay", icon="BLANK1")
+            pass
+            #hint = layout.column(align=True)
+            #hint.scale_y = 0.8
+            #hint.label(text="Tip: drag library materials from the Asset Browser", icon=ICON_INFO)
+            #hint.label(text="directly. Create here to change color/physic/gameplay", icon="BLANK1")
 
         if is_game_trackmania2020():
             left.label(text="Environment")

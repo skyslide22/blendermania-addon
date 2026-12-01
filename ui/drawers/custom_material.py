@@ -37,7 +37,7 @@ def draw_texture_set(layout, ts) -> None:
     note.scale_y = 0.8
     if not _kind_is_set(ts):    # e.g. linked from a library built before the setting
         label = {"BARK": "Bark", "LEAVES": "Leaves"}[kind]
-        note.label(text=f"Kind not stored: exported as {label}", icon="ERROR")
+        #note.label(text=f"Kind not stored: exported as {label}", icon="ERROR")
     for i, line in enumerate(_VEGET_UV_HINTS[kind]):
         note.label(text=line, icon="UV" if i == 0 else "BLANK1")
     row = col.row(align=True)

@@ -12,10 +12,10 @@ _LEVEL_ICONS = {"INFO": "CHECKMARK", "NOTE": "LINKED", "WARNING": "ERROR", "ERRO
 
 class TM_PT_ItemImport(ViewPanelMixin, Panel):
     view_id = "item_import"
-    view_label = "Import"
+    view_label = "Import Items"
     view_group = "Map & Tools"
 
-    bl_label = "Import"
+    bl_label = "Import Items"
     bl_idname = "TM_PT_ItemImport"
     locals().update(PANEL_CLASS_COMMON_DEFAULT_PROPS)
     bl_order = 85

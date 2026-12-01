@@ -12,7 +12,7 @@ from ..operators.OT_Imports import TM_OT_ImportItem
 
 class TM_PT_Imports(ViewPanelMixin, Panel):
     view_id = "imports"
-    view_label = "Imports"
+    view_label = "Import"
     view_group = "Map & Tools"
 
     bl_label = "Imports"

@@ -260,7 +260,7 @@ PROMOTE_MATERIAL_ASSETS_LIBRARY     = False
 
 # Show "Build from game files" (pak extract -> internal game assets, Package for Release) in the TM Asset tab.
 # Maintainer-only (building a TM2020 Internal Game Assets release), users install the finished release instead.
-SHOW_INTERNAL_ASSETS_BUILD           = True
+SHOW_INTERNAL_ASSETS_BUILD           = False
 
 # TM2020 Material Assets Library (community library by BigthirstyTM, V2 material workflow)
 # release tags are "v<version>-<edition>", each release has release.json (archives + sha256, file list) and N zip parts
