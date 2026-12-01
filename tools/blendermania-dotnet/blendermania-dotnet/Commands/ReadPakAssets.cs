@@ -34,6 +34,8 @@ public class PakTextureSet
     public string? DiffuseBitmap { get; set; }    // U01
     public string? NormalBitmap { get; set; }     // U02
     public string? RoughnessBitmap { get; set; }  // U03
+    /// <summary>TextureSet.U09: 0 bark/trunk, 1 leaf cards, 2 bark variant</summary>
+    public int Kind { get; set; }
 }
 
 public class PakRefs
@@ -176,6 +178,7 @@ public class ReadPakAssets : ICommand
                     DiffuseBitmap = F(m.References.U01.File),
                     NormalBitmap = F(m.References.U02.File),
                     RoughnessBitmap = F(m.References.U03.File),
+                    Kind = m.U09,
                 });
             }
         }

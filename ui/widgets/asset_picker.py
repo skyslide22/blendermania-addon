@@ -4,9 +4,12 @@ Asset pointer fields (Bitmap / Image assets) with a search button next to them.
 Dragging an asset from the Asset Browser onto an ID field is unreliable (also in plain Blender): the drop
 (UI_OT_drop_name -> button_set_string_interactive) types the asset name into the field's fuzzy search box and confirms
 the highlighted entry, so with look-alike names (BMP_X_D / _N / _R) and assets only linked during the drop it picks the
-wrong asset or nothing. Add-ons can't hook into it. Instead every asset field gets:
+wrong asset or nothing. Add-ons can't hook into it. The field's own dropdown also only lists assets that are already
+in the file (empty for library assets, add-ons can't extend it). So the field is a button that looks like one:
+- the field button shows the current asset and opens a search over this file, the internal game asset library and the
+  declared custom asset libraries (their assets are listed in the library marker json, written on save)
 - pick button: assigns the asset selected in an Asset Browser (linked if needed)
-- search button: assets of the field's type from this file and the default asset library
+- clear button
 """
 import bpy
 from bpy.props import EnumProperty, StringProperty
@@ -17,19 +20,43 @@ OWNER_CONTEXT = "tm_pick_owner"
 # Blender keeps no reference to enum item strings: they must stay alive while the search popup is open
 _items_cache: list = []
 _target: dict = {}             # owner + property of the running pick (owner is only in the context during invoke)
-_library_names: dict = {}      # default library blend -> (mtime, material names)
+_library_names: dict = {}      # internal library blend -> (mtime, material names)
 
 
 def draw_asset_field(layout, owner, prop: str, asset_type: str, **kwargs):
-    """layout.prop(owner, prop) + search button; returns the row (for more buttons)"""
+    """search button + display-only field + pick/clear buttons; returns the row (for more buttons)"""
     row = layout.row(align=True)
-    row.prop(owner, prop, **kwargs)
-    sub = row.row(align=True)
-    sub.context_pointer_set(OWNER_CONTEXT, owner)
-    for idname, icon in ((TM_OT_AssignSelectedAsset.bl_idname, "EYEDROPPER"), (TM_OT_PickAsset.bl_idname, "VIEWZOOM")):
-        op = sub.operator(idname, text="", icon=icon)
+    row.context_pointer_set(OWNER_CONTEXT, owner)
+    editable = getattr(owner, "id_data", None) is None or getattr(owner.id_data, "library", None) is None
+
+    def button(r, idname, icon):
+        op = r.operator(idname, text="", icon=icon)
         op.prop_name = prop
         op.asset_type = asset_type
+
+    label = kwargs.get("text")
+    if label is None:
+        rna = owner.bl_rna.properties.get(prop)
+        label = rna.name if rna is not None else prop
+    current = getattr(owner, prop, None)
+    target = row
+    if label:
+        split = row.split(factor=0.3, align=True)
+        split.label(text=label)
+        target = split.row(align=True)
+    field = target.row(align=True)
+    field.enabled = editable
+    # the field: a button showing the asset, opens the search (this file + internal + custom libraries)
+    op = field.operator(TM_OT_PickAsset.bl_idname,
+                        text=current.name if current is not None else "Select asset...",
+                        icon="LINKED" if current is not None and current.library else kwargs.get("icon", "NONE"))
+    op.prop_name = prop
+    op.asset_type = asset_type
+    last = target.row(align=True)
+    last.enabled = editable
+    button(last, TM_OT_AssignSelectedAsset.bl_idname, "EYEDROPPER")
+    if current is not None:
+        button(last, TM_OT_ClearAssetField.bl_idname, "X")
     return row
 
 
@@ -78,13 +105,13 @@ def _material_from_asset(asset):
     return dst.materials[0] if dst.materials else None
 
 
-def _default_library_materials() -> tuple:
-    """(blend path, material names) of the default asset library, names cached per file modification"""
-    from ...utils.DefaultAssetsLibrary import get_built_default_assets, DEFAULT_ASSETS_BLEND
-    root = get_built_default_assets()
+def _internal_library_materials() -> tuple:
+    """(blend path, material names) of the internal game asset library, names cached per file modification"""
+    from ...utils.InternalGameAssets import get_built_internal_assets, INTERNAL_ASSETS_BLEND
+    root = get_built_internal_assets()
     if root is None:
         return None, []
-    blend = root / DEFAULT_ASSETS_BLEND
+    blend = root / INTERNAL_ASSETS_BLEND
     mtime = blend.stat().st_mtime
     cached = _library_names.get(str(blend))
     if cached is None or cached[0] != mtime:
@@ -95,7 +122,7 @@ def _default_library_materials() -> tuple:
 
 
 def _pick_items(self, context):
-    from ...utils.DefaultAssetsLibrary import TYPE_PREFIX
+    from ...utils.InternalGameAssets import TYPE_PREFIX
     items, seen = [], set()
     for mat in bpy.data.materials:
         props = mat.tm_asset_properties
@@ -105,13 +132,24 @@ def _pick_items(self, context):
                           "LINKED" if mat.library else "MATERIAL", len(items)))
             seen.add(mat.name)
     try:
-        _blend, names = _default_library_materials()
+        _blend, names = _internal_library_materials()
     except (OSError, RuntimeError):
         names = []
     prefix = TYPE_PREFIX.get(self.asset_type, "")
     for name in names:
         if prefix and name.startswith(prefix) and name not in seen:
-            items.append((f"D:{name}", name, f"{name} (default asset library)", "ASSET_MANAGER", len(items)))
+            items.append((f"D:{name}", name, f"{name} (internal game asset library)", "ASSET_MANAGER", len(items)))
+    # declared custom asset libraries (asset names + types from their marker json)
+    try:
+        from ...utils.AssetLibraries import library_assets
+        current = bpy.path.abspath(bpy.data.filepath).lower() if bpy.data.filepath else ""
+        for blend, name, asset_type in library_assets():
+            if asset_type != self.asset_type or blend.lower() == current or name in seen:
+                continue
+            lib_name = bpy.path.basename(blend)
+            items.append((f"X:{blend}|{name}", name, f"{name} ({lib_name})", "ASSET_MANAGER", len(items)))
+    except Exception as e:      # never break the search over a bad marker
+        print(f"Blendermania: listing custom library assets failed: {e}")
     if not items:
         items.append(("NONE", "No assets of this type", "", "INFO", 0))
     _items_cache[:] = items
@@ -121,7 +159,7 @@ def _pick_items(self, context):
 class TM_OT_PickAsset(Operator):
     bl_idname = "tm.pick_asset"
     bl_label = "Pick Asset"
-    bl_description = ("Search assets of this type (this file and the default asset library) and assign one. "
+    bl_description = ("Search assets of this type (this file and the internal game asset library) and assign one. "
                       "More reliable than dragging from the Asset Browser")
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
     bl_property = "choice"
@@ -148,10 +186,19 @@ class TM_OT_PickAsset(Operator):
         kind, _, name = self.choice.partition(":")
         if kind == "L":
             mat = next((m for m in bpy.data.materials if m.name_full == name), None)
+        elif kind == "X":
+            blend, _, name = name.partition("|")
+            mat = next((m for m in bpy.data.materials
+                        if m.library and m.name == name
+                        and bpy.path.abspath(m.library.filepath).lower() == blend.lower()), None)
+            if mat is None:
+                with bpy.data.libraries.load(blend, link=True) as (src, dst):
+                    dst.materials = [name] if name in src.materials else []
+                mat = dst.materials[0] if dst.materials else None
         else:
-            blend, _names = _default_library_materials()
+            blend, _names = _internal_library_materials()
             if blend is None:
-                self.report({"ERROR"}, "Default assets not installed (Blendermania > Asset Library)")
+                self.report({"ERROR"}, "Internal game assets not installed (Blendermania > Asset Library)")
                 return {"CANCELLED"}
             with bpy.data.libraries.load(str(blend), link=True) as (_src, dst):
                 dst.materials = [name]
@@ -200,4 +247,23 @@ class TM_OT_AssignSelectedAsset(Operator):
         return {"FINISHED"}
 
 
-classes = (TM_OT_PickAsset, TM_OT_AssignSelectedAsset)
+class TM_OT_ClearAssetField(Operator):
+    bl_idname = "tm.clear_asset_field"
+    bl_label = "Clear"
+    bl_description = "Remove the asset from this field"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    prop_name: StringProperty(options={"HIDDEN"})
+    asset_type: StringProperty(options={"HIDDEN"})
+
+    def execute(self, context):
+        owner = getattr(context, OWNER_CONTEXT, None)
+        if owner is None or not self.prop_name:
+            return {"CANCELLED"}
+        setattr(owner, self.prop_name, None)
+        for area in context.screen.areas if context.screen else []:
+            area.tag_redraw()
+        return {"FINISHED"}
+
+
+classes = (TM_OT_PickAsset, TM_OT_AssignSelectedAsset, TM_OT_ClearAssetField)

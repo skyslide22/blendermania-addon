@@ -49,9 +49,6 @@ WIKI_TOPICS = {
     "converter": {
         "extended": "Standard-71.-How-the-Achioto-Gbx-Converter-Works"
     },
-    "default_assets": {
-        "extended": "Standard-61.-Default-Assets"
-    },
     "embedding": {
         "extended": "Standard-52.-Embedded-Files"
     },
@@ -67,6 +64,9 @@ WIKI_TOPICS = {
     },
     "instances": {
         "extended": "Standard-40.-Collection-Instances"
+    },
+    "internal_assets": {
+        "extended": "Standard-61.-Internal-Game-Assets"
     },
     "item_properties": {
         "extended": "Standard-04.-Item-Properties"

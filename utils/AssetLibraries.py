@@ -1,7 +1,7 @@
 """Blendermania asset libraries (custom ones the user creates + the original addon asset library).
 
 - A .blend is declared an asset library by `Scene.tm_is_asset_library` (any scene). Only then the TM Asset tab
-  is shown. The installed default assets blend counts as declared without the flag (releases predate it), and a
+  is shown. The installed internal game assets blend counts as declared without the flag (releases predate it), and a
   file that already has own TM assets is declared once on load (files from before the flag existed).
 - A declared, saved .blend inside Items/_BlenderAssets writes a marker file (MARKER_FILE) into its folder, so the
   Asset Library panel can list libraries without opening .blend files. Library = that folder (Blender asset
@@ -27,7 +27,7 @@ MARKER_FILE = "blendermania_asset_library.json"
 MARKER_FORMAT = 1
 ADDON_ASSETS_LIB_FOLDER = "AddonAssetsLibrary"
 # folders below _BlenderAssets that are no custom libraries (own install boxes / plain texture stores)
-MANAGED_FOLDERS = {"defaultassets", "materialassetslibrary", ADDON_ASSETS_LIB_FOLDER.lower(), "textures"}
+MANAGED_FOLDERS = {"internalgameassets", "defaultassets", "materialassetslibrary", ADDON_ASSETS_LIB_FOLDER.lower(), "textures"}
 SCAN_DEPTH = 2          # _BlenderAssets/<Name>/ and _BlenderAssets/<Group>/<Name>/
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-.]*$")
 
@@ -71,8 +71,8 @@ def is_declared(context=None) -> bool:
     if any(getattr(s, "tm_is_asset_library", False) for s in scenes):
         return True
     try:
-        from .DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
-        return Path(bpy.data.filepath).name.lower() == DEFAULT_ASSETS_BLEND.lower()
+        from .InternalGameAssets import is_internal_assets_blend_name
+        return bool(bpy.data.filepath) and is_internal_assets_blend_name(bpy.data.filepath)
     except Exception:
         return False
 
@@ -81,7 +81,7 @@ def set_declared(value: bool) -> None:
     for scene in bpy.data.scenes:
         scene.tm_is_asset_library = value
     if bpy.data.filepath:
-        write_marker(bpy.data.filepath, value)
+        write_marker(bpy.data.filepath, value, _local_asset_index() if value else None)
 
 
 def _has_local_assets() -> bool:
@@ -102,26 +102,46 @@ def _read_marker(folder: Path) -> dict:
         return {}
 
 
-def write_marker(filepath: str, declared: bool) -> None:
-    """add/remove the blend in the marker of its folder (only inside _BlenderAssets, managed folders excluded)"""
+def _local_asset_index() -> dict:
+    """{material name: asset type} of this file's own addon assets (for the asset field search in other files)"""
+    out = {}
+    for mat in bpy.data.materials:
+        props = getattr(mat, "tm_asset_properties", None)
+        if mat.library is None and props is not None and props.is_asset and mat.asset_data is not None:
+            out[mat.name] = props.asset_type
+    return out
+
+
+def write_marker(filepath: str, declared: bool, assets: dict | None = None) -> None:
+    """add/remove the blend in the marker of its folder (only inside _BlenderAssets, managed folders excluded).
+    assets ({material name: asset type}) is stored per blend so other files can list them without opening the blend."""
     if not is_inside_assets_root(filepath):
         return
     folder = Path(filepath).parent
     if folder.name.lower() in MANAGED_FOLDERS:
         return
     data = _read_marker(folder)
-    blends = [b for b in data.get("blends", []) if isinstance(b, str)]
+    old_blends = [b for b in data.get("blends", []) if isinstance(b, str)]
+    old_index = data.get("assets") if isinstance(data.get("assets"), dict) else {}
+    blends, index = list(old_blends), dict(old_index)
     name = Path(filepath).name
-    if declared and name not in blends:
-        blends.append(name)
-    elif not declared and name in blends:
-        blends.remove(name)
+    if declared:
+        if name not in blends:
+            blends.append(name)
+        if assets is not None:
+            index[name] = assets
     else:
+        if name in blends:
+            blends.remove(name)
+        index.pop(name, None)
+    index = {b: a for b, a in index.items() if b in blends}
+    if blends == old_blends and index == old_index:
         return
     marker = folder / MARKER_FILE
     try:
         if blends:
-            marker.write_text(json.dumps({"format": MARKER_FORMAT, "blends": sorted(blends)}, indent=2), encoding="utf-8")
+            marker.write_text(json.dumps({"format": MARKER_FORMAT, "blends": sorted(blends), "assets": index},
+                                         indent=2), encoding="utf-8")
         elif marker.is_file():
             marker.unlink()
     except OSError as e:
@@ -157,6 +177,19 @@ def scan_libraries(force: bool = False) -> list[dict]:
         walk(root, 1)
     _scan_cache.update(time=now, root=str(root), result=result)
     return result
+
+
+def library_assets() -> list[tuple[str, str, str]]:
+    """(blend path, material name, asset type) of all declared custom libraries, from their markers
+    (libraries saved before the marker had an asset list are missing until they are saved again)"""
+    out = []
+    for lib in scan_libraries():
+        folder = Path(lib["path"])
+        index = _read_marker(folder).get("assets") or {}
+        for blend in lib["blends"]:
+            for name, asset_type in (index.get(blend) or {}).items():
+                out.append((str(folder / blend), name, asset_type))
+    return out
 
 
 # -----------------------------
@@ -389,7 +422,8 @@ def _on_load_post(_dummy):
 @persistent
 def _on_save_post(_dummy):
     if bpy.data.filepath:
-        write_marker(bpy.data.filepath, any(getattr(s, "tm_is_asset_library", False) for s in bpy.data.scenes))
+        declared = any(getattr(s, "tm_is_asset_library", False) for s in bpy.data.scenes)
+        write_marker(bpy.data.filepath, declared, _local_asset_index() if declared else None)
 
 
 def _deferred_migration():
@@ -397,6 +431,11 @@ def _deferred_migration():
         migrate_addon_assets_library()
     except Exception as e:
         print(f"Blendermania: migrating the addon asset library failed: {e}")
+    try:
+        from .InternalGameAssets import migrate_legacy_install
+        migrate_legacy_install()
+    except Exception as e:
+        print(f"Blendermania: migrating the internal game assets failed: {e}")
     return None
 
 

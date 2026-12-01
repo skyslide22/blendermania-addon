@@ -1,8 +1,8 @@
 """Particle fx templates (built-in: assets/templates/particle_fx/*.json, local: utils/TemplateLibrary).
 
 A template is a "tm-fx/1" document as written by bridge.export_document: bitmaps are bitmap asset names.
-Built-in templates use the default asset library's names (BMP_FoggerSmoke, BMP_Sparkler_D, ...); missing
-ones are linked from the installed default asset library when a template is used.
+Built-in templates use the internal game asset library's names (BMP_FoggerSmoke, BMP_Sparkler_D, ...); missing
+ones are linked from the installed internal game asset library when a template is used.
 """
 import copy
 
@@ -27,20 +27,20 @@ def _bitmap_names(node, out: set) -> set:
 
 
 def link_missing_bitmaps(names) -> list:
-    """link bitmap assets that are not in this file from the default asset library; returns warnings"""
+    """link bitmap assets that are not in this file from the internal game asset library; returns warnings"""
     missing = [n for n in sorted(names) if bpy.data.materials.get(n) is None]
     if not missing:
         return []
-    from ..ui.widgets.asset_picker import _default_library_materials
-    blend, available = _default_library_materials()
+    from ..ui.widgets.asset_picker import _internal_library_materials
+    blend, available = _internal_library_materials()
     if blend is None:
-        return [f"default asset library not installed: bitmap(s) {', '.join(missing)} left empty "
+        return [f"internal game asset library not installed: bitmap(s) {', '.join(missing)} left empty "
                 "(Blendermania > Asset Library)"]
     wanted = [n for n in missing if n in available]
     if wanted:
         with bpy.data.libraries.load(str(blend), link=True) as (_src, dst):
             dst.materials = wanted
-    return [f"bitmap '{n}' is not in the default asset library, left empty" for n in missing if n not in available]
+    return [f"bitmap '{n}' is not in the internal game asset library, left empty" for n in missing if n not in available]
 
 
 def _merge(current: dict, extra: dict) -> dict:

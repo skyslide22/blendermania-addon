@@ -17,11 +17,11 @@ from .. import bl_info
 
 class TM_PT_Textures(ViewPanelMixin, Panel):
     view_id = "textures"
-    view_label = "Textures"
+    view_label = "Texture Mods"
     view_group = "Assets"
 
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
-    bl_label = "Textures"
+    bl_label = "Texture Mods"
     bl_idname = "TM_PT_Textures"
     bl_order = 65
     
@@ -41,17 +41,17 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
         col = row.column(align=True)
         op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
         op.link = ""
-        op.title = "Textures Infos"
+        op.title = "Texture Mods Infos"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Here you can configure the texture sources",
+            "Here you can configure the texture sources (e.g. a texture mod)",
             "-> This is optional and can be kept empty (defaults will be used)",
             "-> Select a source folder to load all textures from",
-            "----> You can also re-link all used textures, or reset to default"
-            "----> Default textures are located in Items/_BlenderAssets/Textures/", 
+            "----> You can also re-link all used textures, or reset to default",
+            "----> Default textures are located in Items/_BlenderAssets/Textures/",
             "",
             "Install & Update",
             "-> You can install the game textures from a CDN",
-            "-> You can install pre defined materials which are part of an asset library",
+            "-> Material libraries are installed in the Asset Library tab",
             "",
             "ModWork Folder",
             "-> Is used for development only, located in /Skins/<ENVIRONMENT>/ModWork",
@@ -152,13 +152,11 @@ class TM_PT_Textures_Install(Panel):
         layout  = self.layout
         tm_props= get_global_props()
 
-        from .LibraryInstallUI import draw_addon_textures, draw_material_library
-        # order follows Constants.PROMOTE_MATERIAL_ASSETS_LIBRARY (promoted source first)
-        show_library = is_game_trackmania2020()
-        if show_library and PROMOTE_MATERIAL_ASSETS_LIBRARY:
-            draw_material_library(layout, tm_props)
-        draw_addon_textures(layout, tm_props)
-        if show_library and not PROMOTE_MATERIAL_ASSETS_LIBRARY:
-            draw_material_library(layout, tm_props)
+        from .LibraryInstallUI import draw_addon_textures
+        # textures only: material libraries are installed in the Asset Library tab / Settings
+        draw_addon_textures(layout, tm_props, textures_only=True)
+        col = layout.column(align=True)
+        col.scale_y = 0.8
+        col.label(text="Material libraries: Asset Library tab", icon=ICON_INFO)
 
         layout.separator(factor=UI_SPACER_FACTOR)

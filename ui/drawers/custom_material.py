@@ -19,9 +19,27 @@ def _split_row(layout, text: str, factor: float = 0.3):
     return split.row(align=True)
 
 
+# what the UV maps of the tree's meshes mean per kind (positional: UV map 1, 2, 3); counts from the game's trees
+_VEGET_UV_HINTS = {
+    "BARK": ("UV maps: 1 texture, 2 unwrap (LightMap),", "3 optional. Game bark has 2 or 3"),
+    "LEAVES": ("UV maps: 1 leaf atlas, 2 and 3 optional", "per-card data (not a lightmap!)"),
+    "BARK_VARIANT": ("UV maps: 1 texture, 2 unwrap, 3 extra:", "the game's bark variants always have 3"),
+}
+
+
 def draw_texture_set(layout, ts) -> None:
-    """texture set (tree model material): optional physics/gameplay, images, optional bitmaps"""
+    """texture set (tree model material): kind, optional physics/gameplay, images, optional bitmaps"""
     col = layout.column()
+    from ...properties.AssetProperties import _kind_is_set, resolved_veget_kind_id
+    _split_row(col, "Kind").prop(ts, "veget_material_kind", text="")
+    kind = resolved_veget_kind_id(ts)
+    note = col.column(align=True)
+    note.scale_y = 0.8
+    if not _kind_is_set(ts):    # e.g. linked from a library built before the setting
+        label = {"BARK": "Bark", "LEAVES": "Leaves"}[kind]
+        note.label(text=f"Kind not stored: exported as {label}", icon="ERROR")
+    for i, line in enumerate(_VEGET_UV_HINTS[kind]):
+        note.label(text=line, icon="UV" if i == 0 else "BLANK1")
     row = col.row(align=True)
     row.prop(ts, "use_gameplay_effect", toggle=True)
     sub = row.row(align=True)
@@ -48,6 +66,34 @@ def _image_note(asset_mat) -> str:
     return "game texture" if image_game_path(asset_mat) else "own file"
 
 
+def _own_file_size(asset_mat) -> int:
+    try:
+        from ...utils.AssetLibraryFunctions import resolve_image_file
+        import os
+        return os.path.getsize(resolve_image_file(asset_mat.tm_asset_properties.image))
+    except Exception:
+        return 0
+
+
+def _draw_embed_note(layout, cm) -> None:
+    """game textures are referenced inside the game (nothing embedded); own files need EmbedItems"""
+    used = [getattr(cm, p) for p in CUSTOM_MATERIAL_SLOTS.get(cm.model, ()) if getattr(cm, p) is not None]
+    if not used:
+        return
+    own = [m for m in used if _image_note(m) == "own file"]
+    box = layout.box().column(align=True)
+    box.scale_y = 0.85
+    if not own:
+        box.label(text="Game textures only: nothing to embed", icon="CHECKMARK")
+        return
+    size = sum(_own_file_size(m) for m in own)
+    size_text = f", {size / 1024 / 1024:.1f} MB" if size else ""
+    box.alert = True
+    box.label(text=f"{len(own)} own texture(s){size_text}: embedding", icon="ERROR")
+    box.label(text="Maps need EmbedItems (advanced)", icon="BLANK1")
+    box.label(text="Game textures need nothing", icon="BLANK1")
+
+
 def draw_custom_material(layout, cm) -> None:
     """custom material: model, physics + gameplay (always written), texture slots of the model, glow, tiling, uv anims"""
     col = layout.column()
@@ -67,6 +113,7 @@ def draw_custom_material(layout, cm) -> None:
             sub.label(text="", icon="WORLD" if note == "game texture" else "FILE")
     if "roughness_image" in CUSTOM_MATERIAL_SLOTS.get(cm.model, ()) and cm.roughness_image:
         col.label(text="Roughness showed no visible effect in game", icon="INFO")
+    _draw_embed_note(col, cm)
 
     if cm.model == "TIAdd":
         col.label(text="TIAdd has no color/normal: the glow texture is added", icon="INFO")

@@ -31,7 +31,7 @@ ASSET_LIBRARY_INFO = (
     "----> the current file stays open, use Edit to open the new library",
     "",
     "Downloads",
-    "-> addon textures / asset library, Material Library, Default Assets",
+    "-> addon textures / asset library, Material Library, Internal Game Assets",
 )
 
 
@@ -141,18 +141,14 @@ class TM_PT_AssetLibraries(ViewPanelMixin, Panel):
 
     # --- downloads (moved from Settings > Asset Libraries) ---------------------------------------
     def draw_downloads(self, layout, context) -> None:
-        from .LibraryInstallUI import draw_addon_textures, draw_material_library, draw_default_assets
+        from .LibraryInstallUI import draw_addon_textures, draw_material_library, draw_internal_assets
         tm_props = get_global_props()
         col = layout.column(align=True)
         col.label(text="Downloads", icon="IMPORT")
         if is_game_trackmania2020():
-            if PROMOTE_MATERIAL_ASSETS_LIBRARY:
-                draw_material_library(layout, tm_props)
-                draw_addon_textures(layout, tm_props)
-            else:
-                draw_addon_textures(layout, tm_props)
-                draw_material_library(layout, tm_props)
-            draw_default_assets(layout, context.scene, show_build=SHOW_DEFAULT_ASSETS_BUILD)
+            draw_material_library(layout, tm_props)
+            draw_internal_assets(layout, context.scene, show_build=SHOW_INTERNAL_ASSETS_BUILD)
+            draw_addon_textures(layout, tm_props)          # legacy downloads last
         else:
             draw_addon_textures(layout, tm_props)
         layout.separator()

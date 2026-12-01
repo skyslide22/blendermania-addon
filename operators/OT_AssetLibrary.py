@@ -49,6 +49,8 @@ class TM_OT_CreateMaterialAsset(Operator):
         props = mat.tm_asset_properties
         props.is_asset = True
         props.asset_type = self.asset_type
+        if self.asset_type == "TEXTURESET":
+            props.texture_set.veget_material_kind = "BARK"   # explicit: unset ones are migrated by the old rule
         sync_preview(mat)       # after the type is set, so the preview matches it
 
         # type-dependent defaults -----------------------------------------
@@ -208,7 +210,7 @@ class TM_OT_ExportAssetLibrary(ProgressTaskMixin, Operator):
 
         base_dir = blend_dir()
         assets = [active_asset(context)] if self.only_active else all_assets()
-        assets = [a for a in assets if a is not None and a.library is None]  # linked assets belong to their library (e.g. default assets)
+        assets = [a for a in assets if a is not None and a.library is None]  # linked assets belong to their library (e.g. internal game assets)
         assets = [a for a in assets if a is not None]
         if not assets:
             self.report({"WARNING"}, "No assets to export")
@@ -241,8 +243,8 @@ class TM_OT_ExportAssetLibrary(ProgressTaskMixin, Operator):
             self.set_result("INFO", f"Exported {len(jobs)} asset(s)")
 
     def task_finished(self, context):
-        from ..utils.DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
-        if Path(bpy.data.filepath).name != DEFAULT_ASSETS_BLEND:   # keeps its per-environment catalogs
+        from ..utils.InternalGameAssets import INTERNAL_ASSETS_BLEND
+        if Path(bpy.data.filepath).name != INTERNAL_ASSETS_BLEND:   # keeps its per-environment catalogs
             sync_all_catalogs(blend_dir())
         # exported paths / image records changed: save, so items linking this library see them
         if bpy.data.filepath:
@@ -287,12 +289,12 @@ class TM_OT_OpenLibraryFolder(Operator):
         return {"FINISHED"}
 
 
-DEFAULT_ASSETS_TASK_KEY = "tm.default_assets_job"
+INTERNAL_ASSETS_TASK_KEY = "tm.internal_assets_job"
 
 
-class _DefaultAssetsJob(ProgressTaskMixin):
-    """runs one job of utils/DefaultAssetsLibrary in its thread and polls it: input stays free, the Cancel button stops it"""
-    task_key = DEFAULT_ASSETS_TASK_KEY
+class _InternalAssetsJob(ProgressTaskMixin):
+    """runs one job of utils/InternalGameAssets in its thread and polls it: input stays free, the Cancel button stops it"""
+    task_key = INTERNAL_ASSETS_TASK_KEY
     task_cancellable = False
     task_block_input = False
     task_wait_cursor = False
@@ -304,7 +306,7 @@ class _DefaultAssetsJob(ProgressTaskMixin):
 
     @classmethod
     def poll(cls, context):
-        from ..utils.DefaultAssetsLibrary import is_build_running
+        from ..utils.InternalGameAssets import is_build_running
         return super().poll(context) and not is_build_running()
 
     def execute(self, context):
@@ -336,62 +338,62 @@ class _DefaultAssetsJob(ProgressTaskMixin):
         if state.error:
             self.set_result("WARNING" if state.error == "Cancelled" else "ERROR", f"{self.task_title}: {state.error}")
             return
-        from ..utils.DefaultAssetsLibrary import finish_build
+        from ..utils.InternalGameAssets import finish_build
         self.set_result("INFO", finish_build(state))
         _update_check_results.pop("default", None)
 
     def cancel(self, context):
-        from ..utils.DefaultAssetsLibrary import cancel_build
+        from ..utils.InternalGameAssets import cancel_build
         cancel_build()
         super().cancel(context)
 
 
-class TM_OT_BuildDefaultAssets(_DefaultAssetsJob, Operator):
-    bl_idname = "tm.build_default_assets"
-    bl_label = "Build Default Assets"
-    bl_description = ("Build the default asset library (all game bitmaps, images and tree texture sets) from the pak extract "
-                      "into Items/_BlenderAssets/DefaultAssets and register it as asset library 'TM2020 Default Assets'")
-    task_title = "Building default assets"
+class TM_OT_BuildInternalAssets(_InternalAssetsJob, Operator):
+    bl_idname = "tm.build_internal_assets"
+    bl_label = "Build Internal Game Assets"
+    bl_description = ("Build the internal game asset library (all game bitmaps, images and tree texture sets) from the pak extract "
+                      "into Items/_BlenderAssets/InternalGameAssets and register it as asset library 'TM2020 Internal Game Assets'")
+    task_title = "Building internal game assets"
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_confirm(self, event, title="Build default assets?",
-                                                     message="Takes about a minute and ~2.5 GB in Items/_BlenderAssets/DefaultAssets",
+        return context.window_manager.invoke_confirm(self, event, title="Build internal game assets?",
+                                                     message="Takes about 3 minutes and ~4.5 GB in Items/_BlenderAssets/InternalGameAssets",
                                                      confirm_text="Build")
 
     def start_job(self, context):
-        from ..utils.DefaultAssetsLibrary import start_build
+        from ..utils.InternalGameAssets import start_build
         return start_build(context.scene.tm_props.ST_pakExtractPath)
 
 
-class TM_OT_InstallDefaultAssets(_DefaultAssetsJob, Operator):
-    bl_idname = "tm.install_default_assets"
-    bl_label = "Install Default Assets"
-    bl_description = "Download the newest default assets release and install it into Items/_BlenderAssets/DefaultAssets"
-    task_title = "Installing default assets"
+class TM_OT_InstallInternalAssets(_InternalAssetsJob, Operator):
+    bl_idname = "tm.install_internal_assets"
+    bl_label = "Install Internal Game Assets"
+    bl_description = "Download the newest internal game assets release and install it into Items/_BlenderAssets/InternalGameAssets"
+    task_title = "Installing internal game assets"
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_confirm(self, event, title="Install default assets?",
-                                                     message="Downloads ~1.5 GB and replaces Items/_BlenderAssets/DefaultAssets",
+        return context.window_manager.invoke_confirm(self, event, title="Install internal game assets?",
+                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces Items/_BlenderAssets/InternalGameAssets",
                                                      confirm_text="Install")
 
     def start_job(self, context):
-        from ..utils.DefaultAssetsLibrary import start_release_install
+        from ..utils.InternalGameAssets import start_release_install
         return start_release_install()
 
 
-class TM_OT_PackageDefaultAssets(_DefaultAssetsJob, Operator):
-    bl_idname = "tm.package_default_assets"
-    bl_label = "Package Default Assets for Release"
-    bl_description = ("Write the built default assets as release files (zip + release.json) into a folder, "
+class TM_OT_PackageInternalAssets(_InternalAssetsJob, Operator):
+    bl_idname = "tm.package_internal_assets"
+    bl_label = "Package Internal Game Assets for Release"
+    bl_description = ("Write the built internal game assets as release files (zip + release.json) into a folder, "
                       "to upload them to the release repository")
-    task_title = "Packaging default assets"
+    task_title = "Packaging internal game assets"
 
     directory: StringProperty(name="Output Folder", subtype="DIR_PATH")
-    version: StringProperty(name="Version", default="1.0.0", description="Release version, the tag is default-assets-v<version>")
+    version: StringProperty(name="Version", default="1.0.0", description="Release version, the tag is internal-game-assets-v<version>")
 
     def invoke(self, context, event):
-        from ..utils.DefaultAssetsLibrary import get_default_assets_info
-        info = get_default_assets_info() or {}
+        from ..utils.InternalGameAssets import get_internal_assets_info
+        info = get_internal_assets_info() or {}
         if info.get("version") and not info["version"].startswith("local-"):
             self.version = info["version"]
         return context.window_manager.invoke_props_dialog(self, width=420)
@@ -399,20 +401,20 @@ class TM_OT_PackageDefaultAssets(_DefaultAssetsJob, Operator):
     def draw(self, context):
         self.layout.prop(self, "directory")
         self.layout.prop(self, "version")
-        self.layout.label(text=f"Creates <folder>/default-assets-v{self.version}/ (upload all files of it)")
+        self.layout.label(text=f"Creates <folder>/internal-game-assets-v{self.version}/ (upload all files of it)")
 
     def start_job(self, context):
-        from ..utils.DefaultAssetsLibrary import start_package
+        from ..utils.InternalGameAssets import start_package
         return start_package(self.directory, self.version)
 
 
-class TM_OT_CancelDefaultAssets(Operator):
-    bl_idname = "tm.cancel_default_assets"
+class TM_OT_CancelInternalAssets(Operator):
+    bl_idname = "tm.cancel_internal_assets"
     bl_label = "Cancel"
-    bl_description = "Stop the running default assets job"
+    bl_description = "Stop the running internal game assets job"
 
     def execute(self, context):
-        from ..utils.DefaultAssetsLibrary import cancel_build
+        from ..utils.InternalGameAssets import cancel_build
         cancel_build()
         return {"FINISHED"}
 
@@ -430,12 +432,12 @@ class TM_OT_CheckAssetUpdates(Operator):
     bl_label = "Check for Updates"
     bl_description = "Compare the installed asset libraries with their newest GitHub releases"
 
-    library: EnumProperty(items=[("ALL", "All", ""), ("material", "Material library", ""), ("default", "Default assets", "")],
+    library: EnumProperty(items=[("ALL", "All", ""), ("material", "Material library", ""), ("default", "Internal game assets", "")],
                           default="ALL", options={"SKIP_SAVE"})
 
     def execute(self, context):
-        from ..utils import MaterialAssetsLibrary, DefaultAssetsLibrary
-        checks = {"material": MaterialAssetsLibrary.check_for_update, "default": DefaultAssetsLibrary.check_for_update}
+        from ..utils import MaterialAssetsLibrary, InternalGameAssets
+        checks = {"material": MaterialAssetsLibrary.check_for_update, "default": InternalGameAssets.check_for_update}
         for key, check in checks.items():
             if self.library not in ("ALL", key):
                 continue
@@ -463,15 +465,58 @@ def draw_update_check(layout, key):
         layout.label(text="No release found", icon="INFO")
 
 
-from ..ui.widgets.asset_picker import TM_OT_PickAsset, TM_OT_AssignSelectedAsset
+from ..ui.widgets.asset_picker import TM_OT_PickAsset, TM_OT_AssignSelectedAsset, TM_OT_ClearAssetField
+
+
+class TM_OT_AddOnlineMaterialLibrary(Operator):
+    bl_idname = "tm.add_online_material_library"
+    bl_label = "Add Online Library"
+    bl_description = ("Blender 5.3+: add BigthirstyTM's extension repository and install the TM2020 materials library "
+                      "(changes the preferences like Get Extensions). Materials are downloaded by Blender when used")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(
+            self, event, title="Add online material library?",
+            message="Adds the extension repository bigthirstytm.github.io to your preferences and installs the library")
+
+    def execute(self, context):
+        from ..utils import MaterialAssetsLibrary as MAL
+        try:
+            self.report({"INFO"}, MAL.add_online_library())
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            from ..utils.Constants import MATERIAL_ONLINE_LIB_SITE
+            bpy.ops.wm.url_open(url=MATERIAL_ONLINE_LIB_SITE)
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class TM_OT_DownloadOnlineMaterialLib(Operator):
+    bl_idname = "tm.download_online_materiallib"
+    bl_label = "Download MaterialLib.txt"
+    bl_description = ("Download the MaterialLib.txt of the online material library (needed by the export) and use it "
+                      "as Material Lib")
+
+    def execute(self, context):
+        from ..utils import MaterialAssetsLibrary as MAL
+        try:
+            path = MAL.download_online_materiallib()
+        except Exception as e:
+            self.report({"ERROR"}, f"MaterialLib.txt download failed: {e}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"MaterialLib.txt saved and selected: {path}")
+        return {"FINISHED"}
 
 classes = (
     TM_OT_PickAsset,
     TM_OT_AssignSelectedAsset,
-    TM_OT_BuildDefaultAssets,
-    TM_OT_InstallDefaultAssets,
-    TM_OT_PackageDefaultAssets,
-    TM_OT_CancelDefaultAssets,
+    TM_OT_ClearAssetField,
+    TM_OT_AddOnlineMaterialLibrary,
+    TM_OT_DownloadOnlineMaterialLib,
+    TM_OT_BuildInternalAssets,
+    TM_OT_InstallInternalAssets,
+    TM_OT_PackageInternalAssets,
+    TM_OT_CancelInternalAssets,
     TM_OT_CheckAssetUpdates,
     TM_OT_CreateMaterialAsset,
     TM_OT_RenameMaterialAsset,

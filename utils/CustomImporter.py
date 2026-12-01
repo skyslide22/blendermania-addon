@@ -514,7 +514,7 @@ def custom_material_texture_sizes(cfg_filepath: str, item_filepath: str, known: 
         return {}
     assets = {a.get("Id"): a for a in cfg.get("Assets") or []}
     known_keys = {os.path.normcase(os.path.abspath(p)) for p in known}
-    item_dir = os.path.dirname(os.path.abspath(item_filepath))
+    item_dir = os.path.dirname(os.path.realpath(item_filepath))  # converter writes paths for the real location
     result: dict[str, float] = {}
     for mat in cfg.get("Materials") or []:
         if mat.get("Type") != "Custom":
@@ -546,11 +546,14 @@ def generate_and_save_item_config(item: ExportedItem) -> None:
 def _report_asset_problems(item_name: str) -> None:
     """assets (bitmaps/images of texture sets, trees, particle fx) the config could not resolve,
     and values the config generation had to leave out (unknown ids, references to objects that are not exported)"""
-    from .ItemConfigBuilder import DROPPED_ASSETS, CONFIG_WARNINGS
-    if not DROPPED_ASSETS and not CONFIG_WARNINGS:
+    from .ItemConfigBuilder import DROPPED_ASSETS, CONFIG_WARNINGS, TREE_UV_WARNINGS
+    if not DROPPED_ASSETS and not CONFIG_WARNINGS and not TREE_UV_WARNINGS:
         return
     problems = list(DROPPED_ASSETS)
     warnings = list(CONFIG_WARNINGS)
+    uv_hints = list(TREE_UV_WARNINGS)
+    for name, hint in uv_hints:
+        debug(f"tree uv maps in {item_name}: {name}: {hint}")
     for name, reason in problems:
         debug(f"asset problem in {item_name}: {name}: {reason}")
     for name, reason in warnings:
@@ -567,6 +570,13 @@ def _report_asset_problems(item_name: str) -> None:
             if len(problems) > 12:
                 lay.label(text=f"  ... and {len(problems) - 12} more")
             lay.label(text="Missing libraries: Asset Library panel > Check Missing Files")
+        if uv_hints:
+            lay.label(text=f"<{item_name}>: tree UV maps don't fit the texture set kind (exported anyway):")
+            for name, hint in uv_hints[:12]:
+                lay.label(text=f"  - {name}: {hint}", icon="UV")
+            if len(uv_hints) > 12:
+                lay.label(text=f"  ... and {len(uv_hints) - 12} more")
+            lay.label(text="UV maps count by position: 1 texture, 2 unwrap (Bark) / card data (Leaves), 3 extra")
         if warnings:
             lay.label(text=f"<{item_name}>: {len(warnings)} setting(s) were left out of the export:")
             for name, reason in warnings[:12]:

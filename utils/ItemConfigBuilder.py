@@ -32,6 +32,7 @@ from ..properties.PropertyIdentifiers import CollectionProp, LightProp, ObjectPr
 def generate_item_config(item: ExportedItem) -> ItemConfig:
     DROPPED_ASSETS.clear()
     CONFIG_WARNINGS.clear()
+    TREE_UV_WARNINGS.clear()
     cfg = ItemConfig()
     tm_props = get_global_props()
 
@@ -444,10 +445,48 @@ DROPPED_ASSETS: list[tuple[str, str]] = []
 CONFIG_WARNINGS: list[tuple[str, str]] = []
 
 
+# tree meshes whose UV maps don't fit the kind of their texture sets: (object name, hint), shown after export
+TREE_UV_WARNINGS: list[tuple[str, str]] = []
+
+
 def _warn(name: str, reason: str) -> None:
     entry = (name, reason)
     if entry not in CONFIG_WARNINGS:
         CONFIG_WARNINGS.append(entry)
+
+
+def check_tree_uv_maps(obj) -> list[str]:
+    """hints for a tree mesh whose UV maps don't fit the kind of its texture sets. UV maps are exported by position:
+    1 texture, 2 unwrap (Bark) or per-card data (Leaves), 3 extra; the game's trees have at most 3"""
+    from ..properties.AssetProperties import (VEGET_UV_DATA, VEGET_UV_RANGE, resolved_veget_kind_id)
+    from .Constants import UV_LAYER_NAME_LIGHTMAP
+    sets = [s.material.tm_asset_properties.texture_set for s in obj.material_slots
+            if s.material is not None and s.material.tm_asset_properties.asset_type == "TEXTURESET"]
+    if obj.type != "MESH" or not sets:
+        return []
+    # invisible meshes (the tree's collision) only feed the collision surface: no visual, no UV maps needed
+    if _get_mesh_flags(obj) & MeshFlags.Invisible:
+        return []
+    kinds = {resolved_veget_kind_id(ts) for ts in sets}
+    names = [layer.name for layer in obj.data.uv_layers]
+    hints = []
+    if len(names) > 3:
+        hints.append(f"{len(names)} UV maps, trees use at most 3: {', '.join(names[3:])} not exported")
+    if "LEAVES" in kinds and len(kinds) > 1:
+        hints.append("mixes Leaves and Bark texture sets: UV maps 2/3 can only mean one (split the mesh)")
+        return hints
+    kind = next(iter(kinds))
+    low, high = VEGET_UV_RANGE[kind]
+    label = {"BARK": "Bark", "LEAVES": "Leaves", "BARK_VARIANT": "Bark Variant"}[kind]
+    if len(names) < low:
+        hints.append(f"{label}: {len(names)} UV map(s), the game's {label.lower()} meshes have {low}"
+                     + ("" if low == high else f"-{high}"))
+    if len(names) > 1:
+        if kind == "LEAVES" and names[1] == UV_LAYER_NAME_LIGHTMAP:
+            hints.append("Leaves: UV map 2 'LightMap' is exported as per-card data, not as a lightmap")
+        elif kind != "LEAVES" and names[1] == VEGET_UV_DATA:
+            hints.append(f"{label}: UV map 2 '{VEGET_UV_DATA}' (leaf data) is exported as the unwrap/lightmap")
+    return hints
 
 
 def _valid_enum_value(enum_cls, value, owner: str, field: str) -> str | None:
@@ -491,7 +530,13 @@ def _asset_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConf
             path = str(blend_dir(asset_mat) / gbx_rel_path(asset_mat))
             asset = AssetConfig(Id=asset_mat.name, Path=path, Type=AssetType.Bitmap)
             if not os.path.isfile(path):
-                _drop(asset_mat, "Texture.Gbx not exported yet (Export All in its .blend)")
+                from .InternalGameAssets import is_internal_assets_blend_name
+                lib = asset_mat.library
+                if lib is not None and is_internal_assets_blend_name(bpy.path.abspath(lib.filepath)):
+                    _drop(asset_mat, "Texture.Gbx of the Internal Game Assets not exported yet (Asset Library tab > "
+                                     "Open Library .blend, then TM Asset > Export > Export All)")
+                else:
+                    _drop(asset_mat, "Texture.Gbx not exported yet (Export All in its .blend)")
         else:
             return None
     except (RuntimeError, ValueError) as e:
@@ -521,13 +566,15 @@ def _add_texture_set_assets(mat: bpy.types.Material, mat_config: MaterialConfig,
     mat_config.NormalBitmap    = _asset_ref(ts.normal_texture, assets)
     mat_config.RoughnessBitmap = _asset_ref(ts.roughness_texture, assets)
     mat_config.Type = MaterialConfigType.TextureSet
+    from ..properties.AssetProperties import resolved_veget_kind
+    mat_config.VegetMaterialKind = resolved_veget_kind(ts)
     if not (mat_config.ColorImage or mat_config.NormalImage or mat_config.RoughnessImage):
         # the converter only builds a TextureSet from the images (Veget.Images); bitmaps alone are ignored
         _drop(mat, "texture set has no Color/Normal/Roughness image (bitmaps alone are not exported)")
 
 def image_game_path(asset_mat: bpy.types.Material | None) -> str:
     """path of an Image asset inside the game data ("" = unknown): the asset's game_path, else derived for images
-    of the default assets library (stored there under their game path)"""
+    of the internal game assets library (stored there under their game path)"""
     if asset_mat is None:
         return ""
     props = asset_mat.tm_asset_properties
@@ -535,11 +582,11 @@ def image_game_path(asset_mat: bpy.types.Material | None) -> str:
         return ""
     if props.game_path.strip():
         return props.game_path.strip()
-    from .DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
+    from .InternalGameAssets import is_internal_assets_blend_name
     lib = asset_mat.library
     lib_file = os.path.basename(bpy.path.abspath(lib.filepath)) if lib else os.path.basename(bpy.data.filepath)
     img = props.image
-    if lib_file.lower() == DEFAULT_ASSETS_BLEND.lower() and img is not None and img.tm_image_asset.rel_path:
+    if is_internal_assets_blend_name(lib_file) and img is not None and img.tm_image_asset.rel_path:
         return img.tm_image_asset.rel_path
     return ""
 
@@ -669,6 +716,10 @@ def _get_mesh_configs(objs: list[bpy.types.Object], collection: bpy.types.Collec
         if tree_model is not None:   # trees can not be triggers, spawns or single meshes
             mesh_flags &= ~(MeshFlags.TriggerWaypoint | MeshFlags.TriggerEffect | MeshFlags.Socket | MeshFlags.SingleMesh)
             mesh_cfg.VegetTree = _veget_tree_name(tree_model)
+            for hint in check_tree_uv_maps(obj):
+                entry = (obj.name, hint)
+                if entry not in TREE_UV_WARNINGS:
+                    TREE_UV_WARNINGS.append(entry)
 
         gameplay_dir = Vector(getattr(obj, ObjectProp.GAMEPLAY_MAIN_DIR, None))
         gameplay_dir.normalize()
@@ -747,7 +798,7 @@ def _get_moving_group_config(col: bpy.types.Collection, group_names=None, export
         movement.MovingTexture = MovingTextureConfig(
             SubTextures=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM),
             SubTexturesPerLine=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE),
-            SubTexturePerColumn=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN),
+            SubTexturesPerColumn=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN),
             TopToBottom=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM),
             TextureAnims=[
                 TextureAnim(TextureID=int(p.textureIndex), Duration=int(p.duration))

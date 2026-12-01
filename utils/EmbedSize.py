@@ -85,7 +85,9 @@ def read_gbx_references(path: str) -> list[str]:
 
             read_folders("")
 
-            root = os.path.dirname(os.path.abspath(path))
+            # relative to the REAL location: the converter/game write refs for the resolved path, and
+            # Documents/Trackmania is usually a link -> climbing ancestors from the link path ends elsewhere
+            root = os.path.dirname(os.path.realpath(path))
             for _ in range(ancestor_level):
                 root = os.path.dirname(root)
 

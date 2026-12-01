@@ -64,7 +64,7 @@ class TM_PT_AssetLibrary_Main(GBXPanelBase, Panel):
             "-> maps using such items need EmbedItems (github.com/AchimBunke/EmbedItems),",
             "----> the editor embeds only the item, not the textures it uses",
             "",
-            "Default Assets: game textures ready to link (optional, rarely needed),",
+            "Internal Game Assets: game textures + custom materials ready to link (no embedding in custom materials),",
             "-> installed in Blendermania > Asset Library",
             "",
             "This tab is shown because the file is declared as asset library",
@@ -194,9 +194,13 @@ class TM_PT_AssetLibrary_Bitmap(AssetLibrary_TypePanel, Panel):
     asset_type = "BITMAP"
 
     def draw_type(self, layout, props):
-        bmp = props.bitmap
+        from ..utils.AssetEditStaging import edit_target, draw_update_button
+        mat = props.id_data
         layout.label(text="Bitmap Settings")
-        draw_bitmap(layout, bmp)
+        col = layout.column()
+        col.enabled = mat.library is None
+        draw_bitmap(col, edit_target(mat, "BITMAP"))
+        draw_update_button(layout, mat, "BITMAP")
 
             
 
@@ -239,8 +243,10 @@ class TM_PT_AssetLibrary_TextureSet(AssetLibrary_TypePanel, Panel):
     asset_type = "TEXTURESET"
 
     def draw(self, context):
+        from ..utils.AssetEditStaging import edit_target, draw_update_button
         mat = active_asset(context)
-        draw_texture_set(_draw_container_header(self.layout, mat), mat.tm_asset_properties.texture_set)
+        draw_texture_set(_draw_container_header(self.layout, mat), edit_target(mat, "TEXTURESET"))
+        draw_update_button(self.layout, mat, "TEXTURESET")
 
 
 class TM_PT_AssetLibrary_CustomMaterial(AssetLibrary_TypePanel, Panel):
@@ -249,8 +255,10 @@ class TM_PT_AssetLibrary_CustomMaterial(AssetLibrary_TypePanel, Panel):
     asset_type = "CUSTOMMATERIAL"
 
     def draw(self, context):
+        from ..utils.AssetEditStaging import edit_target, draw_update_button
         mat = active_asset(context)
-        draw_custom_material(_draw_container_header(self.layout, mat), mat.tm_asset_properties.custom_material)
+        draw_custom_material(_draw_container_header(self.layout, mat), edit_target(mat, "CUSTOMMATERIAL"))
+        draw_update_button(self.layout, mat, "CUSTOMMATERIAL")
 
 
 class TM_PT_AssetLibraryExport(GBXPanelBase, Panel):

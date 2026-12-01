@@ -331,6 +331,13 @@ def _fix_uv_layers_name(objects: list[bpy.types.Object]) -> None:
             if not has_basematerial:
                 obj.data.uv_layers.new(name=UV_LAYER_NAME_BASEMATERIAL, do_init=True)
                 
+            # tree meshes: UV maps are positional (2nd = lightmap for bark, per-card data for leaves, 3rd extra);
+            # leaf cards get no lightmap, and an added map must not push the data maps out of place
+            from .FunctionsV2 import get_object_tree_model
+            from ..properties.AssetProperties import is_leaf_mesh
+            if get_object_tree_model(obj) is not None and (is_leaf_mesh(obj) or len(obj.data.uv_layers) > 1):
+                continue
+
             if not has_lightmap:
                 obj.data.uv_layers.new(name=UV_LAYER_NAME_LIGHTMAP,     do_init=True)
 

@@ -113,8 +113,71 @@ class AssetImgFileProperties(PropertyGroup):
     pass
 
 
+# CPlugVegetTreeModel.TextureSet.U09, found in the game's trees (2026-12-01): 0 bark/trunk, 1 leaf/branch cards,
+# 2 only VegetMapleTrunk/VegetOakBark (bark variant, meaning unknown). Files from before the setting: see below.
+# (stored numbers 1-3 kept from the removed AUTO = 0; files without the setting get the old rule once on load:
+#  bark with a material type (physics), else leaves -> migrate_veget_material_kinds)
+VEGET_MATERIAL_KINDS = [
+    ("BARK", "Bark / Trunk", "Opaque trunk/branch geometry. UV maps: 1 texture, 2 unwrap (lightmap), "
+                             "3 optional (game value 0)", 1),
+    ("LEAVES", "Leaves", "Leaf/branch cards (alpha). UV maps: 1 atlas position, 2 and 3 optional per-card data, "
+                         "not a lightmap (game value 1)", 2),
+    ("BARK_VARIANT", "Bark Variant", "Game value 2, only used by VegetMapleTrunk and VegetOakBark, which always "
+                                     "have 3 UV maps. In-game difference to Bark not known yet", 3),
+]
+# UV maps the game's own trees have per kind (all 169 pak trees): (min, max)
+VEGET_UV_RANGE = {"BARK": (2, 3), "LEAVES": (1, 3), "BARK_VARIANT": (3, 3)}
+VEGET_KIND_TO_CONFIG = {"BARK": 0, "LEAVES": 1, "BARK_VARIANT": 2}
+VEGET_KIND_FROM_CONFIG = {v: k for k, v in VEGET_KIND_TO_CONFIG.items()}
+VEGET_UV_DATA = "VegetData"     # 2nd UV map of leaf cards (per card data, no lightmap)
+VEGET_UV_EXTRA = "VegetUV3"     # 3rd UV map of tree meshes (kept as is)
+
+
+def _kind_is_set(ts) -> bool:
+    """kind chosen/stored (else: texture set from before the setting, e.g. linked from an older library build)"""
+    try:
+        return ts.is_property_set("veget_material_kind") and ts.veget_material_kind in VEGET_KIND_TO_CONFIG
+    except (TypeError, ValueError):
+        return False
+
+
+def resolved_veget_kind_id(ts) -> str:
+    """BARK / LEAVES / BARK_VARIANT; texture sets without the setting: bark with a material type, else leaves"""
+    if _kind_is_set(ts):
+        return ts.veget_material_kind
+    return "BARK" if ts.use_surface_material else "LEAVES"
+
+
+def resolved_veget_kind(ts) -> int:
+    """game value (TextureSet.U09) the converter writes"""
+    return VEGET_KIND_TO_CONFIG[resolved_veget_kind_id(ts)]
+
+
+def migrate_veget_material_kinds() -> int:
+    """local texture sets without a kind (made before the setting existed, or with the removed Auto) get the old
+    rule once, so their export doesn't change"""
+    count = 0
+    for mat in bpy.data.materials:
+        props = getattr(mat, "tm_asset_properties", None)
+        if mat.library is None and props is not None and props.asset_type == "TEXTURESET" and not _kind_is_set(props.texture_set):
+            props.texture_set.veget_material_kind = resolved_veget_kind_id(props.texture_set)
+            count += 1
+    return count
+
+
+def is_leaf_mesh(obj) -> bool:
+    """tree mesh whose texture sets are all leaf cards (2nd UV map = data, no lightmap)"""
+    sets = [s.material.tm_asset_properties.texture_set for s in obj.material_slots
+            if s.material is not None and s.material.tm_asset_properties.asset_type == "TEXTURESET"]
+    return bool(sets) and all(resolved_veget_kind(ts) == 1 for ts in sets)
+
+
 class AssetTextureSetProperties(PropertyGroup):
     """Pure container: references other assets, writes no file and needs no conversion."""
+
+    veget_material_kind: EnumProperty(name="Kind", items=VEGET_MATERIAL_KINDS, default="BARK",
+                                      description="What the texture set is used for in the tree (decides the "
+                                                  "game shader and the meaning of the 2nd/3rd UV map)")
 
     use_gameplay_effect: BoolProperty(name="Use Gameplay Effect", default=False)
     use_surface_material: BoolProperty(name="Use Material Type", default=False)
@@ -182,7 +245,9 @@ class AssetUvAnimProperties(PropertyGroup):
     input_val: EnumProperty(name="Time", items=UV_ANIM_INPUTS, default="GameTime")
     speed_u: FloatProperty(name="Speed U", default=0.0, description="Scroll per period along U", update=on_anim_prop_changed)
     speed_v: FloatProperty(name="Speed V", default=0.0, description="Scroll per period along V", update=on_anim_prop_changed)
-    frame_count: IntProperty(name="Frame Count", default=0, min=0, update=on_anim_prop_changed)
+    frame_count: IntProperty(name="Frame Count", default=0, min=0, update=on_anim_prop_changed,
+                             description="Number of atlas frames played before the animation repeats, counted from the "
+                                         "bottom row up. 0 = all frames (Frames X * Frames Y)")
     frames_x: IntProperty(name="Frames X", default=0, min=0, max=65535, update=on_anim_prop_changed)
     frames_y: IntProperty(name="Frames Y", default=0, min=0, max=65535, update=on_anim_prop_changed)
 
@@ -349,6 +414,10 @@ def _subscribe():
 def _on_load_post(_dummy):
     _subscribe()            # msgbus subscriptions are dropped whenever a .blend is loaded
     heal_image_paths()      # re-point managed images after a library folder was copied
+    try:
+        migrate_veget_material_kinds()
+    except Exception as e:
+        print(f"Blendermania: veget material kind migration failed: {e}")
 
 
 def register_active_sync():
@@ -394,7 +463,7 @@ def register_asset_properties():
     bpy.types.Scene.tm_asset_copy_images = BoolProperty(
         name="Copy Images", default=False,
         description="Copy imported images into this library's image store, so they can be changed without touching "
-                    "the original (e.g. default assets in Items/_BlenderAssets). Off: images inside the game Items "
+                    "the original (e.g. internal game assets in Items/_BlenderAssets). Off: images inside the game Items "
                     "folder are referenced in place (no duplicate), other images are copied anyway")
 
     register_active_sync()

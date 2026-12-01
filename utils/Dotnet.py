@@ -433,6 +433,16 @@ def run_convert_fx_to_json(gbx_path: str, output_path: str) -> DotnetExecResult:
     payload = {"GbxPath": gbx_path, "OutputPath": output_path}
     return _run_dotnet(CONVERT_FX_TO_JSON, json.dumps(payload, ensure_ascii=False))
 
+def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str) -> DotnetExecResult:
+    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines"""
+    payload = {
+        "GbxPath": gbx_path,
+        "MaterialLibraryPath": material_library_path,
+        "GlbOutputPath": glb_output_path,
+        "ConfigOutputPath": config_output_path,
+    }
+    return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
+
 def _run_dotnet(command: str, payload: str) -> DotnetExecResult:
     dotnet_exe = get_blendermania_dotnet_path()
 

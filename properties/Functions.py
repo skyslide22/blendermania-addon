@@ -895,6 +895,16 @@ def getMaterialPhysicIds(self=None, context=None)->list:
     except AttributeError:
         return material_physics
     
+    if is_game_trackmania2020():
+        # same list as the Material Type / Physics field of texture sets and custom materials
+        from ..utils.ItemsExportV2Models import MaterialId
+        items = EnumProps()
+        for m in MaterialId:
+            items.add(id=m.value, name=m.value, desc=m.value,
+                      icon="FUND" if m.value in FAVORITE_PHYSIC_IDS else "AUTO")
+        material_physics = items.to_list()
+        return material_physics
+
     physics = []
 
 
@@ -906,11 +916,13 @@ def getMaterialPhysicIds(self=None, context=None)->list:
                 physics.append(phy)
     
     #some physics are not used by nadeo but exist.
-    for missingPhysic in MISSING_PHYSIC_IDS_IN_NADEOLIB: 
-        if missingPhysic not in physics:
+    known = {p.lower() for p in physics}
+    for missingPhysic in MISSING_PHYSIC_IDS_IN_NADEOLIB:
+        if missingPhysic.lower() not in known:
+            known.add(missingPhysic.lower())
             physics.append(missingPhysic)
-    
-    physics.sort()
+
+    physics.sort(key=str.lower)
     physicsWithIcons = EnumProps()
     
     for phy in physics:

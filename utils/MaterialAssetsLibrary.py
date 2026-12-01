@@ -447,3 +447,90 @@ def finish_install(state: _InstallState) -> str:
     """main thread, after the worker is done without error: register library + Material Lib, returns a message"""
     _finish_install(state)
     return f"{state.status}: {state.result}"
+
+
+# -----------------------------
+# online library (Blender 5.3+ remote asset library extension)
+# -----------------------------
+def supports_online_library() -> bool:
+    from .Constants import MATERIAL_ONLINE_LIB_MIN_BLENDER
+    return tuple(bpy.app.version) >= MATERIAL_ONLINE_LIB_MIN_BLENDER
+
+
+def _online_repo():
+    """extension repository entry with the library's index url (None if not added)"""
+    from .Constants import MATERIAL_ONLINE_LIB_REPO_URL
+    repos = getattr(getattr(bpy.context.preferences, "extensions", None), "repos", None) or []
+    for i, repo in enumerate(repos):
+        if getattr(repo, "remote_url", "").rstrip("/") == MATERIAL_ONLINE_LIB_REPO_URL.rstrip("/"):
+            return i, repo
+    return None, None
+
+
+def get_online_library_state() -> dict:
+    """{"supported", "repo" (repository added), "library" (asset library registered by the extension)}"""
+    from .Constants import MATERIAL_ONLINE_LIB_NAME
+    state = {"supported": supports_online_library(), "repo": False, "library": False}
+    if not state["supported"]:
+        return state
+    state["repo"] = _online_repo()[1] is not None
+    try:
+        libs = bpy.context.preferences.filepaths.asset_libraries
+        state["library"] = any(l.name == MATERIAL_ONLINE_LIB_NAME for l in libs)
+    except AttributeError:
+        pass
+    return state
+
+
+def add_online_library() -> str:
+    """adds the extension repository and installs the library extension (Blender's own operators; they change the
+    preferences like Get Extensions does). Returns a message; raises RuntimeError when Blender refuses."""
+    from .Constants import MATERIAL_ONLINE_LIB_REPO_URL, MATERIAL_ONLINE_LIB_PKG_ID
+    if not supports_online_library():
+        raise RuntimeError("the online library needs Blender 5.3 or newer")
+    index, repo = _online_repo()
+    if repo is None:
+        result = bpy.ops.preferences.extension_repo_add(name="TM2020 Materials Library",
+                                                        remote_url=MATERIAL_ONLINE_LIB_REPO_URL, type="REMOTE")
+        if "FINISHED" not in result:
+            raise RuntimeError("Blender did not add the extension repository")
+        index, repo = _online_repo()
+        if repo is None:
+            raise RuntimeError("extension repository not found after adding it")
+    try:
+        bpy.ops.extensions.repo_sync(repo_index=index)
+        bpy.ops.extensions.package_install(repo_index=index, pkg_id=MATERIAL_ONLINE_LIB_PKG_ID)
+    except (RuntimeError, AttributeError, TypeError) as e:
+        raise RuntimeError(f"repository added, installing the library failed ({e}): "
+                           "install it in Preferences > Get Extensions") from e
+    return "Online material library added (materials are downloaded by Blender when used)"
+
+
+def download_online_materiallib() -> Path:
+    """MaterialLib.txt of the online library (checksum verified) into Items/_BlenderAssets/MaterialAssetsLibrary/online;
+    the Material Lib setting is pointed at it"""
+    import hashlib
+    from .Constants import MATERIAL_ONLINE_LIB_MATERIALLIB_URL, MATERIAL_ONLINE_LIB_MATERIALLIB_SHA
+    root = get_default_install_root()
+    if root is None:
+        raise RuntimeError("Trackmania Items folder not found (check the Nadeo.ini setting)")
+    headers = {"User-Agent": "blendermania-addon"}
+
+    def fetch(url):
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+            return r.read()
+
+    data = fetch(MATERIAL_ONLINE_LIB_MATERIALLIB_URL)
+    try:
+        expected = re.search(r"[0-9a-fA-F]{64}", fetch(MATERIAL_ONLINE_LIB_MATERIALLIB_SHA).decode("utf-8", "ignore"))
+    except (urllib.error.URLError, OSError):
+        expected = None
+    if expected and hashlib.sha256(data).hexdigest().lower() != expected.group(0).lower():
+        raise RuntimeError("MaterialLib.txt checksum mismatch, download again")
+    target = root / "online" / "MaterialLib.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    get_global_props().ST_materialLibPath = str(target)
+    reset_library_index()
+    return target
+

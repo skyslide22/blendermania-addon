@@ -419,6 +419,7 @@ class MaterialConfig:
     DiffuseBitmap: str | None = None
     NormalBitmap: str | None = None
     RoughnessBitmap: str | None = None
+    VegetMaterialKind: int | None = None   # TextureSet.U09: 0 bark, 1 leaf cards, 2 bark variant (None = by physics)
     SelfIllumImage: str | None = None   # Custom: self illumination / energy texture (asset ids)
     EnergyImage: str | None = None
     SelfIllumScale: float | None = None
@@ -545,7 +546,7 @@ class TextureAnim:
 class MovingTextureConfig:
     SubTextures: int = 0
     SubTexturesPerLine: int = 0
-    SubTexturePerColumn: int = 0
+    SubTexturesPerColumn: int = 0   # C# JsonPropertyName "SubTexturesPerColumn"
     TopToBottom: bool = False
     TextureAnims: list[TextureAnim] = field(default_factory=list)
 

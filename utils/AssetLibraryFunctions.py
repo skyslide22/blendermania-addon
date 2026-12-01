@@ -389,10 +389,24 @@ def assign_image(mat, img):
     sync_preview(mat)                       # applies color space etc.
 
 
+_preview_sync_suppressed = [0]
+
+
+class suppressed_preview_sync:
+    """context manager: property update callbacks don't rebuild previews (bulk copies, e.g. AssetEditStaging)"""
+    def __enter__(self):
+        _preview_sync_suppressed[0] += 1
+
+    def __exit__(self, *exc):
+        _preview_sync_suppressed[0] -= 1
+        return False
+
+
 def on_render_prop_changed(self, context):
-    """update= callback. self is the PropertyGroup; id_data is the owning Material."""
+    """update= callback. self is the PropertyGroup; id_data is the owning Material (the staged copy of
+    AssetEditStaging lives on the Scene and is skipped)."""
     mat = self.id_data
-    if isinstance(mat, bpy.types.Material):
+    if isinstance(mat, bpy.types.Material) and not _preview_sync_suppressed[0]:
         sync_preview(mat)
 
 
@@ -468,7 +482,7 @@ def local_records():
 
 
 def is_reference_record(img):
-    """record pointing at a file outside this library (e.g. shared default assets in Items/_BlenderAssets):
+    """record pointing at a file outside this library (e.g. shared internal game assets in Items/_BlenderAssets):
     used in place, never copied into or deleted from the store"""
     rel = img.tm_image_asset.rel_path
     return rel.startswith("../") or Path(rel).is_absolute()
@@ -521,7 +535,7 @@ def import_image_file(filepath, copy=True):
     """
     Register an image in the store and return (record_image, created_new).
     copy=True:  copied into the store (once), so it can be edited without touching the original.
-    copy=False: images inside the game Items folder (e.g. shared default assets in _BlenderAssets) are
+    copy=False: images inside the game Items folder (e.g. shared internal game assets in _BlenderAssets) are
                 referenced in place, no duplicate. Other images are still copied: gbx files can only
                 reference files inside Items.
     """

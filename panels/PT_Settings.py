@@ -49,7 +49,7 @@ class TM_PT_Settings(Panel):
             *(("4. TM2020: install the Material Library (Asset Library panel), needed for exports",)
               if PROMOTE_MATERIAL_ASSETS_LIBRARY else
               ("4. Install the addon textures for your environment (Asset Library panel)",)),
-            "----> Default Assets (game textures) are optional and rarely needed",
+            "----> Internal Game Assets: game textures for custom materials (no embedding needed)",
         )
 
     def draw(self, context):

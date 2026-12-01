@@ -4,7 +4,7 @@ Paths saved in a .blend belong to the machine that saved it: relative only if on
 absolute (e.g. Documents/Trackmania linked to another drive). On load, missing files are relinked to this
 machine's install when possible:
     - anything inside the sender's Trackmania/Items      -> same path inside this machine's Items
-    - TM2020_DefaultAssets.blend                        -> this machine's installed default assets
+    - TM2020_InternalGameAssets.blend (or the old TM2020_DefaultAssets.blend)                       -> this machine's installed internal game assets
     - TM2020 Material Assets Library textures            -> this machine's installed edition/version
     - addon shader textures (_BlenderAssets)             -> by file name in the texture roots
 Only missing files are touched. Whatever stays missing is reported in a popup.
@@ -97,13 +97,13 @@ def _addon_texture(filename: str) -> str | None:
     return _texture_index.get(filename.lower())
 
 
-def _default_assets_blend() -> str | None:
+def _internal_assets_blend() -> str | None:
     try:
-        from .DefaultAssetsLibrary import get_built_default_assets, DEFAULT_ASSETS_BLEND
-        root = get_built_default_assets()
+        from .InternalGameAssets import get_built_internal_assets, INTERNAL_ASSETS_BLEND
+        root = get_built_internal_assets()
     except Exception:
         return None
-    return _norm(str(root / DEFAULT_ASSETS_BLEND)) if root else None
+    return _norm(str(root / INTERNAL_ASSETS_BLEND)) if root else None
 
 
 def _abspath(id_block, path: str) -> str:
@@ -112,9 +112,9 @@ def _abspath(id_block, path: str) -> str:
 
 def _find_library(lib) -> str | None:
     old = _abspath(lib, lib.filepath)
-    from .DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
-    if os.path.basename(old).lower() == DEFAULT_ASSETS_BLEND.lower():
-        found = _default_assets_blend()
+    from .InternalGameAssets import is_internal_assets_blend_name
+    if is_internal_assets_blend_name(old):
+        found = _internal_assets_blend()
         if found:
             return found
     if re.search(r"/_BlenderAssets/[^/]+_assets\.blend$", old, flags=re.IGNORECASE):
@@ -182,10 +182,10 @@ def check_external_data(relink: bool = True) -> dict:
 
 def _hints(result: dict) -> list:
     """what to install; only for things that are not installed on this PC at all"""
-    from .DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
+    from .InternalGameAssets import is_internal_assets_blend_name
     hints = []
-    if any(DEFAULT_ASSETS_BLEND.lower() in n.lower() for n in result["missing_libraries"]) and not _default_assets_blend():
-        hints.append("Default Assets: install them in Blendermania > Asset Library")
+    if any(is_internal_assets_blend_name(n) for n in result["missing_libraries"]) and not _internal_assets_blend():
+        hints.append("Internal Game Assets: install them in Blendermania > Asset Library")
     paths = [p.lower() for _, p in result["missing_images"]]
     if any("/materialassetslibrary/" in p for p in paths):
         try:
@@ -197,7 +197,7 @@ def _hints(result: dict) -> list:
             hints.append("Material Library textures: install it in Blendermania > Asset Library")
     items = _local_items()
     if any("/_blenderassets/textures/" in p for p in paths) and not (items and os.path.isdir(items + "/_BlenderAssets/Textures")):
-        hints.append("Addon textures: Textures > Install & Update")
+        hints.append("Addon textures: Texture Mods > Install & Update")
     return hints
 
 
@@ -243,7 +243,7 @@ class TM_OT_CheckExternalData(Operator):
     bl_idname = "tm.check_external_data"
     bl_label = "Check Missing Files"
     bl_description = ("Relink missing asset libraries and textures of this .blend to this PC's Trackmania "
-                      "install (Items folder, material library, default assets) and list what is still missing")
+                      "install (Items folder, material library, internal game assets) and list what is still missing")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):

@@ -94,10 +94,10 @@ class AssetConvert(threading.Thread):
 
 def apply_results(jobs: list[AssetConvert]) -> None:
     """Main thread: store the final output path on each asset (empty when it failed).
-    Not in the default asset library: it is distributed, absolute paths of this machine don't belong into it
+    Not in the internal game asset library: it is distributed, absolute paths of this machine don't belong into it
     (its paths are always derived from where the library is installed)."""
-    from .DefaultAssetsLibrary import DEFAULT_ASSETS_BLEND
-    keep = Path(bpy.data.filepath).name != DEFAULT_ASSETS_BLEND
+    from .InternalGameAssets import is_internal_assets_blend_name
+    keep = not is_internal_assets_blend_name(bpy.data.filepath)
     for job in jobs:
         props = job.mat.tm_asset_properties
         props.exported_path = job.exported_path if keep and not job.convert_has_failed else ""
@@ -125,7 +125,7 @@ def convert_assets_steps(jobs: list[AssetConvert]):
         running[0].join(0.02)
 
 # --------------------------------------------------------------------------
-# batch conversion: one blendermania-dotnet process for many bitmaps (e.g. the default asset library, ~700 bitmaps)
+# batch conversion: one blendermania-dotnet process for many bitmaps (e.g. the internal game asset library, ~700 bitmaps)
 # --------------------------------------------------------------------------
 BATCH_MIN_BITMAPS = 4
 

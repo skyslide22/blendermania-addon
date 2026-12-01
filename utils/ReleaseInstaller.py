@@ -1,5 +1,5 @@
 """
-Shared GitHub release installer for downloadable asset libraries (TM2020 Material Assets Library, default assets).
+Shared GitHub release installer for downloadable asset libraries (TM2020 Material Assets Library, internal game assets).
 
 Release format (same as BigthirstyTM/TM2020-Material-Assets-Library):
     release.json = {"version": "1.0.0", "edition": "...", "archives": [{"name", "bytes", "sha256"}, ...],

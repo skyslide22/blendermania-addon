@@ -298,15 +298,17 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         op.link = ""
         op.title = "Materials Help"
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
-            "Create materials or update existing ones",
-            "- Materials need to be created or updated here to be exported",
+            "Quick way: drag a material from the Material Library in the Asset Browser",
+            "----> onto your mesh, it exports as it is",
+            "Use this panel to change color, physic or gameplay, or for custom textures",
             "",
             "Types (TM2020):",
-            "- Linked: a Nadeo game material from the Material Lib (MaterialLib.txt)",
-            "----> optional physic, 'Gameplay' physic and color (some links only)",
-            "- Texture Set: tree model material made of Image assets",
-            "- Custom: own or game textures on a Nadeo shading model",
-            "----> Texture Set and Custom live only in this .blend",
+            "- Linked (default): a game material from the Material Lib (MaterialLib.txt)",
+            "----> optional physic, gameplay and color (some links only)",
+            "- Custom: textures on a Nadeo shading model",
+            "----> game textures (Internal Game Assets): nothing to embed",
+            "----> own textures: embedded in maps with EmbedItems (advanced)",
+            "- Texture Set: tree model material made of Image assets (advanced)",
             "",
             "TM_ or MP_ is added to the name automatically",
         ) 
@@ -316,7 +318,7 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         left.label(text="Shader")
         row = right.row(align=True)
         if get_installed_library_path() is None:
-            # installed from the Asset Library panel (or Textures > Install & Update)
+            # installed from the Asset Library panel (or Settings > Asset Libraries)
             row.alert = PROMOTE_MATERIAL_ASSETS_LIBRARY
             row.label(text="Addon shader (no Material Library)", icon=ICON_INFO)
             op = row.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
@@ -344,7 +346,7 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
 
     def draw_local_material(self, layout, left, right, tm_props, action_is_update: bool) -> None:
         """texture set / custom material of this .blend: same data and drawer as the asset library types,
-        edited live on the material (no Update needed)"""
+        edited on a staged copy and applied with Update (like linked materials)"""
         from ..ui.drawers.custom_material import draw_custom_material, draw_texture_set
         kind = _effective_kind(tm_props, action_is_update)
         mat = bpy.data.materials.get(tm_props.ST_selectedExistingMaterial) if action_is_update else None
@@ -364,8 +366,12 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
             row.operator("view3d.tm_createlocalmaterial", text=f"Create {label} {tm_props.ST_materialAddName}", icon=ICON_ADD)
             col = layout.column(align=True)
             col.scale_y = 0.8
-            col.label(text="Lives only in this .blend, images come from", icon=ICON_INFO)
-            col.label(text="Image assets (asset library / default assets)", icon="BLANK1")
+            if kind == "CUSTOMMATERIAL":
+                col.label(text="Use game textures (Internal Game Assets):", icon=ICON_INFO)
+                col.label(text="nothing has to be embedded", icon="BLANK1")
+                col.label(text="Ready-made: drag CM_ materials from the Asset Browser", icon="BLANK1")
+            else:
+                col.label(text="Texture set images are embedded in maps", icon=ICON_INFO)
             return
 
         if mat is None:
@@ -374,15 +380,23 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
             row = layout.row()
             row.enabled = tm_props.ST_materialAddName != ""
             row.operator("view3d.tm_renamelocalmaterial", text=f"Rename to {tm_props.ST_materialAddName}", icon="GREASEPENCIL")
+        from ..utils.AssetEditStaging import edit_target, draw_update_button
         box = layout.box()
         box.enabled = mat.library is None
-        if mat.asset_data is not None or mat.library is not None:
+        if mat.library is not None:
+            row = layout.row(align=True)
+            row.label(text="Linked from an asset library (read-only)", icon="LINKED")
+            row.operator("tm.make_asset_material_local", text="Make Local Copy", icon="DUPLICATE").material_name = mat.name_full
+        elif mat.asset_data is not None:
             box.label(text="Asset library material", icon="ASSET_MANAGER")
         props = mat.tm_asset_properties
-        if props.asset_type == "TEXTURESET":
-            draw_texture_set(box, props.texture_set)
+        kind = "TEXTURESET" if props.asset_type == "TEXTURESET" else "CUSTOMMATERIAL"
+        if kind == "TEXTURESET":
+            draw_texture_set(box, edit_target(mat, kind))
         else:
-            draw_custom_material(box, props.custom_material)
+            draw_custom_material(box, edit_target(mat, kind))
+        layout.separator(factor=UI_SPACER_FACTOR)
+        draw_update_button(layout, mat, kind)
 
     def draw(self, context):
         layout = self.layout
@@ -423,6 +437,12 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
 
         left.label(text="Name")
         right.prop(tm_props, "ST_materialAddName", text="")
+
+        if is_game_trackmania2020() and not action_is_update:
+            hint = layout.column(align=True)
+            hint.scale_y = 0.8
+            hint.label(text="Tip: drag library materials from the Asset Browser", icon=ICON_INFO)
+            hint.label(text="directly. Create here to change color/physic/gameplay", icon="BLANK1")
 
         if is_game_trackmania2020():
             left.label(text="Environment")

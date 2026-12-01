@@ -12,7 +12,8 @@ Like the game: only the first 2 animations, only layer SelfIllum. Directions are
 (uv += offset, V pointing down in the texture) and the FBX V flip, not checked side by side in game yet:
   Scroll     offset = Speed * t / Period (wrapped to 0..1)
   Flip-book  the game shrinks the UVs to one cell (1/FramesX x 1/FramesY, seen in game: the mesh UVs cover the
-             whole atlas); frame = floor(frac(t / Period) * FrameCount), row by row from the top left cell.
+             whole atlas); frame = floor(frac(t / Period) * FrameCount), row by row from the bottom left cell
+             (bottom to top, per user observation in game); FrameCount = frames played before repeating, 0 = all.
   preview UV = mesh UV * uv_scale + uv_offset (Mapping node: scale, then location)
 """
 import math
@@ -40,13 +41,13 @@ def _frames(anim) -> tuple[int, int, int]:
 
 
 def _flipbook(anim, t_s: float) -> tuple[float, float]:
-    """offset of the current cell (UVs already scaled to one cell). Blender V points up: row 0 = top =
-    v in [1 - 1/fy, 1]"""
+    """offset of the current cell (UVs already scaled to one cell). Blender V points up: row 0 = bottom =
+    v in [0, 1/fy]"""
     fx, fy, count = _frames(anim)
     phase = (t_s / max(anim.period, 1e-6)) % 1.0
     frame = min(int(math.floor(phase * count)), count - 1)
     col, row = frame % fx, (frame // fx) % fy
-    return col / fx, (fy - 1 - row) / fy
+    return col / fx, row / fy
 
 
 def uv_scale(anims) -> tuple[float, float]:
@@ -123,7 +124,7 @@ def build_uv_anim_vector(nt, cm, uv_socket, mat_name: str):
             frame = math_node("FLOOR", math_node("MULTIPLY", phase, float(count)))
             u = math_node("DIVIDE", math_node("FLOORED_MODULO", frame, float(fx)), float(fx))
             row = math_node("FLOORED_MODULO", math_node("FLOOR", math_node("DIVIDE", frame, float(fx))), float(fy))
-            v = math_node("DIVIDE", math_node("SUBTRACT", float(fy - 1), row), float(fy))
+            v = math_node("DIVIDE", row, float(fy))
         else:
             u = math_node("FRACT", math_node("MULTIPLY", t, anim.speed_u * k))
             v = math_node("FRACT", math_node("MULTIPLY", t, -anim.speed_v * k))
@@ -182,5 +183,6 @@ def on_anim_prop_changed(self, context):
     """update= callback of the uv anim properties: rebuild the node constants"""
     mat = self.id_data
     if isinstance(mat, bpy.types.Material):
-        from .AssetLibraryFunctions import sync_preview
-        sync_preview(mat)
+        from .AssetLibraryFunctions import sync_preview, _preview_sync_suppressed
+        if not _preview_sync_suppressed[0]:
+            sync_preview(mat)

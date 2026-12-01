@@ -195,7 +195,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     CB_overwriteMultiScaleFactor: BoolProperty(default=False, name="Step factor" , description=DESC_MULTI_SCALE_EXPORT)
 
     ST_pakExtractPath           : StringProperty(name="Pak Extract", default="", subtype="DIR_PATH", update=_save_settings,
-                                                 description="Folder of an extracted game pak (contains GameData/ and pak.index.json), used to build the default asset library")
+                                                 description="Folder of an extracted game pak (contains GameData/ and pak.index.json), used to build the internal game asset library")
     ST_materialLibPath          : StringProperty(name="MaterialLib Path", default=DEFAULT_MATERIAL_LIB_FILEPATH_TM2020,   subtype="FILE_PATH", update=_update_materiallib_path) #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
 
     LI_exportTargetType         : EnumProperty(items=[(ItemModel.Prefab, "Prefab", "Supports all features. Not editable in MeshModeler."), (ItemModel.MeshModeler, "MeshModeler", "Only Mesh and limited features. Can be edited in MeshModeler.")], name="Target Type", default=ItemModel.Prefab, description="Prefab = All features, MeshModeler = Only limited features, editable in MeshModeler.")
@@ -330,9 +330,13 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     #LI_materials                : EnumProperty(name="Material",                   items=getMaterials, update=updateMaterialSettings)
     LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions())
     LI_materialKind             : EnumProperty(name="Material Type", default="LINK", items=[
-        ("LINK", "Linked", "Nadeo material from the material library (link, color, physics, gameplay)", "LINKED", 0),
-        ("TEXTURESET", "Texture Set", "Tree model material: Image assets (local, only in this .blend)", "OUTLINER_OB_POINTCLOUD", 1),
-        ("CUSTOMMATERIAL", "Custom", "Own or game textures on a Nadeo shading model (local, only in this .blend)", "SHADING_TEXTURE", 2),
+        # display order: Linked (default), Custom, Texture Set; the numbers are the stored values
+        ("LINK", "Linked", "Default. A game material from the material library, optionally with color, physics or "
+                           "gameplay changes. Library materials can also be dragged from the Asset Browser directly", "LINKED", 0),
+        ("CUSTOMMATERIAL", "Custom", "Textures on a Nadeo shading model. Game textures (Internal Game Assets) need no "
+                                     "embedding; own textures do (advanced)", "SHADING_TEXTURE", 2),
+        ("TEXTURESET", "Texture Set", "Tree model material made of Image assets (embedded in maps, advanced)",
+         "OUTLINER_OB_POINTCLOUD", 1),
     ])
     ST_materialAddName          : StringProperty(name="Name",                     default="")
     LI_materialCollection       : EnumProperty(name="Collection",                 items=getMaterialCollectionTypes(), update=gameTypeGotUpdated)

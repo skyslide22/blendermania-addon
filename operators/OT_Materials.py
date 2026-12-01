@@ -63,6 +63,8 @@ class TM_OT_Materials_CreateLocal(Operator):
         props = mat.tm_asset_properties
         props.is_asset = True
         props.asset_type = kind
+        if kind == "TEXTURESET":
+            props.texture_set.veget_material_kind = "BARK"   # explicit: unset ones are migrated by the old rule
         sync_preview(mat)
 
         # continue editing it right here

@@ -15,6 +15,7 @@ DOTNET_COMMANDS = (
     PLAN_FBX_TO_GBX                  := "plan-fbx-to-gbx",
     CONVERT_ASSET                    := "convert-asset",
     CONVERT_FX_TO_JSON               := "convert-fx-to-json",
+    CONVERT_GBX_TO_GLTF              := "convert-gbx-to-gltf",
 
 )
 
@@ -257,9 +258,9 @@ WEBSPACE_DOTNET_EXECUTABLE   = GITHUB_ASSETS_BASE_URL + BLENDERMANIA_DOTNET+"/"+
 # UI only: an installed Material Assets Library is still used (shaders, texture fallback, MaterialLib.txt).
 PROMOTE_MATERIAL_ASSETS_LIBRARY     = False
 
-# Show "Build from game files" (pak extract -> default assets, Package for Release) in the TM Asset tab.
-# Maintainer-only (building a TM2020 Default Assets release), users install the finished release instead.
-SHOW_DEFAULT_ASSETS_BUILD           = True
+# Show "Build from game files" (pak extract -> internal game assets, Package for Release) in the TM Asset tab.
+# Maintainer-only (building a TM2020 Internal Game Assets release), users install the finished release instead.
+SHOW_INTERNAL_ASSETS_BUILD           = True
 
 # TM2020 Material Assets Library (community library by BigthirstyTM, V2 material workflow)
 # release tags are "v<version>-<edition>", each release has release.json (archives + sha256, file list) and N zip parts
@@ -270,18 +271,27 @@ MATERIAL_ASSETS_LIB_DOWNLOAD_BASE   = MATERIAL_ASSETS_LIB_URL + "/releases/downl
 MATERIAL_ASSETS_LIB_FALLBACK_VERSION= "1.0.0"   # used if the GitHub API is not reachable (rate limit)
 MATERIAL_ASSETS_LIB_NAME            = "TM2020 Material Assets Library"  # asset library name, same as the official installer
 MATERIAL_ASSETS_LIB_BLEND           = "Trackmania2020_assets.blend"
+# Blender 5.3+: the library is a remote asset library extension (materials are downloaded on demand by Blender);
+# MaterialLib.txt for the export is a separate download. Older Blender: the offline zip releases above.
+MATERIAL_ONLINE_LIB_MIN_BLENDER     = (5, 3, 0)
+MATERIAL_ONLINE_LIB_SITE            = "https://bigthirstytm.github.io/TM2020-Material-Assets-Library/"
+MATERIAL_ONLINE_LIB_REPO_URL        = MATERIAL_ONLINE_LIB_SITE + "extensions/index.json"
+MATERIAL_ONLINE_LIB_PKG_ID          = "trackmania_2020_materials_library"
+MATERIAL_ONLINE_LIB_NAME            = "Trackmania 2020 - Materials Library"
+MATERIAL_ONLINE_LIB_MATERIALLIB_URL = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib.txt"
+MATERIAL_ONLINE_LIB_MATERIALLIB_SHA = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib-SHA256.txt"
 MATERIAL_ASSETS_LIB_EDITIONS        = [
     ("materials-only", "Materials Only", "Native-linked (exportable) materials only, ~2.3 GB download"),
     ("complete",       "Complete",       "All materials incl. preview only assets (not exportable), ~3.3 GB download"),
 ]
 
-# Default asset library releases (game bitmaps/images/texture sets, see utils/DefaultAssetsLibrary.py).
-# TODO: put the GitHub repository ("owner/name") that hosts the releases here. Release tag: "default-assets-v<version>",
-# assets: release.json + the zip part(s) made by "Package for Release" (TM Asset tab > Default Assets).
-DEFAULT_ASSETS_RELEASE_REPOSITORY   = "AchimBunke/TM_DefaultAssets"
-DEFAULT_ASSETS_RELEASE_TAG_PREFIX   = "default-assets-v"
-DEFAULT_ASSETS_RELEASES_API         = "https://api.github.com/repos/" + DEFAULT_ASSETS_RELEASE_REPOSITORY + "/releases"
-DEFAULT_ASSETS_DOWNLOAD_BASE        = "https://github.com/" + DEFAULT_ASSETS_RELEASE_REPOSITORY + "/releases/download/"
+# Internal game asset library releases (game bitmaps/images/texture sets, see utils/InternalGameAssets.py).
+# TODO: put the GitHub repository ("owner/name") that hosts the releases here. Release tag: "internal-game-assets-v<version>",
+# assets: release.json + the zip part(s) made by "Package for Release" (TM Asset tab > Internal Game Assets).
+INTERNAL_ASSETS_RELEASE_REPOSITORY   = "AchimBunke/TM_DefaultAssets"
+INTERNAL_ASSETS_RELEASE_TAG_PREFIX   = "internal-game-assets-v"
+INTERNAL_ASSETS_RELEASES_API         = "https://api.github.com/repos/" + INTERNAL_ASSETS_RELEASE_REPOSITORY + "/releases"
+INTERNAL_ASSETS_DOWNLOAD_BASE        = "https://github.com/" + INTERNAL_ASSETS_RELEASE_REPOSITORY + "/releases/download/"
 
 # Game materials with the native "TargetColor" parameter: the converter writes ItemConfig colors as TargetColor,
 # so only these can be colored. Source: tm_native_parameters of the TM2020 Material Assets Library (16 of 847),
@@ -420,7 +430,7 @@ GAMETYPE_NAMES = (
 
 
 # Not all physic ids are listed in the NadeoimporterMaterialLib.txt [Maniaplanet && TM2020]
-MISSING_PHYSIC_IDS_IN_NADEOLIB = ["TechSuperMagnetic", "TechMagnetic", "TechMagneticAccel", "Offzone"]
+MISSING_PHYSIC_IDS_IN_NADEOLIB = ["TechSuperMagnetic", "TechMagnetic", "TechMagneticAccel", "OffZone"]
 
 
 # For better and faster selection in the dropdown menu

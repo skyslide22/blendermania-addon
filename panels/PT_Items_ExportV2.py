@@ -63,7 +63,7 @@ class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
             "----> no limit known for maps played offline",
             f"-> Maniaplanet: {MAX_EMBED_SIZE_MANIAPLANET} kilobytes",
             "",
-            "Items using custom textures (own assets, default assets, Material Library):",
+            "Items using custom textures (own assets, internal game assets, Material Library):",
             "-> the editor embeds only the item, not the files it uses",
             "-> embed them into the map with EmbedItems, otherwise other players",
             "----> don't see the textures (shown after export when needed)",

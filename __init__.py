@@ -91,6 +91,7 @@ from .operators.OT_Items_Templates         import *
 from .operators.OT_WikiLink                import * 
 from .operators.OT_Textures                import * 
 from .operators.OT_Imports                 import * 
+from .operators.OT_ItemImport              import classes as item_import_operator_classes
 from .operators.OT_VisibilitySelection     import *
 from .operators.OT_Items_Placement          import *
 from .operators.OT_Items_ExportV2           import *
@@ -101,6 +102,7 @@ from .operators.OT_AssetLibrary         import register as register_asset_librar
 
 from .panels.PT_Map_Manipulate          import *
 from .panels.PT_Imports                 import *
+from .panels.PT_ItemImport              import TM_PT_ItemImport   # view panel, registered with the views
 from .panels.PT_Settings                import *
 from .panels.PT_Items_Export            import *
 from .panels.PT_Items_ExportV2          import *
@@ -138,6 +140,7 @@ from .ui.drawers.custom_material import register as register_custom_material_dra
 
 from .NICE.nice import NICE_register, NICE_unregister
 from . import FX as TM_FX
+from . import importer as TM_Importer
 
 
 # owner of the object eventlistener
@@ -473,6 +476,8 @@ def register():
     register_placement_templates()
 
     register_asset_properties()
+    from .utils import AssetEditStaging
+    AssetEditStaging.register()
     register_asset_library_operators()
     AssetLibraries.register()
     OT_AssetLibraries.register()
@@ -518,6 +523,9 @@ def register():
     
     NICE_register()
     TM_FX.register()
+    TM_Importer.register()
+    for cls in item_import_operator_classes:
+        bpy.utils.register_class(cls)
 
     register_keymaps()
     register_outliner_menus()
@@ -575,6 +583,8 @@ def unregister():
 
     OT_AssetLibraries.unregister()
     AssetLibraries.unregister()
+    from .utils import AssetEditStaging
+    AssetEditStaging.unregister()
     unregister_asset_properties()
     unregister_asset_library_panels()
     unregister_asset_library_operators()
@@ -603,6 +613,9 @@ def unregister():
     from .ui.drawers.gameplay_dir import unregister_gameplay_dir
     unregister_gameplay_dir()
 
+    for cls in reversed(item_import_operator_classes):
+        bpy.utils.unregister_class(cls)
+    TM_Importer.unregister()
     TM_FX.unregister()
     NICE_unregister()
     unregister_keymaps()

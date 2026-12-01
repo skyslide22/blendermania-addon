@@ -70,6 +70,8 @@ try
             return await ConvertAssetsBatch.Execute(payload);
         case ReadPakAssets.COMMAND_NAME:
             return await ReadPakAssets.Execute(payload);
+        case ConvertGbxToGltf.COMMAND_NAME:
+            return await ConvertGbxToGltf.Execute(payload);
 
         default:
             throw new Exception("No such command: " + command);
@@ -79,7 +81,7 @@ try
 
 catch (Exception err)
 {
-    Console.WriteLine("Error: " + err.Message);
+    Console.WriteLine("Error: " + err.Message); if (Environment.GetEnvironmentVariable("BLENDERMANIA_DOTNET_TRACE") == "1") Console.WriteLine(err);
     return (int)ExitCodes.UnknownError;
 
 }

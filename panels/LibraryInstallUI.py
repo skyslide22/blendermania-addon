@@ -1,10 +1,10 @@
 """Install/update UI of the two downloadable asset libraries, shared by the Asset Library panel,
-Textures > Install & Update and the TM Asset tab.
+Texture Mods > Install & Update (addon textures only) and the TM Asset tab.
 
 - TM2020 Material Assets Library: materials + shaders + MaterialLib.txt. Promoted (required look) only with
   Constants.PROMOTE_MATERIAL_ASSETS_LIBRARY, otherwise the original addon downloads (draw_addon_textures) come first.
-- TM2020 Default Assets: game bitmaps/images/tree texture sets, only needed for custom texture sets,
-  vegetation and particle effects that should reuse game textures.
+- TM2020 Internal Game Assets: game images/bitmaps/tree texture sets + custom materials. Images in custom materials
+  are referenced from the game (nothing embedded, no export); Texture.Gbx export only for bitmaps (trees, fx).
 """
 
 import os
@@ -33,22 +33,22 @@ MATERIAL_LIBRARY_INFO = (
     "Nothing of it is embedded in maps: items link the game materials",
 )
 
-DEFAULT_ASSETS_INFO = (
-    "TM2020 Default Assets",
+INTERNAL_ASSETS_INFO = (
+    "TM2020 Internal Game Assets",
     "",
-    "WHAT: game textures as linkable assets: Bitmaps (Texture.Gbx), Images (.dds)",
-    "----> and Texture Sets (from the game's trees)",
-    "WHY: reuse game textures for custom texture sets, vegetation (veget trees)",
-    "----> and particle effects without extracting the game files yourself",
-    "WHEN: RARELY needed, only if you want to use game textures in such features",
-    "----> normal items with game materials do NOT need it",
+    "WHAT: the game's textures as assets: Images (.dds), Bitmaps (Texture.Gbx),",
+    "----> Texture Sets (from the game's trees) and ready-made Custom Materials",
+    "WHY: game textures on your meshes (custom materials) without extracting game files",
+    "----> normal items with library (linked) materials do NOT need it",
     "",
-    "Where: <Trackmania>/Items/_BlenderAssets/DefaultAssets",
-    "-> registered in the Asset Browser as 'TM2020 Default Assets' (import method Link)",
-    "After installing: open TM2020_DefaultAssets.blend once and run",
-    "----> TM Asset > Export > Export All, this writes the Texture.Gbx files",
-    "----> (releases ship no .gbx), without them the assets are not usable in game",
-    "Referenced textures are copies under Items, they ARE embedded in maps (size!)",
+    "Custom materials: game images are referenced inside the game,",
+    "----> nothing is embedded and nothing has to be exported. Ready to use.",
+    "Bitmaps (particle fx, tree leaves) and texture sets (trees) use copies under Items:",
+    "----> they ARE embedded in maps, and bitmaps need their Texture.Gbx:",
+    "----> open the library .blend once and run TM Asset > Export > Export All",
+    "",
+    "Where: <Trackmania>/Items/_BlenderAssets/InternalGameAssets",
+    "-> registered in the Asset Browser as 'TM2020 Internal Game Assets' (import method Link)",
     "",
     "Own (custom) assets: create them in a .blend that is saved INSIDE the",
     "Trackmania Items folder (e.g. Items/_BlenderAssets/MyAssets/MyAssets.blend),",
@@ -100,7 +100,9 @@ def draw_custom_assets_location_warning(layout) -> None:
 
 
 ADDON_TEXTURES_INFO = (
-    "Addon textures & asset library (original Blendermania downloads)",
+    "Legacy: addon textures & asset library (original Blendermania downloads)",
+    "Only needed for the Legacy workflow, or for Standard without the Material Library",
+    "(a linked material created with the Material Library uses the library's own textures)",
     "",
     "Install <Environment> Textures:",
     "-> downloads the game textures used by the ADDON shaders (viewport only)",
@@ -112,31 +114,34 @@ ADDON_TEXTURES_INFO = (
 )
 
 
-def draw_addon_textures(layout, tm_props) -> None:
-    """install box of the original addon downloads (game textures + material asset library)"""
+def draw_addon_textures(layout, tm_props, textures_only: bool = False) -> None:
+    """install box of the original addon downloads (game textures + material asset library);
+    textures_only: only the texture download (Texture Mods tab, no Blender materials there)"""
     from .PT_DownloadProgress import render_donwload_progress_bar
 
     box = layout.box()
     col = box.column(align=True)
     row = col.row(align=True)
-    row.label(text="Addon Textures & Asset Library", icon=ICON_TEXTURE)
-    draw_info_button(row, "Addon textures", ADDON_TEXTURES_INFO)
-    if not PROMOTE_MATERIAL_ASSETS_LIBRARY:
-        sub = col.column(align=True)
-        sub.scale_y = 0.8
-        sub.label(text="Game textures + pre-made materials")
-        sub.label(text="Recommended", icon=ICON_INFO)
+    row.label(text="Legacy: Addon Textures" if textures_only else "Legacy: Addon Textures & Asset Library",
+              icon=ICON_TEXTURE)
+    draw_info_button(row, "Legacy addon textures", ADDON_TEXTURES_INFO)
+    sub = col.column(align=True)
+    sub.scale_y = 0.8
+    if textures_only:
+        sub.label(text="Game textures for the addon shaders (viewport only)")
+    else:
+        sub.label(text="Old addon shaders' textures + pre-made materials")
+    sub.label(text="Only for Legacy, or without the Material Library", icon=ICON_INFO)
     col.separator()
 
     idle = tm_props.CB_DL_ProgressRunning is False
     row = col.row(align=True)
     row.enabled = idle
-    row.scale_y = 1.5
     row.operator("view3d.tm_installgametextures", text=f"Install {tm_props.LI_DL_TextureEnvi} Textures", icon=ICON_TEXTURE)
-    row = col.row(align=True)
-    row.enabled = idle
-    row.scale_y = 1.5
-    row.operator("view3d.tm_installgameassetslibrary", text="Install Complete Asset Library", icon=ICON_ASSETS)
+    if not textures_only:
+        row = col.row(align=True)
+        row.enabled = idle
+        row.operator("view3d.tm_installgameassetslibrary", text="Install Complete Asset Library", icon=ICON_ASSETS)
     render_donwload_progress_bar(box)
 
 
@@ -151,7 +156,7 @@ def draw_material_library(layout, tm_props, compact: bool = False) -> None:
     box = layout.box()
     col = box.column(align=True)
     row = col.row(align=True)
-    row.label(text="Material Library" if promoted else "Material Library (optional, beta)", icon=ICON_MATERIAL)
+    row.label(text="Material Library", icon=ICON_MATERIAL)
     row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ASSETS_LIB_URL
     draw_info_button(row, "Material Library", MATERIAL_LIBRARY_INFO)
 
@@ -161,7 +166,7 @@ def draw_material_library(layout, tm_props, compact: bool = False) -> None:
     if promoted:
         sub.label(text="Needed for every export", icon=ICON_INFO)
     else:
-        sub.label(text="Not needed, addon textures are used", icon=ICON_INFO)
+        sub.label(text="Recommended: game look for linked materials", icon=ICON_INFO)
 
     col.separator()
     if info:
@@ -177,9 +182,14 @@ def draw_material_library(layout, tm_props, compact: bool = False) -> None:
         row.alert = True
         row.label(text="Not installed (needed!)", icon=ICON_ERROR)
     else:
-        col.label(text="Not installed (optional)", icon=ICON_INFO)
+        col.label(text="Not installed", icon=ICON_INFO)
+
+    _draw_online_material_library(col, tm_props)
 
     col.separator()
+    from ..utils.MaterialAssetsLibrary import supports_online_library
+    if supports_online_library():
+        col.label(text="Offline (zip download, all Blender versions):")
     row = col.row(align=True)
     row.prop(tm_props, "LI_DL_MaterialAssetsEdition", expand=True)
     row = col.row(align=True)
@@ -193,72 +203,111 @@ def draw_material_library(layout, tm_props, compact: bool = False) -> None:
         col.operator("view3d.tm_cancel_material_assets_library", icon="CANCEL")
 
 
-def draw_default_assets(layout, scene, show_build: bool = False) -> None:
-    """install / update box of the TM2020 Default Assets (+ build from a pak extract for maintainers)"""
-    from pathlib import Path
-    from ..utils.DefaultAssetsLibrary import (get_default_assets_info, is_release_repository_configured,
-                                              DEFAULT_ASSETS_LIB_NAME, DEFAULT_ASSETS_BLEND)
-    from ..operators.OT_AssetLibrary import DEFAULT_ASSETS_TASK_KEY, draw_update_check
+def _draw_online_material_library(col, tm_props) -> None:
+    """Blender 5.3+: BigthirstyTM's remote asset library extension + its MaterialLib.txt"""
+    from ..utils.MaterialAssetsLibrary import get_online_library_state
+    state = get_online_library_state()
+    col.separator()
+    if not state["supported"]:
+        sub = col.column(align=True)
+        sub.scale_y = 0.8
+        sub.label(text="Blender 5.3+: online library (downloads on demand)", icon=ICON_INFO)
+        return
+    box = col.box().column(align=True)
+    row = box.row(align=True)
+    row.label(text="Online library (Blender 5.3+)", icon="URL")
+    row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
+    if state["library"]:
+        box.label(text=f"Added: {MATERIAL_ONLINE_LIB_NAME}", icon=ICON_CHECKED)
+    elif state["repo"]:
+        box.label(text="Repository added, library not installed yet", icon=ICON_INFO)
+    else:
+        box.label(text="Materials are downloaded by Blender when used")
+    if not state["library"]:
+        box.operator("tm.add_online_material_library", icon="ADD")
+    lib = os.path.normcase(bpy.path.abspath(tm_props.ST_materialLibPath or ""))
+    online_lib = lib.endswith(os.path.normcase(os.path.join("online", "materiallib.txt")))
+    row = box.row(align=True)
+    row.operator("tm.download_online_materiallib",
+                 text="Update MaterialLib.txt" if online_lib else "Download MaterialLib.txt", icon="IMPORT")
+    if state["library"] and not online_lib:
+        box.label(text="The export needs the MaterialLib.txt", icon=ICON_INFO)
 
-    info = get_default_assets_info()
+
+def draw_internal_assets(layout, scene, show_build: bool = False) -> None:
+    """install / update box of the TM2020 Internal Game Assets (+ build from a pak extract for maintainers)"""
+    from pathlib import Path
+    from ..utils.InternalGameAssets import (get_internal_assets_info, is_release_repository_configured,
+                                              INTERNAL_ASSETS_LIB_NAME, INTERNAL_ASSETS_BLEND)
+    from ..operators.OT_AssetLibrary import INTERNAL_ASSETS_TASK_KEY, draw_update_check
+
+    info = get_internal_assets_info()
     box = layout.box()
     col = box.column(align=True)
     row = col.row(align=True)
-    row.label(text="Default Assets (optional)", icon=ICON_TEXTURE)
-    draw_info_button(row, "Default Assets", DEFAULT_ASSETS_INFO)
+    row.label(text="Internal Game Assets", icon=ICON_TEXTURE)
+    draw_info_button(row, "Internal Game Assets", INTERNAL_ASSETS_INFO)
 
     sub = col.column(align=True)
     sub.scale_y = 0.8
-    sub.label(text="Game textures as assets")
-    sub.label(text="Rarely needed (trees, fx)", icon=ICON_INFO)
+    sub.label(text="Game textures + custom materials")
+    sub.label(text="Custom materials: no embedding needed", icon=ICON_INFO)
 
     col.separator()
     if info:
         game = f", game {info['game_source']}" if info.get("game_source") else ""
         col.label(text=f"Installed: {info.get('version', '?')}{game}", icon=ICON_CHECKED)
-        col.label(text=f"{info.get('bitmaps', '?')} bitmaps, {info.get('images', '?')} images, "
-                       f"{info.get('texture_sets', '?')} texture sets")
-        blend = str(Path(info["path"]) / DEFAULT_ASSETS_BLEND)
+        cms = info.get("custom_materials")
+        if cms is not None:
+            col.label(text=f"{cms} custom materials, {info.get('images', '?')} images")
+            col.label(text=f"{info.get('bitmaps', '?')} bitmaps, {info.get('texture_sets', '?')} texture sets")
+        else:
+            col.label(text=f"{info.get('bitmaps', '?')} bitmaps, {info.get('images', '?')} images, "
+                           f"{info.get('texture_sets', '?')} texture sets")
+            col.label(text="Rebuild/update for ready-made custom materials", icon=ICON_INFO)
+        blend = str(Path(info["path"]) / INTERNAL_ASSETS_BLEND)
         row = col.row(align=True)
-        row.operator("wm.open_mainfile", text="Open Library .blend", icon="FILE_BLEND").filepath = blend
+        is_open = os.path.normcase(bpy.data.filepath) == os.path.normcase(blend)
+        sub = row.row(align=True)
+        sub.enabled = not is_open
+        sub.operator("tm.edit_asset_library", text="Library .blend is open" if is_open else "Open Library .blend",
+                     icon="FILE_BLEND").filepath = blend
         row.operator("wm.path_open", text="", icon="FILE_FOLDER").filepath = info["path"]
 
+        # Texture.Gbx are only needed for Bitmap assets (particle fx, tree leaves/texture sets); custom materials
+        # reference the game images directly -> optional, no warning
         gbx = info.get("exported")
         bitmaps = info.get("bitmaps", 0) or 0
-        if gbx is not None and bitmaps and gbx < bitmaps and not is_running(DEFAULT_ASSETS_TASK_KEY):
-            warn = col.box().column(align=True)
-            warn.alert = True
-            if gbx == 0:
-                warn.label(text="Not exported yet - not usable in game!", icon=ICON_ERROR)
-            else:
-                warn.label(text=f"Only {gbx}/{bitmaps} Texture.Gbx exported!", icon=ICON_ERROR)
-            warn.label(text="Open the library .blend, then")
-            warn.label(text="TM Asset > Export > Export All")
-            if os.path.normcase(bpy.data.filepath) == os.path.normcase(blend):
-                warn.label(text="(this is the library .blend)", icon=ICON_INFO)
+        if gbx is not None and bitmaps and gbx < bitmaps and not is_running(INTERNAL_ASSETS_TASK_KEY):
+            note = col.box().column(align=True)
+            note.scale_y = 0.8
+            note.label(text=f"Bitmaps: {gbx}/{bitmaps} Texture.Gbx exported", icon=ICON_INFO)
+            note.label(text="Only needed for particle fx / trees")
+            note.label(text="(library .blend: TM Asset > Export All)" if not is_open
+                       else "(TM Asset > Export > Export All)")
     else:
-        col.label(text="Not installed (optional)", icon=ICON_INFO)
+        col.label(text="Not installed", icon=ICON_INFO)
 
     col.separator()
     row = col.row(align=True)
     row.scale_y = 1.2
     sub = row.row(align=True)
     sub.enabled = is_release_repository_configured()
-    sub.operator("tm.install_default_assets",
-                 text="Update Default Assets" if info else "Install Default Assets", icon="IMPORT")
+    sub.operator("tm.install_internal_assets",
+                 text="Update Internal Game Assets" if info else "Install Internal Game Assets", icon="IMPORT")
     row.operator("tm.check_asset_updates", text="", icon="FILE_REFRESH").library = "default"
     if not is_release_repository_configured():
         col.label(text="No release repository set (utils/Constants.py)", icon=ICON_ERROR)
     draw_update_check(col, "default")
 
-    draw_task_status(col, DEFAULT_ASSETS_TASK_KEY)
-    if is_running(DEFAULT_ASSETS_TASK_KEY):
-        col.operator("tm.cancel_default_assets", icon="CANCEL")
+    draw_task_status(col, INTERNAL_ASSETS_TASK_KEY)
+    if is_running(INTERNAL_ASSETS_TASK_KEY):
+        col.operator("tm.cancel_internal_assets", icon="CANCEL")
 
     if show_build:
         sub = box.box().column(align=True)
         sub.label(text="Build from game files")
         sub.prop(scene.tm_props, "ST_pakExtractPath", text="Pak Extract")
         row = sub.row(align=True)
-        row.operator("tm.build_default_assets", text="Build", icon="ADD")
-        row.operator("tm.package_default_assets", text="Package for Release", icon="PACKAGE")
+        row.operator("tm.build_internal_assets", text="Build", icon="ADD")
+        row.operator("tm.package_internal_assets", text="Package for Release", icon="PACKAGE")
