@@ -156,9 +156,43 @@ def total_matrix(col, t_ms, cache, stack=(), no_rot=False):
 _written = {}      # ob.name -> (M applied, matrix_world read back after writing)
 _busy = [False]
 _t = [0.0]
+_scoped = [set()]  # names of the moving collections currently previewed
 
 def _moving_collections():
     return [c for c in bpy.data.collections if getattr(c, CollectionProp.MOVING_GROUP)]
+
+# ---------- scope (active collection only) ----------
+def scope_collection(scene=None, context=None):
+    """collection the previews are limited to, None = everything.
+    The item (root) of the selected active object, else of the active collection, so a moving group / tree model inside it counts for the whole item."""
+    context = context or bpy.context
+    scene = scene or context.scene
+    if scene is None or not getattr(scene, "tm_preview_active_collection_only", False):
+        return None
+    vl = getattr(context, "view_layer", None)
+    if vl is None:
+        return None
+    ob = vl.objects.active
+    if ob is not None and ob.select_get(view_layer=vl) and ob.users_collection:
+        col = ob.users_collection[0]     # selected active object wins (clicking a collection deselects objects)
+    elif vl.active_layer_collection is not None:
+        col = vl.active_layer_collection.collection
+    else:
+        return None
+    if col is None or col == scene.collection:
+        return None                      # scene collection active = everything
+    from .FunctionsV2 import get_item_root
+    return get_item_root(col, scene) or col
+
+def collection_in_scope(col, scope) -> bool:
+    return scope is None or col == scope or col in scope.children_recursive
+
+def object_in_scope(ob, scope) -> bool:
+    return scope is None or ob.name in scope.all_objects
+
+def _scoped_moving_collections(scene):
+    scope = scope_collection(scene)
+    return [c for c in _moving_collections() if collection_in_scope(c, scope)]
 
 def _objects_to_track(col):
     objs = set(col.all_objects)
@@ -211,11 +245,19 @@ def commit_edits():
             _store_rest(ob, M_new.inverted_safe() @ ob.matrix_world)
         _written[name] = (M_new, ob.matrix_world.copy(), cn)
 
-def capture_rest():
-    for col in _moving_collections():
+def capture_rest(cols=None):
+    for col in (_moving_collections() if cols is None else cols):
         for ob in _objects_to_track(col):
             if "tm_rest" not in ob:
                 _store_rest(ob, ob.matrix_world)
+
+def _restore_objects(objs):
+    for ob in objs:
+        if "tm_rest" in ob:
+            f = ob["tm_rest"]
+            ob.matrix_world = Matrix([f[i*4:i*4+4] for i in range(4)])
+            del ob["tm_rest"]
+        _written.pop(ob.name, None)
 
 def restore_rest():
     commit_edits()
@@ -225,6 +267,7 @@ def restore_rest():
             ob.matrix_world = Matrix([f[i*4:i*4+4] for i in range(4)])
             del ob["tm_rest"]
     _written.clear()
+    _scoped[0] = set()
 
 # ---------- evaluation ----------
 def current_time_ms(scene):
@@ -265,7 +308,18 @@ def apply_preview(scene):
         t_ms = current_time_ms(scene)
         _t[0] = t_ms
         cache = {}
-        for col in _moving_collections():
+        cols = _scoped_moving_collections(scene)
+        names = {c.name for c in cols}
+        if names != _scoped[0]:
+            # scope changed: objects leaving it go back to rest, entering ones are captured at rest
+            keep = set()
+            for c in cols:
+                keep.update(_objects_to_track(c))
+            _restore_objects([o for c in _moving_collections() if c.name not in names
+                              for o in _objects_to_track(c) if o not in keep])
+            capture_rest([c for c in cols if c.name not in _scoped[0]])
+            _scoped[0] = names
+        for col in cols:
             M = total_matrix(col, t_ms, cache)
             for ob in _objects_to_track(col):
                 if "tm_rest" not in ob:
@@ -325,11 +379,43 @@ def _start_tick():
     if not bpy.app.timers.is_registered(_tick):
         bpy.app.timers.register(_tick)
 
+# ---------- scope watcher ----------
+_scope_key = [None]
+
+def _current_scope_key(scene):
+    scope = scope_collection(scene)
+    return scope.name if scope is not None else None
+
+def _scope_watch():
+    """the active collection has no update callback: poll it while a preview is on"""
+    scene = bpy.context.scene
+    if scene is None or not any_preview_active(scene):
+        _scope_key[0] = None
+        return None
+    key = _current_scope_key(scene)
+    if key != _scope_key[0]:
+        _scope_key[0] = key
+        apply_preview(scene)
+        apply_uv_anims(scene)
+        redraw_viewports()
+    return 0.25
+
+def _start_scope_watch():
+    if not bpy.app.timers.is_registered(_scope_watch):
+        bpy.app.timers.register(_scope_watch, first_interval=0.25)
+
+def _u_scope(self, ctx):
+    _scope_key[0] = _current_scope_key(self)
+    apply_preview(self)
+    apply_uv_anims(self)
+    redraw_viewports()
+
 # ---------- update callbacks ----------
 def _u_enabled(self, ctx):
     if self.tm_preview_enabled:
-        capture_rest()
-        apply_preview(self)
+        _scoped[0] = set()
+        apply_preview(self)          # captures the rest of the collections in scope
+        _start_scope_watch()
         if self.tm_preview_playing and not self.tm_preview_use_timeline:
             _start_tick()
     else:
@@ -359,6 +445,8 @@ def _u_uv_anims(self, ctx):
 
 def on_preview_toggled(scene):
     """an overlay preview (particles / trees) was switched on: keep a running clock going"""
+    if any_preview_active(scene):
+        _start_scope_watch()
     if scene.tm_preview_playing and not scene.tm_preview_use_timeline and any_preview_active(scene):
         _start_tick()
 
@@ -366,7 +454,7 @@ def on_preview_toggled(scene):
 def tm_preview_load(_dummy=None):
     """a saved 'playing' state has no timer after loading: restart it"""
     scene = bpy.context.scene
-    if scene is not None and getattr(scene, "tm_preview_playing", False):
+    if scene is not None and (getattr(scene, "tm_preview_playing", False) or any_preview_active(scene)):
         on_preview_toggled(scene)
 
 def disable_animation_preview(scene=None):
@@ -377,7 +465,7 @@ def disable_animation_preview(scene=None):
     else:
         restore_rest()
 
-_PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "uv_anims")
+_PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "uv_anims", "active_collection_only")
 
 def register_animation_preview():
     S = bpy.types.Scene
@@ -395,6 +483,10 @@ def register_animation_preview():
     S.tm_preview_uv_anims = BoolProperty(name="UV Anims", default=False, update=_u_uv_anims,
                                          description="Preview the UV animations of custom materials (TIAdd glow) "
                                                      "in Material Preview / Rendered shading")
+    S.tm_preview_active_collection_only = BoolProperty(
+        name="Active Collection Only", default=True, update=_u_scope,
+        description="Preview only the item of the selected active object, else of the active collection (moving parts, particles, tree leaves, "
+                    "UV animations). Scene Collection active = everything")
     H = bpy.app.handlers
     H.frame_change_post.append(tm_preview_handler)
     H.depsgraph_update_post.append(tm_detect_edits)
@@ -411,8 +503,9 @@ def unregister_animation_preview():
                     (H.load_post, tm_preview_load)):
         if fn in lst:
             lst.remove(fn)
-    if bpy.app.timers.is_registered(_tick):
-        bpy.app.timers.unregister(_tick)
+    for fn in (_tick, _scope_watch):
+        if bpy.app.timers.is_registered(fn):
+            bpy.app.timers.unregister(fn)
     restore_rest()
     for n in _PROPS:
         delattr(bpy.types.Scene, "tm_preview_" + n)

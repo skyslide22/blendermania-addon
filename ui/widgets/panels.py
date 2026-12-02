@@ -1,5 +1,5 @@
 import bpy
-from bpy.props import StringProperty, CollectionProperty
+from bpy.props import StringProperty, CollectionProperty, BoolProperty
 
 # root package of the addon ("blendermania-addon", "blendermania-addon-master", "bl_ext.<repo>.blendermania", ...):
 # AddonPreferences.bl_idname and preferences.addons[] key must match the installed module name
@@ -12,7 +12,11 @@ class TM_Preferences(bpy.types.AddonPreferences):
     bl_idname = ADDON_ID
  
     hidden_views: CollectionProperty(type=TM_HiddenView)
- 
+    online_material_library_asked: BoolProperty(
+        name="Online material library question shown",
+        description="Blender 5.3+: the first-start question about linking the online material library was shown",
+        default=False)
+
     def draw(self, context):
         self.layout.label(text="Panel visibility is managed in the 'Views' panel.")
 

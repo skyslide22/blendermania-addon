@@ -436,6 +436,11 @@ def _deferred_migration():
         migrate_legacy_install()
     except Exception as e:
         print(f"Blendermania: migrating the internal game assets failed: {e}")
+    try:
+        from .MaterialAssetsLibrary import ask_online_library_once
+        ask_online_library_once()
+    except Exception as e:
+        print(f"Blendermania: online material library question failed: {e}")
     return None
 
 

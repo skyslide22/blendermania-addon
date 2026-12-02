@@ -280,6 +280,19 @@ MATERIAL_ONLINE_LIB_PKG_ID          = "trackmania_2020_materials_library"
 MATERIAL_ONLINE_LIB_NAME            = "Trackmania 2020 - Materials Library"
 MATERIAL_ONLINE_LIB_MATERIALLIB_URL = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib.txt"
 MATERIAL_ONLINE_LIB_MATERIALLIB_SHA = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib-SHA256.txt"
+# optional BigthirstyTM add-on extensions (Blender 5.3+), each in its own extension repository; never auto installed
+BIGTHIRSTY_EXTRAS = (
+    {"key": "studio_lights", "name": "Studio Lights", "repo_name": "TM2020 Studio Lights",
+     "repo_url": MATERIAL_ONLINE_LIB_SITE + "studio-lights/index.json", "pkg_id": "trackmania_2020_studio_lights",
+     "site": MATERIAL_ONLINE_LIB_SITE + "studio-lights/", "size": "~380 MB download, ~670 MB installed",
+     "lines": ("20 Trackmania HDRIs for the viewport",
+               "Material Preview: TM2020_ lights"), "icon": "LIGHT_SUN"},
+    {"key": "materials_toolbox", "name": "Materials Toolbox", "repo_name": "TM2020 Materials Toolbox",
+     "repo_url": MATERIAL_ONLINE_LIB_SITE + "materials-toolbox/index.json", "pkg_id": "materials_toolbox",
+     "site": MATERIAL_ONLINE_LIB_SITE + "materials-toolbox/", "size": "~30 MB download",
+     "lines": ("Foliage preview on terrain materials",
+               "Animations on the preview clock"), "icon": "OUTLINER_OB_FORCE_FIELD"},
+)
 MATERIAL_ASSETS_LIB_EDITIONS        = [
     ("materials-only", "Materials Only", "Native-linked (exportable) materials only, ~2.3 GB download"),
     ("complete",       "Complete",       "All materials incl. preview only assets (not exportable), ~3.3 GB download"),

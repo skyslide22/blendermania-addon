@@ -9,7 +9,7 @@ from bpy.types import (
 )
 from ..ui.widgets.panels import ViewPanelMixin
 from ..utils.materialLib import material_supports_color, is_link_search_synced, request_link_search_sync
-from ..utils.MaterialAssetsLibrary import get_installed_library_path, find_library_material
+from ..utils.MaterialAssetsLibrary import has_material_library, find_library_material
 
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..utils.Functions  import *
@@ -317,7 +317,7 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         """TM2020 Material Assets Library: shader of the library material with the same link is copied on create/update"""
         left.label(text="Shader")
         row = right.row(align=True)
-        if get_installed_library_path() is None:
+        if not has_material_library():
             # installed from the Asset Library panel (or Settings > Asset Libraries)
             row.alert = PROMOTE_MATERIAL_ASSETS_LIBRARY
             row.label(text="Addon shader (no Material Library)", icon=ICON_INFO)

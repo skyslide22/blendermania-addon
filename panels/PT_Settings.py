@@ -106,7 +106,7 @@ class TM_PT_Settings(Panel):
         row = col.row(align=True)
         row.operator("view3d.tm_open_url", text="",icon_value=get_addon_icon("GITHUB")).url = URL_GITHUB
         row.operator("view3d.tm_open_url", text="",icon_value=get_addon_icon("DISCORD")).url = URL_DISCORD
-        row.operator("view3d.tm_open_url", text="Open Wiki").url = wiki_url("start")
+        row.operator("view3d.tm_open_url", text="Open Wiki").url = URL_DOCUMENTATION  # wiki Home (workflow chooser)
         
         col = box.column(align=True)
         row = col.row(align=True)

@@ -92,15 +92,17 @@ def draw_preview(l, ctx):
     r.operator("tm.reset_animation_time", text="", icon='LOOP_BACK')
     if not s.tm_preview_use_timeline:
         col.prop(s, "tm_preview_speed")
+    if hasattr(s, "tm_preview_active_collection_only"):
+        from ..utils.Animations import scope_collection
+        r = l.row(align=True)
+        r.prop(s, "tm_preview_active_collection_only")
+        if s.tm_preview_active_collection_only:
+            scope = scope_collection(s, ctx)
+            r.label(text=scope.name if scope else "(all)", icon='OUTLINER_COLLECTION')
     l.prop(s, "tm_preview_use_timeline")
     l.label(text=f"Play/Pause: {PLAY_SHORTCUT}", icon='INFO')
 
     draw_auto_keying_warning(l, ctx)
-
-    if s.tm_preview_enabled:
-        box = l.box().column(align=True)
-        box.label(text="Objects are moved while active,", icon='INFO')
-        box.label(text="edit while paused or off")
 
 
 class TM_PT_Animation_Preview(ViewPanelMixin, Panel):

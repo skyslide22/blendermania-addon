@@ -482,13 +482,105 @@ class TM_OT_AddOnlineMaterialLibrary(Operator):
     def execute(self, context):
         from ..utils import MaterialAssetsLibrary as MAL
         try:
-            self.report({"INFO"}, MAL.add_online_library())
+            message = MAL.link_online_library()
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             from ..utils.Constants import MATERIAL_ONLINE_LIB_SITE
             bpy.ops.wm.url_open(url=MATERIAL_ONLINE_LIB_SITE)
             return {"CANCELLED"}
+        self.report({"INFO"}, message)
         return {"FINISHED"}
+
+
+class TM_OT_BigthirstyExtra(Operator):
+    bl_idname = "tm.bigthirsty_extra"
+    bl_label = "Optional BigthirstyTM Extension"
+    bl_options = {"INTERNAL"}
+
+    key: bpy.props.StringProperty()
+    action: bpy.props.EnumProperty(items=(("INSTALL", "Install", ""), ("REMOVE", "Remove", ""),
+                                          ("ENABLE", "Enable", "")))
+
+    @classmethod
+    def description(cls, context, props):
+        from ..utils.MaterialAssetsLibrary import get_extra
+        extra = get_extra(props.key) or {}
+        name = extra.get("name", props.key)
+        if props.action == "INSTALL":
+            return (f"Install BigthirstyTM's {name} add-on (Blender 5.3+, {extra.get('size', '')}). Adds its "
+                    "extension repository to your preferences; Blender downloads it in the background")
+        if props.action == "REMOVE":
+            return f"Uninstall {name} (like Preferences > Add-ons)"
+        return f"Enable the installed {name} add-on"
+
+    def invoke(self, context, event):
+        from ..utils.MaterialAssetsLibrary import get_extra
+        extra = get_extra(self.key)
+        if extra is None:
+            return {"CANCELLED"}
+        if self.action == "INSTALL":
+            return context.window_manager.invoke_confirm(
+                self, event, title=f"Install {extra['name']}?", confirm_text="Install", icon="INFO",
+                message=f"{extra['size']}. Adds the repository bigthirstytm.github.io ({extra['name']}).")
+        if self.action == "REMOVE":
+            return context.window_manager.invoke_confirm(
+                self, event, title=f"Uninstall {extra['name']}?", confirm_text="Uninstall", icon="WARNING_LARGE")
+        return self.execute(context)
+
+    def execute(self, context):
+        from ..utils import MaterialAssetsLibrary as MAL
+        extra = MAL.get_extra(self.key)
+        if extra is None:
+            return {"CANCELLED"}
+        try:
+            if self.action == "INSTALL":
+                MAL.install_extra(extra)
+                self.report({"INFO"}, f"{extra['name']}: download started (progress in the status bar)")
+            elif self.action == "REMOVE":
+                MAL.uninstall_extra(extra)
+                self.report({"INFO"}, f"{extra['name']} uninstalled")
+            else:
+                _, repo = MAL._repo_by_url(extra["repo_url"])
+                if repo is None:
+                    return {"CANCELLED"}
+                bpy.ops.preferences.addon_enable(module=f"bl_ext.{repo.module}.{extra['pkg_id']}")
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class TM_OT_AskOnlineMaterialLibrary(Operator):
+    """first start on Blender 5.3+: asked once (MaterialAssetsLibrary.ask_online_library_once)"""
+    bl_idname = "tm.ask_online_material_library"
+    bl_label = "Blendermania: Online Material Library"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=430, confirm_text="Link Library",
+                                                          cancel_default=False)
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        col.label(text="Link BigthirstyTM's TM2020 material library?", icon="URL")
+        col.separator()
+        col.label(text="Game materials + shaders in the Asset Browser.")
+        col.label(text="Only the small listing is added now, materials are downloaded when used.")
+        col.label(text="Adds the extension repository bigthirstytm.github.io to your preferences.")
+        if not getattr(bpy.app, "online_access", False):
+            col.separator()
+            row = col.row()
+            row.alert = True
+            row.label(text="Needs Allow Online Access (Preferences > System).", icon="ERROR")
+        col.separator()
+        col.label(text="Asked only once. Later: Asset Library tab > Add Online Library", icon="INFO")
+
+    def execute(self, context):
+        if not getattr(bpy.app, "online_access", False):
+            bpy.ops.extensions.userpref_allow_online_popup("INVOKE_DEFAULT")
+            self.report({"WARNING"}, "Allow Online Access, then use Asset Library > Add Online Library")
+            return {"CANCELLED"}
+        return bpy.ops.tm.add_online_material_library("EXEC_DEFAULT")
 
 
 class TM_OT_DownloadOnlineMaterialLib(Operator):
@@ -512,6 +604,8 @@ classes = (
     TM_OT_AssignSelectedAsset,
     TM_OT_ClearAssetField,
     TM_OT_AddOnlineMaterialLibrary,
+    TM_OT_AskOnlineMaterialLibrary,
+    TM_OT_BigthirstyExtra,
     TM_OT_DownloadOnlineMaterialLib,
     TM_OT_BuildInternalAssets,
     TM_OT_InstallInternalAssets,

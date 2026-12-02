@@ -97,7 +97,7 @@ def preview_time_s(scene) -> float:
 class FXPreview(bpy.types.PropertyGroup):
     show: BoolProperty(name="Particles", default=False, update=_toggled,
                        description="Draw an approximate particle preview in the viewport (overlay, adds nothing to the scene)")
-    scope: EnumProperty(name="Show", items=SCOPES, default="ACTIVE", update=_redraw)
+    scope: EnumProperty(name="Show", items=SCOPES, default="ACTIVE", update=_redraw)   # unused, kept for saved files
     shape: EnumProperty(name="Shape", items=SHAPES, default="POINT", update=_redraw)
     radius: FloatProperty(name="Spawn size", default=0.5, min=0.0, update=_redraw, description="Preview only")
     use_spawn: BoolProperty(name="From GPU spawn", default=True, update=_redraw,
@@ -694,12 +694,16 @@ def tree_models(context) -> list:
     """(collection, tree settings, tree anchor matrix) of every visible tree model with propagation enabled."""
     from ..properties.PropertyIdentifiers import CollectionProp
     from ..utils.FunctionsV2 import is_tree_model_collection
+    from ..utils.Animations import scope_collection, collection_in_scope
+    scope = scope_collection(context.scene, context)
     out = []
     for col in bpy.data.collections:
         if not is_tree_model_collection(col) or col.hide_viewport:
             continue
         tree = getattr(col, CollectionProp.VEGET_TREE, None)
         if tree is None or not tree.enable_propagation:
+            continue
+        if not collection_in_scope(col, scope):
             continue
         anchor = tree_anchor(col)
         if anchor is not None:
@@ -708,10 +712,10 @@ def tree_models(context) -> list:
 
 
 def _fx_objects(context, p):
-    if p.scope == "ACTIVE":
-        ob = context.object
-        return [ob] if is_fx_node(ob) and ob.visible_get() else []
-    return [ob for ob in context.scene.objects if is_fx_node(ob) and ob.visible_get()]
+    """every visible fx node of the preview scope (Preview panel 'Active Collection Only')"""
+    from ..utils.Animations import scope_collection, object_in_scope
+    scope = scope_collection(context.scene, context)
+    return [ob for ob in context.scene.objects if is_fx_node(ob) and ob.visible_get() and object_in_scope(ob, scope)]
 
 
 # ------------------------------------------------------------------ drawing
@@ -938,7 +942,6 @@ class TMFX_PT_preview(bpy.types.Panel):
         lay.label(text="Play / time: Blendermania > Preview panel", icon="PLAY")
         if p.show and not gpu_models(settings_of(context)):
             lay.label(text="No GPU model in this effect: add an Emitter in Structure", icon="ERROR")
-        lay.row().prop(p, "scope", expand=True)
         col = lay.column(align=True)
         col.enabled = p.show
         col.label(text="Spawn")

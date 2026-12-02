@@ -21,8 +21,10 @@ import math
 import bpy
 
 TIME_PROP = "_tm_uv_anim_time"      # "_": hidden in the Custom Properties panel
+OFF_PROP = "_tm_uv_anim_off"        # object prop, 1 = outside the preview scope (time multiplied by 1 - off)
 NODE_PREFIX = "GBX_CM_UVAnim"
 MAPPING_NODE = NODE_PREFIX
+OFF_NODE = f"{NODE_PREFIX}_Off"
 MAX_ANIMS = 2
 
 _signatures: dict[str, tuple] = {}  # material name -> animation settings the nodes were built from
@@ -112,7 +114,13 @@ def build_uv_anim_vector(nt, cm, uv_socket, mat_name: str):
     time.attribute_type = "VIEW_LAYER"
     time.attribute_name = TIME_PROP
     time.location = (pos[0], pos[1])
-    t = time.outputs["Fac"]
+    off = nodes.new("ShaderNodeAttribute")
+    off.name = off.label = OFF_NODE
+    off.attribute_type = "OBJECT"
+    off.attribute_name = OFF_PROP
+    off.location = (pos[0], pos[1] - 200)
+    pos[0] += 160
+    t = math_node("MULTIPLY", time.outputs["Fac"], math_node("SUBTRACT", 1.0, off.outputs["Fac"], "Scope"), "ScopedTime")
 
     offsets = []
     for i, anim in enumerate(active_anims(cm.uv_anims)):
@@ -164,14 +172,38 @@ def _rebuild_changed() -> None:
         if nt is None or mat.library is not None or MAPPING_NODE not in nt.nodes:
             continue
         cm = mat.tm_asset_properties.custom_material
-        if cm.model in UV_ANIM_MODELS and _signatures.get(mat.name) != signature(cm):
+        if cm.model in UV_ANIM_MODELS and (_signatures.get(mat.name) != signature(cm) or OFF_NODE not in nt.nodes):
             sync_preview(mat)
+
+
+_scope_state = [None]
+
+def apply_scope(scene, force=False) -> None:
+    """flag the objects outside the preview scope (Preview panel 'Active Collection Only'): their UVs stay at
+    time 0. Written only when the scope (or the object count) changes, not per tick."""
+    from .Animations import scope_collection, object_in_scope
+    scope = scope_collection(scene) if getattr(scene, "tm_preview_uv_anims", False) else None
+    key = (scene.name, scope.name if scope is not None else None, len(scene.objects))
+    if not force and key == _scope_state[0]:
+        return
+    _scope_state[0] = key
+    for ob in scene.objects:
+        if ob.type != "MESH":
+            continue
+        out = scope is not None and not object_in_scope(ob, scope)
+        if out and ob.get(OFF_PROP) != 1.0:
+            ob[OFF_PROP] = 1.0
+            ob.update_tag()
+        elif not out and OFF_PROP in ob:
+            del ob[OFF_PROP]
+            ob.update_tag()
 
 
 def set_time(scene) -> None:
     """the only per-tick write: the time the Attribute nodes read"""
     if scene is None:
         return
+    apply_scope(scene)
     t_s = preview_time_s(scene)
     if abs(scene.get(TIME_PROP, -1.0) - t_s) > 1e-7:
         scene[TIME_PROP] = t_s

@@ -141,12 +141,14 @@ class TM_PT_AssetLibraries(ViewPanelMixin, Panel):
 
     # --- downloads (moved from Settings > Asset Libraries) ---------------------------------------
     def draw_downloads(self, layout, context) -> None:
-        from .LibraryInstallUI import draw_addon_textures, draw_material_library, draw_internal_assets
+        from .LibraryInstallUI import (draw_addon_textures, draw_material_library, draw_internal_assets,
+                                       draw_bigthirsty_extras)
         tm_props = get_global_props()
         col = layout.column(align=True)
         col.label(text="Downloads", icon="IMPORT")
         if is_game_trackmania2020():
             draw_material_library(layout, tm_props)
+            draw_bigthirsty_extras(layout)
             draw_internal_assets(layout, context.scene, show_build=SHOW_INTERNAL_ASSETS_BUILD)
             draw_addon_textures(layout, tm_props)          # legacy downloads last
         else:

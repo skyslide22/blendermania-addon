@@ -17,6 +17,7 @@ import shutil
 import threading
 import urllib.request
 import urllib.error
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -185,9 +186,10 @@ def build_library_index(path: Path) -> dict:
 
 
 def get_library_index() -> dict | None:
+    """index of the offline library, else of the online (remote) library (Blender 5.3+)"""
     path = get_installed_library_path()
     if path is None:
-        return None
+        return get_online_library_index()
     try:
         key = (str(path), os.path.getmtime(path / "materials.json"), os.path.getmtime(path / "MaterialLib.txt"))
     except OSError:
@@ -205,6 +207,13 @@ def get_library_index() -> dict | None:
 def reset_library_index() -> None:
     _index_cache["key"] = None
     _index_cache["index"] = None
+    _online_index_cache["key"] = None
+    _online_index_cache["index"] = None
+
+
+def has_material_library() -> bool:
+    """a library the V2 material panel can copy shaders from: offline install or the online library (5.3+)"""
+    return get_installed_library_path() is not None or get_online_library_entry() is not None
 
 
 def find_library_material(link: str, collection: str = "") -> str | None:
@@ -232,9 +241,18 @@ def _append_library_material(name: str) -> bpy.types.Material | None:
     The appended original is removed again, so the asset library material can be appended any number of times.
     """
     path = get_installed_library_path()
-    if path is None:
-        return None
-    blend = str(path / MATERIAL_ASSETS_LIB_BLEND)
+    if path is not None:
+        blend = str(path / MATERIAL_ASSETS_LIB_BLEND)
+    else:
+        try:
+            online_blend = ensure_online_material_file(name)
+        except RuntimeError as e:
+            debug(f"online library material {name}: {e}")
+            show_online_download_error(str(e))
+            return None
+        if online_blend is None:
+            return None
+        blend = str(online_blend)
 
     before = set(bpy.data.materials)
     try:
@@ -457,29 +475,370 @@ def supports_online_library() -> bool:
     return tuple(bpy.app.version) >= MATERIAL_ONLINE_LIB_MIN_BLENDER
 
 
-def _online_repo():
-    """extension repository entry with the library's index url (None if not added)"""
-    from .Constants import MATERIAL_ONLINE_LIB_REPO_URL
+def _repo_by_url(url: str):
+    """(index, extension repository) with this remote index url, (None, None) if not added"""
     repos = getattr(getattr(bpy.context.preferences, "extensions", None), "repos", None) or []
     for i, repo in enumerate(repos):
-        if getattr(repo, "remote_url", "").rstrip("/") == MATERIAL_ONLINE_LIB_REPO_URL.rstrip("/"):
+        if getattr(repo, "remote_url", "").rstrip("/") == url.rstrip("/"):
             return i, repo
     return None, None
 
 
+def _online_repo():
+    """extension repository entry with the library's index url (None if not added)"""
+    from .Constants import MATERIAL_ONLINE_LIB_REPO_URL
+    return _repo_by_url(MATERIAL_ONLINE_LIB_REPO_URL)
+
+
+# --- optional BigthirstyTM add-on extensions (Constants.BIGTHIRSTY_EXTRAS), installed only on request ---
+def get_extra(key: str) -> dict | None:
+    from .Constants import BIGTHIRSTY_EXTRAS
+    return next((e for e in BIGTHIRSTY_EXTRAS if e["key"] == key), None)
+
+
+def get_extra_state(extra: dict) -> dict:
+    """{"repo", "installed", "enabled"} of an optional extension"""
+    index, repo = _repo_by_url(extra["repo_url"])
+    state = {"repo": repo is not None, "installed": False, "enabled": False}
+    if repo is not None:
+        try:
+            state["installed"] = os.path.isfile(os.path.join(repo.directory, extra["pkg_id"], "blender_manifest.toml"))
+        except (TypeError, ValueError):
+            pass
+        state["enabled"] = f"bl_ext.{repo.module}.{extra['pkg_id']}" in bpy.context.preferences.addons
+    return state
+
+
+def install_extra(extra: dict) -> None:
+    """adds the extension repository (if needed) and starts Blender's own install (modal, progress in the status
+    bar, enabled on install). Needs a window context (called from a button). Raises RuntimeError."""
+    if not supports_online_library():
+        raise RuntimeError("needs Blender 5.3 or newer")
+    if not getattr(bpy.app, "online_access", False):
+        raise RuntimeError("enable Allow Online Access first (Preferences > System)")
+    index, repo = _repo_by_url(extra["repo_url"])
+    if repo is None:
+        result = bpy.ops.preferences.extension_repo_add(name=extra["repo_name"], remote_url=extra["repo_url"],
+                                                        type="REMOTE")
+        if "FINISHED" not in result:
+            raise RuntimeError("Blender did not add the extension repository")
+        index, repo = _repo_by_url(extra["repo_url"])
+        if repo is None:
+            raise RuntimeError("extension repository not found after adding it")
+    try:
+        bpy.ops.extensions.repo_sync(repo_index=index)
+        bpy.ops.extensions.package_install("INVOKE_DEFAULT", repo_index=index, pkg_id=extra["pkg_id"],
+                                           enable_on_install=True)
+    except (RuntimeError, AttributeError, TypeError) as e:
+        raise RuntimeError(f"install failed ({e}): install it in Preferences > Get Extensions") from e
+
+
+def uninstall_extra(extra: dict) -> None:
+    """Blender's uninstall (the repository entry stays, like Get Extensions)"""
+    index, repo = _repo_by_url(extra["repo_url"])
+    if repo is None:
+        return
+    try:
+        bpy.ops.extensions.package_uninstall(repo_index=index, pkg_id=extra["pkg_id"])
+    except (RuntimeError, AttributeError, TypeError) as e:
+        raise RuntimeError(f"uninstall failed ({e}): remove it in Preferences > Add-ons") from e
+
+
+def get_online_library_entry():
+    """asset library entry the extension registered (remote url, enabled), None if missing"""
+    from .Constants import MATERIAL_ONLINE_LIB_NAME, MATERIAL_ONLINE_LIB_PKG_ID
+    if not supports_online_library():
+        return None
+    try:
+        libs = bpy.context.preferences.filepaths.asset_libraries
+    except AttributeError:
+        return None
+    for lib in libs:
+        ext_id = getattr(lib, "extension_id", "") or ""
+        if ext_id.endswith("." + MATERIAL_ONLINE_LIB_PKG_ID) or lib.name == MATERIAL_ONLINE_LIB_NAME:
+            if getattr(lib, "use_remote_url", False) and lib.enabled:
+                return lib
+    return None
+
+
 def get_online_library_state() -> dict:
-    """{"supported", "repo" (repository added), "library" (asset library registered by the extension)}"""
-    from .Constants import MATERIAL_ONLINE_LIB_NAME
-    state = {"supported": supports_online_library(), "repo": False, "library": False}
+    """{"supported", "repo" (repository added), "library" (asset library registered by the extension),
+    "online" (Blender's Allow Online Access)}"""
+    state = {"supported": supports_online_library(), "repo": False, "library": False,
+             "online": bool(getattr(bpy.app, "online_access", False))}
     if not state["supported"]:
         return state
     state["repo"] = _online_repo()[1] is not None
-    try:
-        libs = bpy.context.preferences.filepaths.asset_libraries
-        state["library"] = any(l.name == MATERIAL_ONLINE_LIB_NAME for l in libs)
-    except AttributeError:
-        pass
+    state["library"] = get_online_library_entry() is not None
     return state
+
+
+# --- remote listing (Blender's sync writes it into the library's cache folder: _v1/assets-*.json) ---
+_online_listing_cache: dict = {"key": None, "files": None, "assets": None}
+_online_index_cache: dict = {"key": None, "index": None}
+_online_download_lock = threading.Lock()
+
+
+def _online_cache_path() -> Path | None:
+    lib = get_online_library_entry()
+    if lib is None or not lib.path:
+        return None
+    return Path(bpy.path.abspath(lib.path))
+
+
+def _read_listing_pages(pages: list) -> tuple[dict, dict]:
+    """(asset name -> file path, file path -> {url, hash, size}) of the MATERIAL assets"""
+    assets, files = {}, {}
+    for page in pages:
+        for f in page.get("files", []):
+            files[f["path"]] = {"url": f.get("url") or "", "hash": f.get("hash") or "",
+                                "size": f.get("size_in_bytes") or 0}
+        for a in page.get("assets", []):
+            if str(a.get("id_type", "")).upper() == "MATERIAL" and a.get("files"):
+                assets[a["name"]] = a["files"][0]
+    return assets, files
+
+
+def _fetch_remote_listing(remote_url: str) -> list:
+    """listing pages straight from the server (no Blender sync yet); needs Allow Online Access"""
+    base = remote_url.rstrip("/") + "/"
+    headers = {"User-Agent": "blendermania-addon"}
+
+    def fetch(rel):
+        with urllib.request.urlopen(urllib.request.Request(base + rel, headers=headers), timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    meta = fetch("_asset-library-meta.json")
+    index = fetch(meta["api_versions"]["v1"]["url"])
+    return [fetch(p["url"]) for p in index.get("pages", [])]
+
+
+def get_online_listing() -> tuple[dict, dict] | None:
+    """(assets, files) of the online library, from Blender's cache, else fetched once per session"""
+    lib = get_online_library_entry()
+    if lib is None:
+        return None
+    cache = _online_cache_path()
+    page_files = sorted((cache / "_v1").glob("assets-*.json")) if cache and (cache / "_v1").is_dir() else []
+    try:
+        key = ("cache", str(cache), tuple((str(p), p.stat().st_mtime) for p in page_files)) if page_files \
+            else ("remote", lib.remote_url)
+    except OSError:
+        key = ("remote", lib.remote_url)
+    if _online_listing_cache["key"] == key:
+        return _online_listing_cache["assets"], _online_listing_cache["files"]
+    try:
+        if page_files:
+            pages = [json.loads(p.read_text(encoding="utf-8")) for p in page_files]
+        elif getattr(bpy.app, "online_access", False):
+            pages = _fetch_remote_listing(lib.remote_url)
+        else:
+            return None
+    except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+        debug(f"online material library listing failed: {e}")
+        return None
+    assets, files = _read_listing_pages(pages)
+    _online_listing_cache.update(key=key, assets=assets, files=files)
+    return assets, files
+
+
+def _online_materiallib_path() -> Path | None:
+    """MaterialLib.txt for the online index: the downloaded online one, else the current Material Lib"""
+    root = get_default_install_root()
+    if root is not None and (root / "online" / "MaterialLib.txt").is_file():
+        return root / "online" / "MaterialLib.txt"
+    path = Path(bpy.path.abspath(get_global_props().ST_materialLibPath or ""))
+    return path if path.is_file() else None
+
+
+def build_online_index(assets: dict, materiallib: Path) -> dict:
+    """same shape as build_library_index; links derived from the names (TM_<link>_asset) and checked against the
+    MaterialLib.txt (the listing has no native link)"""
+    linkfulls = _parse_linkfulls(materiallib)
+    link_to_linkfulls: dict = {}
+    for linkfull, mats in linkfulls.items():
+        for m in mats:
+            link_to_linkfulls.setdefault(m, []).append(linkfull)
+
+    by_name, by_link, by_linkfull = {}, {}, {}
+    for name in assets:
+        link = _name_to_link(name)
+        if link not in link_to_linkfulls:
+            link = ""
+        by_name[name] = {"link": link, "linkfull": (link_to_linkfulls.get(link) or [""])[0],
+                         "physics": "", "gameplay": "", "catalog": "", "preview_only": False, "conditional": False}
+        if not link:
+            continue
+        if name == f"TM_{link}_asset" or link not in by_link:
+            by_link[link] = name
+        for lf in link_to_linkfulls[link]:
+            if name == f"TM_{link}_asset" or lf not in by_linkfull:
+                by_linkfull[lf] = name
+    return {"path": None, "online": True, "by_name": by_name, "by_link": by_link, "by_linkfull": by_linkfull}
+
+
+def get_online_library_index() -> dict | None:
+    listing = get_online_listing()
+    materiallib = _online_materiallib_path()
+    if listing is None or materiallib is None:
+        return None
+    try:
+        key = (_online_listing_cache["key"], str(materiallib), os.path.getmtime(materiallib))
+    except OSError:
+        return None
+    if _online_index_cache["key"] != key:
+        try:
+            _online_index_cache["index"] = build_online_index(listing[0], materiallib)
+        except (OSError, ValueError) as e:
+            debug(f"online material library index failed: {e}")
+            _online_index_cache["index"] = None
+        _online_index_cache["key"] = key
+    return _online_index_cache["index"]
+
+
+def _sha256_of(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure_online_material_file(name: str) -> Path | None:
+    """local .blend (bundle) holding the online library material `name`; downloads only this bundle into Blender's
+    cache of the library (same path Blender's Asset Browser uses) when it is missing or outdated.
+    Raises RuntimeError when the download is not possible."""
+    listing = get_online_listing()
+    cache = _online_cache_path()
+    if listing is None or cache is None:
+        return None
+    assets, files = listing
+    rel = assets.get(name)
+    if rel is None:
+        return None
+    info = files.get(rel, {})
+    expected = (info.get("hash") or "").split(":")[-1].lower()
+    target = (cache / rel).resolve()
+    if not target.is_relative_to(cache.resolve()):
+        raise RuntimeError(f"invalid file path in the listing: {rel}")
+    with _online_download_lock:
+        if target.is_file() and (not expected or _sha256_of(target) == expected):
+            return target
+        if not getattr(bpy.app, "online_access", False):
+            raise RuntimeError("Allow Online Access is off (Preferences > System), the material can't be downloaded")
+        url = info.get("url") or ""
+        if not url:
+            lib = get_online_library_entry()
+            url = lib.remote_url.rstrip("/") + "/" + urllib.parse.quote(rel)
+        debug(f"downloading online library bundle {rel} ({info.get('size', 0) / 1e6:.1f} MB)")
+        part = target.with_name(target.name + ".blendermania-part")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "blendermania-addon"})
+            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as out:
+                shutil.copyfileobj(r, out, 1 << 20)
+            if expected and _sha256_of(part) != expected:
+                raise RuntimeError(f"checksum mismatch for {rel}")
+            os.replace(part, target)
+        except (OSError, urllib.error.URLError) as e:
+            raise RuntimeError(f"download of {rel} failed: {e}") from e
+        finally:
+            if part.exists():
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+    return target
+
+
+def show_online_download_error(message: str) -> None:
+    print(f"Blendermania: online material library: {message}")
+    if bpy.app.background:
+        return
+    try:
+        from .Functions import show_report_popup
+        show_report_popup("Online material library", (message, "The addon shader is used instead."), icon="ERROR")
+    except Exception:
+        pass
+
+
+def link_online_library() -> str:
+    """Add button / first-start question: adds the library (raises RuntimeError) and selects its MaterialLib.txt
+    when the Material Lib still points to the addon default. Returns a message."""
+    messages = [add_online_library()]
+    if get_installed_library_path() is None:
+        if get_default_install_root() is None:  # Nadeo.ini / settings not known yet: try again a bit later
+            _schedule_materiallib_retry()
+        elif _materiallib_is_addon_default():
+            try:
+                messages.append(f"MaterialLib.txt selected: {download_online_materiallib()}")
+            except Exception as e:
+                messages.append(f"MaterialLib.txt download failed: {e}")
+    return "; ".join(messages)
+
+
+_ask_state = {"done": False}
+
+
+def should_ask_online_library() -> bool:
+    """first start on Blender 5.3+ (GUI): ask once whether to link the online library; never again after the
+    question was shown (addon preference flag), and not when a library / the repository is already there"""
+    if _ask_state["done"] or not supports_online_library() or bpy.app.background:
+        return False
+    try:
+        from ..ui.widgets.panels import get_prefs
+        if get_prefs().online_material_library_asked:
+            return False
+    except (KeyError, AttributeError):
+        return False
+    return get_online_library_entry() is None and get_installed_library_path() is None and _online_repo()[1] is None
+
+
+def ask_online_library_once() -> None:
+    """startup timer: shows the question dialog (tm.ask_online_material_library) once"""
+    if not should_ask_online_library():
+        return
+    _ask_state["done"] = True
+    wm = bpy.context.window_manager
+    window = wm.windows[0] if wm and wm.windows else None
+    if window is None:
+        return
+    from ..ui.widgets.panels import get_prefs
+    get_prefs().online_material_library_asked = True
+    bpy.context.preferences.is_dirty = True  # saved with the preferences on quit (never save_userpref here)
+    with bpy.context.temp_override(window=window, screen=window.screen):
+        bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
+
+
+_materiallib_retry = {"left": 0}
+
+
+def _schedule_materiallib_retry() -> None:
+    _materiallib_retry["left"] = 12  # ~1 minute
+
+    def retry():
+        _materiallib_retry["left"] -= 1
+        if get_default_install_root() is None:
+            return 5.0 if _materiallib_retry["left"] > 0 else None
+        if get_online_library_entry() is not None and _materiallib_is_addon_default():
+            try:
+                print(f"Blendermania: online MaterialLib.txt: {download_online_materiallib()}")
+            except Exception as e:
+                print(f"Blendermania: online MaterialLib.txt download failed: {e}")
+        return None
+
+    if not bpy.app.timers.is_registered(retry):
+        bpy.app.timers.register(retry, first_interval=5.0)
+
+
+def _materiallib_is_addon_default() -> bool:
+    from .Constants import DEFAULT_MATERIAL_LIB_FILEPATH_TM2020
+    current = get_global_props().ST_materialLibPath or ""
+    if not current or not os.path.isfile(bpy.path.abspath(current)):
+        return True
+    return os.path.normcase(os.path.abspath(bpy.path.abspath(current))) == \
+        os.path.normcase(os.path.abspath(DEFAULT_MATERIAL_LIB_FILEPATH_TM2020))
 
 
 def add_online_library() -> str:
@@ -488,6 +847,8 @@ def add_online_library() -> str:
     from .Constants import MATERIAL_ONLINE_LIB_REPO_URL, MATERIAL_ONLINE_LIB_PKG_ID
     if not supports_online_library():
         raise RuntimeError("the online library needs Blender 5.3 or newer")
+    if not getattr(bpy.app, "online_access", False):
+        raise RuntimeError("enable Allow Online Access first (Preferences > System)")
     index, repo = _online_repo()
     if repo is None:
         result = bpy.ops.preferences.extension_repo_add(name="TM2020 Materials Library",
@@ -503,6 +864,13 @@ def add_online_library() -> str:
     except (RuntimeError, AttributeError, TypeError) as e:
         raise RuntimeError(f"repository added, installing the library failed ({e}): "
                            "install it in Preferences > Get Extensions") from e
+    reset_library_index()
+    if get_online_library_entry() is None:
+        exp = getattr(bpy.context.preferences, "experimental", None)
+        if exp is not None and not getattr(exp, "use_remote_asset_libraries", True):
+            raise RuntimeError("library installed, but Blender's remote asset libraries are turned off "
+                               "(Preferences > Experimental > Remote Asset Libraries)")
+        raise RuntimeError("library installed, but Blender did not register the asset library")
     return "Online material library added (materials are downloaded by Blender when used)"
 
 
@@ -532,5 +900,10 @@ def download_online_materiallib() -> Path:
     target.write_bytes(data)
     get_global_props().ST_materialLibPath = str(target)
     reset_library_index()
+    try:  # keep the selection for other .blend files (like the offline install)
+        from ..operators.OT_Settings import saveDefaultSettingsJSON
+        saveDefaultSettingsJSON()
+    except Exception as e:
+        debug(f"saving settings after MaterialLib.txt download failed: {e}")
     return target
 

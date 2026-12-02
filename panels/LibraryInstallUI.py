@@ -148,7 +148,7 @@ def draw_addon_textures(layout, tm_props, textures_only: bool = False) -> None:
 def draw_material_library(layout, tm_props, compact: bool = False) -> None:
     """install / update box of the TM2020 Material Assets Library
     (required look with PROMOTE_MATERIAL_ASSETS_LIBRARY, otherwise optional/beta)"""
-    from ..utils.MaterialAssetsLibrary import get_installed_library_info
+    from ..utils.MaterialAssetsLibrary import get_installed_library_info, get_online_library_entry
     from ..operators.OT_AssetLibrary import draw_update_check
 
     promoted = PROMOTE_MATERIAL_ASSETS_LIBRARY
@@ -177,6 +177,8 @@ def draw_material_library(layout, tm_props, compact: bool = False) -> None:
             row.operator("view3d.tm_open_folder", text="Open Folder", icon=ICON_FOLDER).folder = info["path"]
             row.operator("tm.check_asset_updates", text="Check for Updates", icon="FILE_REFRESH").library = "material"
             draw_update_check(col, "material")
+    elif get_online_library_entry() is not None:
+        pass  # linked online library: its own box shows the state, "Not installed" would be wrong
     elif promoted:
         row = col.row()
         row.alert = True
@@ -219,12 +221,22 @@ def _draw_online_material_library(col, tm_props) -> None:
     row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
     if state["library"]:
         box.label(text=f"Added: {MATERIAL_ONLINE_LIB_NAME}", icon=ICON_CHECKED)
+        sub = box.column(align=True)
+        sub.scale_y = 0.8
+        sub.label(text="Materials are downloaded when used")
     elif state["repo"]:
         box.label(text="Repository added, library not installed yet", icon=ICON_INFO)
     else:
         box.label(text="Materials are downloaded by Blender when used")
+    if not state["online"]:
+        row = box.row()
+        row.alert = True
+        row.label(text="Allow Online Access is off", icon=ICON_ERROR)
+        box.operator("extensions.userpref_allow_online_popup", text="Allow Online Access...", icon="WORLD")
     if not state["library"]:
-        box.operator("tm.add_online_material_library", icon="ADD")
+        row = box.row()
+        row.enabled = state["online"]
+        row.operator("tm.add_online_material_library", icon="ADD")
     lib = os.path.normcase(bpy.path.abspath(tm_props.ST_materialLibPath or ""))
     online_lib = lib.endswith(os.path.normcase(os.path.join("online", "materiallib.txt")))
     row = box.row(align=True)
@@ -232,6 +244,51 @@ def _draw_online_material_library(col, tm_props) -> None:
                  text="Update MaterialLib.txt" if online_lib else "Download MaterialLib.txt", icon="IMPORT")
     if state["library"] and not online_lib:
         box.label(text="The export needs the MaterialLib.txt", icon=ICON_INFO)
+
+
+def draw_bigthirsty_extras(layout) -> None:
+    """Blender 5.3+: optional BigthirstyTM add-on extensions (Studio Lights, Materials Toolbox), install on request"""
+    from ..utils.MaterialAssetsLibrary import supports_online_library, get_extra_state
+    if not supports_online_library():
+        return
+    box = layout.box()
+    col = box.column(align=True)
+    row = col.row(align=True)
+    row.label(text="Optional Additions", icon="PLUGIN")
+    row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
+    online = bool(getattr(bpy.app, "online_access", False))
+    if not online:
+        row = col.row()
+        row.alert = True
+        row.label(text="Allow Online Access is off", icon=ICON_ERROR)
+        col.operator("extensions.userpref_allow_online_popup", text="Allow Online Access...", icon="WORLD")
+    for extra in BIGTHIRSTY_EXTRAS:
+        state = get_extra_state(extra)
+        col.separator()
+        sub = col.box().column(align=True)
+        row = sub.row(align=True)
+        row.label(text=extra["name"], icon=extra["icon"])
+        row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = extra["site"]
+        info = sub.column(align=True)
+        info.scale_y = 0.8
+        for line in extra["lines"]:
+            info.label(text=line)
+        if state["installed"]:
+            row = sub.row(align=True)
+            if state["enabled"]:
+                row.label(text="Installed", icon=ICON_CHECKED)
+            else:
+                row.label(text="Installed, disabled", icon=ICON_INFO)
+                op = row.operator("tm.bigthirsty_extra", text="Enable")
+                op.key, op.action = extra["key"], "ENABLE"
+            op = row.operator("tm.bigthirsty_extra", text="", icon="TRASH")
+            op.key, op.action = extra["key"], "REMOVE"
+        else:
+            info.label(text=extra["size"])
+            row = sub.row()
+            row.enabled = online
+            op = row.operator("tm.bigthirsty_extra", text=f"Install {extra['name']}", icon="IMPORT")
+            op.key, op.action = extra["key"], "INSTALL"
 
 
 def draw_internal_assets(layout, scene, show_build: bool = False) -> None:
