@@ -499,15 +499,32 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
             row.enabled = is_waypoint_collection(current_collection)
 
             waypoint_type = getattr(current_collection, CollectionProp.WAYPOINT_TYPE, WAYPOINT_NAME_NONE)
-            if waypoint_type in (WAYPOINT_NAME_START, WAYPOINT_NAME_STARTFINISH, WAYPOINT_NAME_CHECKPOINT) \
-                    and not any(getattr(obj, ObjectProp.SOCKET, False) for obj in get_item_collection_objects(current_collection)):
-                err_box = col.box()
-                err_box.alert = True
-                row = err_box.row()
-                row.label(text=f"{waypoint_type} requires a spawn (_socket_)!", icon=ICON_ERROR)
-                row = err_box.row(align=True)
-                row.operator("tm.add_spawn", text="Add Spawn", icon=ICON_ADD).collection_name = current_collection.name
-                row.prop(tm_props, "LI_items_cars", text="")
+            if waypoint_type != WAYPOINT_NAME_NONE:
+                # only objects that are exported count (ignored/hidden spawns and triggers don't)
+                item_objs = [obj for obj in get_item_collection_objects(current_collection) if is_object_exportable(obj)]
+                # every waypoint except Finish needs a spawn (with No Respawn only a Start still does: the race
+                # starts there); every waypoint except Start needs a trigger (a Start with only a spawn is valid in game)
+                spawn_missing = waypoint_type != WAYPOINT_NAME_FINISH \
+                    and not (waypoint_type != WAYPOINT_NAME_START and getattr(current_collection, CollectionProp.NO_RESPAWN, False)) \
+                    and not any(getattr(obj, ObjectProp.SOCKET, False) for obj in item_objs)
+                trigger_missing = waypoint_type != WAYPOINT_NAME_START \
+                    and not any(getattr(obj, ObjectProp.TRIGGER_WAYPOINT, False) for obj in item_objs)
+
+                if spawn_missing or trigger_missing:
+                    err_box = col.box()
+                    err_box.alert = True
+                if spawn_missing:
+                    row = err_box.row()
+                    row.label(text=f"{waypoint_type} requires a spawn (_socket_)!", icon=ICON_ERROR)
+                    row = err_box.row(align=True)
+                    row.operator("tm.add_spawn", text="Add Spawn", icon=ICON_ADD).collection_name = current_collection.name
+                    row.prop(tm_props, "LI_items_cars", text="")
+                if trigger_missing:
+                    row = err_box.row()
+                    row.label(text=f"{waypoint_type} requires a waypoint trigger!", icon=ICON_ERROR)
+                    row = err_box.row(align=True)
+                    row.operator("tm.add_trigger", text="Add Trigger", icon=ICON_ADD).collection_name = current_collection.name
+                    row.prop(tm_props, "LI_items_triggers", text="")
 
             if False: # disable until we know what it does and where
                 row = col.row(align=True)

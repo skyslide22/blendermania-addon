@@ -118,6 +118,8 @@ def draw_export_panel(self:Panel) -> None:
     right_col.prop(tm_props, "LI_exportTargetType", text="")
     #right_col.prop(tm_props, "ST_materialLibPath", text="")
 
+    layout.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
+
     # if is_game_trackmania2020():
     #         right_col.prop(tm_props, "CB_generateMeshAndShapeGBX", text="Meshmodeler importable", toggle=True, icon=ICON_IMPORT)
     

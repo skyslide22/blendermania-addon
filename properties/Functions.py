@@ -559,7 +559,87 @@ def getIconWorlds() -> list:
         name = "Stadium Sunrise",
         desc = "TM2020 stadium sunrise",
         icon = "IMAGE_DATA",
+    ).add(
+        id   = "HDRI",
+        name = "HDRI",
+        desc = "Any world HDRI Blender knows: built-in, your own studio lights and installed HDRI extensions",
+        icon = "WORLD_DATA",
     ).to_list()
+
+
+def get_world_studio_lights() -> dict:
+    """name -> file path of every world HDRI in Blender's studio lights (built-in, user, extensions)"""
+    return {sl.name: sl.path for sl in bpy.context.preferences.studio_lights if sl.type == 'WORLD' and sl.path}
+
+
+_view_transform_cache: dict = {}
+_view_transform_items: list = []   # enum items must stay referenced while Blender shows them
+
+def get_view_transforms() -> list:
+    """view transforms of the current color management config and display (Standard, AgX, Filmic, ...)"""
+    import os
+    display = getattr(getattr(bpy.context.scene, "display_settings", None), "display_device", "sRGB")
+    path = os.environ.get("OCIO") or os.path.join(bpy.utils.system_resource("DATAFILES"), "colormanagement", "config.ocio")
+    key = (path, display)
+    if key not in _view_transform_cache:
+        views = []
+        try:
+            import PyOpenColorIO as OCIO   # bundled with Blender; readable in draw (no scene writes)
+            views = list(OCIO.Config.CreateFromFile(path).getViews(display))
+        except Exception:
+            pass
+        if not views:
+            # fallback: an invalid assignment raises a TypeError listing the valid identifiers (not possible in draw)
+            import re
+            try:
+                bpy.context.scene.view_settings.view_transform = "__list__"
+            except TypeError as e:
+                found = re.search(r"not found in \((.*)\)", str(e))
+                views = re.findall(r"'([^']*)'", found.group(1)) if found else []
+            except AttributeError:
+                return ["Standard"]   # draw context, try again later
+        _view_transform_cache[key] = views or ["Standard"]
+    return _view_transform_cache[key]
+
+
+def get_icon_background(self) -> int:
+    if self.CB_icon_transparentBG:
+        return 0
+    if self.LI_icon_world == "STANDARD":
+        return 2   # the standard world is the background color
+    return 1 if self.CB_icon_worldBackground else 2
+
+
+def set_icon_background(self, value: int) -> None:
+    self.CB_icon_transparentBG = value == 0
+    if value:
+        self.CB_icon_worldBackground = value == 1
+
+
+def icon_view_transform_items(self, context) -> list:
+    global _view_transform_items
+    scene_vt = getattr(getattr(context.scene, "view_settings", None), "view_transform", "") if context else ""
+    _view_transform_items = [("__SCENE__", f"Scene ({scene_vt})" if scene_vt else "Scene",
+                              "Use the scene's color management (view transform, look, exposure)")]
+    _view_transform_items += [(v, v, f"Icon colors with the {v} view transform") for v in get_view_transforms()]
+    return _view_transform_items
+
+
+def get_icon_view_transform(self) -> int:
+    """0 = the scene's view transform (stored as an empty name), else 1 + index"""
+    views = get_view_transforms()
+    name = self.ST_icon_viewTransform
+    return views.index(name) + 1 if name in views else 0
+
+
+def set_icon_view_transform(self, value: int) -> None:
+    views = get_view_transforms()
+    self.ST_icon_viewTransform = views[value - 1] if 1 <= value <= len(views) else ""
+
+
+def search_icon_hdris(self, context, edit_text) -> list:
+    text = (edit_text or "").lower()
+    return [name for name in get_world_studio_lights() if text in name.lower()]
 
 
 # obsolete
@@ -583,21 +663,12 @@ def getIconPXdimensions() -> list:
 
 
 def updateWorldBG(s,c) -> None:
-    tm_props    = c.scene.tm_props
-    worlds      = bpy.data.worlds
-    tm_world    = "tm_icon_world"
-    color       = tm_props.NU_icon_bgColor
-
-    if not tm_world in worlds: generate_world_node() 
-
-    def changeColor(color):
-        bpy.data.worlds[tm_world].node_tree.nodes["TM_BACKGROUND"].inputs[0].default_value = color
-
-    try: changeColor(color)
-
-    except KeyError: 
-        generate_world_node()
-        changeColor(color)
+    # only updates the icon world if it exists: the icon render builds it and sets the color itself.
+    # (it used to build the world here, which also made it the scene's world)
+    world = bpy.data.worlds.get("tm_icon_world")
+    node  = world.node_tree.nodes.get("TM_BACKGROUND") if world and world.node_tree else None
+    if node is not None:
+        node.inputs[0].default_value = c.scene.tm_props.NU_icon_bgColor
 
 
 

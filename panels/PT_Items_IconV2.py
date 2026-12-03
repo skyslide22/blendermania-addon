@@ -64,7 +64,6 @@ class TM_PT_Items_IconV2(Panel):
         layout = self.layout
         tm_props        = scene.tm_props
         tm_props_pivots = scene.tm_props_pivots
-        useTransparentBG= scene.render.film_transparent
 
         layout.enabled = tm_props.CB_icon_overwriteIcons
 
@@ -80,7 +79,7 @@ class TM_PT_Items_IconV2(Panel):
         #bpy.context.scene.view_settings.view_transform = 'Standard'
 
         row = layout.row()
-        row.prop(scene.view_settings, "view_transform", text="Style")
+        row.prop(tm_props, "LI_icon_viewTransform", text="Style")   # icon-only, applied during the icon render
 
         row = layout.row()
         row.prop(tm_props, "NU_icon_padding", text="Fill space", expand=True)
@@ -90,11 +89,35 @@ class TM_PT_Items_IconV2(Panel):
         row2.label(text="Bground")
         
         row2 = row.row(align=True)
-        row2.prop(scene.render, "film_transparent", text="None", toggle=True, icon="GHOST_DISABLED")
-        
+        # icon-only settings, applied during the icon render (was the scene's film_transparent)
+        row2.prop_enum(tm_props, "LI_icon_background", "NONE")
+        if tm_props.LI_icon_world != "STANDARD":
+            row2.prop_enum(tm_props, "LI_icon_background", "WORLD", text="HDRI" if tm_props.LI_icon_world == "HDRI" else "Sky")
+        row2.prop_enum(tm_props, "LI_icon_background", "COLOR")
+
         row3 = row.row(align=True)
-        row3.enabled = True if not useTransparentBG and tm_props.LI_icon_world == "STANDARD" else False
+        row3.enabled = tm_props.LI_icon_background == "COLOR"
         row3.prop(tm_props, "NU_icon_bgColor",  text="")
+
+        if tm_props.LI_icon_world == "HDRI":
+            col = layout.column(align=True)
+            col.prop(tm_props, "ST_icon_hdri", text="HDRI", icon="WORLD_DATA")
+            row = col.row(align=True)
+            row.prop(tm_props, "NU_icon_hdriRotation")
+            row.prop(tm_props, "NU_icon_hdriStrength")
+            if tm_props.ST_icon_hdri not in get_world_studio_lights():
+                row = col.row()
+                row.alert = True
+                row.label(text="HDRI not found in Blender's studio lights", icon="ERROR")
+            try:
+                from ..utils.MaterialAssetsLibrary import get_extra, get_extra_state
+                extra = get_extra("studio_lights")
+                if extra and not get_extra_state(extra)["installed"]:
+                    row = col.row()
+                    row.scale_y = 0.8
+                    row.label(text="20 Trackmania HDRIs: Asset Library > Optional Additions", icon="INFO")
+            except Exception:
+                pass
 
 
         # row = layout.row(align=True)

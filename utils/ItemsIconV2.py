@@ -1,6 +1,9 @@
 import re
+import os
+import math
+from contextlib import contextmanager
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 from ..properties.PropertyIdentifiers import ObjectProp
 
 from .BlenderObjects import apply_modifiers
@@ -179,6 +182,7 @@ def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_pat
     icon_size          = tm_props.NU_icon_padding / 100
     current_view_layer = bpy.context.window.view_layer
     current_selection  = bpy.context.selected_objects.copy()
+    user_camera        = bpy.context.scene.camera   # replaced by the icon camera, restored at the end
 
     if not overwrite_icon:
         debug(f"icon creation canceled, <{ icon_name }> already exists")
@@ -239,16 +243,16 @@ def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_pat
 
     
     # RENDER----------------------
-    bpy.context.scene.render.image_settings.file_format = "TARGA"
-    bpy.context.scene.render.filepath = export_path if export_path is not None else ""
-    bpy.context.scene.render.use_single_layer = True
-    bpy.context.scene.render.resolution_x = 256 # int(tm_props.LI_icon_pxDimension) # MP & TM are are always 64px
-    bpy.context.scene.render.resolution_y = 256 # int(tm_props.LI_icon_pxDimension) # MP & TM are are always 64px
-    bpy.context.scene.eevee.taa_render_samples = 16
-
-    generate_world_node()
-
-    bpy.ops.render.render(write_still=export_path is not None)
+    # icon settings only while rendering, the scene's own render settings and world are restored afterwards
+    with _icon_render_settings(export_path):
+        tm_props = get_global_props()
+        backdrop = None
+        if tm_props.LI_icon_world == "HDRI" and tm_props.LI_icon_background == "WORLD":
+            backdrop = _add_hdri_backdrop(camera)
+        try:
+            bpy.ops.render.render(write_still=export_path is not None)
+        finally:
+            _remove_hdri_backdrop(backdrop)
 
 
     # CLEAN UP -----------------
@@ -278,6 +282,10 @@ def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_pat
     
     bpy.data.objects.remove(camera, do_unlink=True)
     bpy.data.objects.remove(empty, do_unlink=True)
+    try:
+        bpy.context.scene.camera = user_camera
+    except ReferenceError:
+        pass   # removed meanwhile
     for obj in current_selection:
         print(obj)
         try: set_active_object(obj)
@@ -291,24 +299,197 @@ def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_pat
 
 
 
-def generate_world_node():
+@contextmanager
+def _icon_render_settings(export_path: str | None):
+    """apply the icon render settings (world, transparency, size, format, ...) and restore the scene's afterwards"""
+    tm_props = get_global_props()
+    scene    = bpy.context.scene
+    render   = scene.render
+    saved = {
+        "world":              scene.world,
+        "film_transparent":   render.film_transparent,
+        "file_format":        render.image_settings.file_format,
+        "color_mode":         render.image_settings.color_mode,
+        "filepath":           render.filepath,
+        "use_single_layer":   render.use_single_layer,
+        "resolution_x":       render.resolution_x,
+        "resolution_y":       render.resolution_y,
+        "resolution_percentage": render.resolution_percentage,
+        "taa_render_samples": scene.eevee.taa_render_samples,
+        "view_transform":     scene.view_settings.view_transform,
+        "look":               scene.view_settings.look,
+    }
+    try:
+        render.image_settings.file_format = "TARGA"
+        render.image_settings.color_mode  = "RGBA"
+        render.filepath          = export_path if export_path is not None else ""
+        render.use_single_layer  = True
+        render.resolution_x      = 256   # MP & TM icons are always 64px, rendered larger
+        render.resolution_y      = 256
+        render.resolution_percentage = 100
+        render.film_transparent  = tm_props.CB_icon_transparentBG
+        scene.eevee.taa_render_samples = 16
+        try:
+            if tm_props.ST_icon_viewTransform:   # empty = the scene's color management (as before the icon Style option)
+                scene.view_settings.view_transform = tm_props.ST_icon_viewTransform
+                scene.view_settings.look = "None"   # looks belong to one transform (e.g. AgX - Punchy)
+        except TypeError:
+            debug(f"icon: unknown view transform <{tm_props.ST_icon_viewTransform}>, using the scene's")
+        scene.world = generate_world_node()
+        yield
+    finally:
+        scene.world                       = saved["world"]
+        render.film_transparent           = saved["film_transparent"]
+        render.image_settings.file_format = saved["file_format"]
+        try: render.image_settings.color_mode = saved["color_mode"]
+        except TypeError: pass   # mode not available for the restored format
+        render.filepath                   = saved["filepath"]
+        render.use_single_layer           = saved["use_single_layer"]
+        render.resolution_x               = saved["resolution_x"]
+        render.resolution_y               = saved["resolution_y"]
+        render.resolution_percentage      = saved["resolution_percentage"]
+        scene.eevee.taa_render_samples    = saved["taa_render_samples"]
+        scene.view_settings.view_transform = saved["view_transform"]
+        try: scene.view_settings.look = saved["look"]
+        except TypeError: pass
+
+
+def _add_hdri_backdrop(camera: bpy.types.Object) -> bpy.types.Object | None:
+    """
+    The icon camera is orthographic: all its rays have the same direction, so the world shows a single color of the
+    HDRI (EEVEE also has no screen coordinates in world shaders). A camera-only plane behind the item shows the
+    panorama instead: a 90 x 90 deg part of it in the camera's view direction, at the horizon.
+    """
+    tm_props = get_global_props()
+    world    = bpy.data.worlds.get("tm_icon_world")
+    env      = world.node_tree.nodes.get("TM_IMAGE") if world and world.node_tree else None
+    if env is None or env.image is None:
+        return None
+
+    bpy.context.view_layer.update()
+    # sampled direction = view direction turned like the environment (Mapping node rotation)
+    view_dir = camera.matrix_world.to_3x3() @ Vector((0, 0, -1))
+    view_dir = Matrix.Rotation(tm_props.NU_icon_hdriRotation, 3, "Z") @ view_dir
+    u_center = math.atan2(view_dir.y, -view_dir.x) / (2 * math.pi) + 0.5   # Blender's equirectangular mapping
+
+    mesh = bpy.data.meshes.new("ICON_BACKDROP")
+    mesh.from_pydata([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], [], [(0, 1, 2, 3)])
+    uv = mesh.uv_layers.new()
+    for loop, co in zip(uv.data, ((0, 0), (1, 0), (1, 1), (0, 1))):
+        loop.uv = co
+
+    mat = bpy.data.materials.new("ICON_BACKDROP")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    uvn  = nodes.new("ShaderNodeTexCoord")
+    mapn = nodes.new("ShaderNodeMapping")
+    img  = nodes.new("ShaderNodeTexImage")
+    emit = nodes.new("ShaderNodeEmission")
+    out  = nodes.new("ShaderNodeOutputMaterial")
+    links.new(uvn.outputs["UV"], mapn.inputs["Vector"])
+    links.new(mapn.outputs[0], img.inputs[0])
+    links.new(img.outputs[0], emit.inputs[0])
+    links.new(emit.outputs[0], out.inputs[0])
+    mapn.inputs["Scale"].default_value    = (0.25, 0.5, 1.0)           # 90 deg wide, 90 deg high
+    mapn.inputs["Location"].default_value = (u_center - 0.125, 0.25, 0.0)
+    img.image     = env.image
+    img.extension = "REPEAT"
+    emit.inputs["Strength"].default_value = tm_props.NU_icon_hdriStrength
+    mesh.materials.append(mat)
+
+    plane = bpy.data.objects.new("ICON_BACKDROP", mesh)
+    bpy.context.scene.collection.objects.link(plane)
+    plane.parent = camera
+    distance = camera.data.clip_end * 0.95
+    plane.location = (0, 0, -distance)
+    plane.scale = (camera.data.ortho_scale, camera.data.ortho_scale, 1)
+    # seen by the camera only: no shadows, reflections or light from it
+    for attr in ("visible_shadow", "visible_diffuse", "visible_glossy", "visible_transmission", "visible_volume_scatter"):
+        if hasattr(plane, attr):
+            setattr(plane, attr, False)
+    return plane
+
+
+def _remove_hdri_backdrop(plane: bpy.types.Object | None) -> None:
+    if plane is None:
+        return
+    mesh, mat = plane.data, plane.data.materials[0] if plane.data.materials else None
+    bpy.data.objects.remove(plane, do_unlink=True)
+    bpy.data.meshes.remove(mesh)
+    if mat is not None:
+        bpy.data.materials.remove(mat)
+
+
+def generate_world_node() -> bpy.types.World:
+    """build/update the icon world (not assigned to the scene, see _icon_render_settings)"""
     tm_props = get_global_props()
     worlds   = bpy.data.worlds
     tm_world = "tm_icon_world"
-    scene    = bpy.context.scene
-    
+
     if not tm_world in worlds:
         worlds.new( tm_world )
     
     tm_world = worlds[tm_world]
     tm_world.use_nodes = True
 
-    scene.world = tm_world
-
     if tm_props.LI_icon_world == "STANDARD":
         _generate_standartd_world_node(tm_world)
+        tm_world.node_tree.nodes["TM_BACKGROUND"].inputs[0].default_value = tm_props.NU_icon_bgColor
+    elif tm_props.LI_icon_world == "HDRI":
+        _generate_hdri_world_node(tm_world, tm_props.ST_icon_hdri, tm_props.NU_icon_hdriRotation, tm_props.NU_icon_hdriStrength)
     else:
         _generate_trackmania_world_nodes(tm_world, tm_props.LI_icon_world.split('-')[-1].lower())
+    if tm_props.LI_icon_world != "STANDARD" and tm_props.LI_icon_background == "COLOR":
+        _add_camera_color_background(tm_world, tm_props.NU_icon_bgColor)
+    return tm_world
+
+
+def _add_camera_color_background(world: bpy.types.World, color) -> None:
+    """camera rays see a solid color, everything else (lighting, reflections) still gets the world"""
+    nodes = world.node_tree.nodes
+    links = world.node_tree.links
+    output = next((n for n in nodes if n.bl_idname == "ShaderNodeOutputWorld" and n.is_active_output), None)         or next((n for n in nodes if n.bl_idname == "ShaderNodeOutputWorld"), None)
+    if output is None or not output.inputs[0].links:
+        return
+    world_socket = output.inputs[0].links[0].from_socket
+    path  = _get_or_create_node(nodes, "TM_BG_LIGHTPATH", "ShaderNodeLightPath", (3, -3))
+    color_bg = _get_or_create_node(nodes, "TM_BG_COLOR", "ShaderNodeBackground", (4, -3))
+    color_bg.inputs["Color"].default_value = color
+    color_bg.inputs["Strength"].default_value = 1.0
+    mix   = _get_or_create_node(nodes, "TM_BG_MIX", "ShaderNodeMixShader", (5, -2))
+    links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
+    links.new(world_socket, mix.inputs[1])
+    links.new(color_bg.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], output.inputs[0])
+
+
+def _generate_hdri_world_node(world: bpy.types.World, hdri_name: str, rotation: float, strength: float):
+    """world from one of Blender's world studio lights (built-in, user, HDRI extensions)"""
+    from ..properties.Functions import get_world_studio_lights
+    nodes = world.node_tree.nodes
+    links = world.node_tree.links
+    for node in list(nodes): nodes.remove(node)
+
+    # lighting/reflections: the HDRI as environment
+    coords  = _get_or_create_node(nodes, "TM_TEXCOORD", "ShaderNodeTexCoord", (0, 0))
+    mapping = _get_or_create_node(nodes, "TM_HDRI_VM", "ShaderNodeMapping", (1, 0))
+    env     = _get_or_create_node(nodes, "TM_IMAGE", "ShaderNodeTexEnvironment", (2, 0))
+    bg      = _get_or_create_node(nodes, "TM_BACKGROUND", "ShaderNodeBackground", (3, 0))
+    links.new(coords.outputs["Generated"], mapping.inputs["Vector"])
+    links.new(mapping.outputs[0], env.inputs[0])
+    links.new(env.outputs[0], bg.inputs[0])
+    mapping.inputs["Rotation"].default_value = (0, 0, rotation)
+    bg.inputs["Strength"].default_value = strength
+
+    output  = _get_or_create_node(nodes, "TM_OUTPUT", "ShaderNodeOutputWorld", (4, 0))
+    links.new(bg.outputs[0], output.inputs[0])
+
+    path = get_world_studio_lights().get(hdri_name)
+    if path and os.path.isfile(path):
+        env.image = bpy.data.images.load(path, check_existing=True)
+    else:
+        show_report_popup("Icon HDRI not found", (f"<{hdri_name}> is not one of Blender's world HDRIs, rendering without.",))
 
 def _generate_standartd_world_node(world: bpy.types.World):
     white = (1,1,1,1)

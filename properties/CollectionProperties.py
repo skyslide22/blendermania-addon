@@ -193,7 +193,7 @@ def register_collection_properties():
         name="Default Gravity Spawn", 
         description="Default gravity spawn",
         size=3,
-        default=(0.0, 1.0, 0.0)
+        default=(0.0, 0.0, -1.0)   # Blender space (the converter maps it to TM (0,-1,0)); was (0,1,0) = TM (0,0,-1)
     ))
 
     # moving group

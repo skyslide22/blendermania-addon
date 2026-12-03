@@ -234,11 +234,35 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     LI_icon_pxDimension     : EnumProperty(items=getIconPXdimensions(),   name="Size")
     NU_icon_padding         : IntProperty(min=0, max=100,     default=80, subtype="PERCENTAGE", update=redraw_panels) 
     NU_icon_bgColor         : FloatVectorProperty(name='BG Color',        subtype='COLOR', min=0, max=1, size=4, default=(1,1,1,1), update=updateWorldBG)
+    # applied only while an icon renders (the scene's own render/world settings are restored afterwards)
+    CB_icon_transparentBG   : BoolProperty(name="Transparent Background", default=False,
+                                           description="Render the icon without background (only for the icon, the scene setting is not changed)")
+    CB_icon_worldBackground : BoolProperty(name="World Background", default=True,
+                                           description="Show the world (HDRI/Trackmania sky) behind the icon, otherwise the background color (lighting stays the world's)")
+    LI_icon_background      : EnumProperty(name="Background", get=get_icon_background, set=set_icon_background, items=[
+                                               ("NONE",  "None",  "Transparent background", "GHOST_DISABLED", 0),
+                                               ("WORLD", "World", "The world (HDRI/sky) behind the item", "WORLD", 1),
+                                               ("COLOR", "Color", "Solid background color, the world still lights the item", "COLOR", 2)],
+                                           description="Icon background (only for the icon, the scene settings are not changed)")
+    ST_icon_hdri            : StringProperty(name="HDRI", default="forest.exr", search=search_icon_hdris, search_options={'SORT'},
+                                             description="World HDRI from Blender's studio lights: the built-in ones, your own and installed HDRI extensions (e.g. BigthirstyTM Studio Lights)")
+    NU_icon_hdriRotation    : FloatProperty(name="Rotation", default=0.0, subtype="ANGLE", description="Rotation of the HDRI around the up axis")
+    ST_icon_viewTransform   : StringProperty(name="Style", default="")   # "" = the scene's, stored by name, edited via LI_icon_viewTransform
+    LI_icon_viewTransform   : EnumProperty(name="Style", items=icon_view_transform_items, get=get_icon_view_transform, set=set_icon_view_transform,
+                                           description="Color view transform of the icon (only for the icon, the scene's color management is not changed). Standard keeps colors as picked, AgX/Filmic tone map and desaturate")
+    NU_icon_hdriStrength    : FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=5.0, description="Light strength of the HDRI")
     # obsolete
     CB_icon_genIcons        : BoolProperty(name="Generate Icons",         default=True, update=redraw_panels)
 
+    # export validation
+    CB_errorOnMeshesWithoutMaterial : BoolProperty(name="Error on meshes without material",
+        description="Skip an item and show an error when one of its meshes has faces without a material. "
+                    "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
+                    "(origin, pivot, magnet, icon only) need no material and are not checked",
+        default=False)
+
     #uvmaps
-    CB_uv_genLightMap               : BoolProperty(name="Overwrite LightMap",                        default=True,       update=redraw_panels)
+    CB_uv_genLightMap             : BoolProperty(name="Overwrite LightMap",                        default=True,       update=redraw_panels)
     CB_uv_fixLightMap               : BoolProperty(name="Re-generate only when the lightmap uv layer has overlapping islands",                  default=False,       update=redraw_panels)
     NU_uv_angleLimitLM              : FloatProperty(name="Angle Limit",                             default=radians(89.0),    min=0, max=radians(89.0), subtype="ANGLE")
     NU_uv_islandMarginLM            : FloatProperty(name="Island Margin",                           default=0.1,        min=0, max=1)

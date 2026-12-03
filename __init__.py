@@ -27,7 +27,7 @@ bl_info = {
     "author"        : "Achioto, skyslide22, juice & schadocalex",
     "description"   : "Makes creating objects for Trackmania more easy and fun!",
     "blender"       : (5, 3, 0),
-    "version"       : (4, 5, 0),
+    "version"       : (4, 5, 1),
     "location"      : "View3D",
     "warning"       : "",
     "category"      : "Generic",
@@ -308,6 +308,7 @@ classes = (
     TM_OT_Toggle_Lod,
     TM_OT_Create_Anchor,
     TM_OT_Add_Spawn,
+    TM_OT_Add_Trigger,
 
     TM_OT_Texture_Anim_Add,
     TM_OT_Texture_Anim_Remove,

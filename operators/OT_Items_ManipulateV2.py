@@ -87,6 +87,37 @@ class TM_OT_Create_Anchor(Operator):
         offset = get_offset_from_item_origin(list(coll.all_objects))
         return Vector(offset) if offset else Vector((0.0, 0.0, 0.0))
 
+def _import_waypoint_helper(op: Operator, collection_name: str, filepath: str) -> list[bpy.types.Object] | None:
+    """import a helper fbx (car / trigger template) into the item collection, root objects placed at the item origin"""
+    coll = bpy.data.collections.get(collection_name)
+    if coll is None:
+        op.report({'ERROR'}, "Collection not found")
+        return None
+
+    filepath = fix_slash(filepath)
+    if not os.path.isfile(filepath):
+        op.report({'ERROR'}, f"File not found: {filepath}")
+        return None
+
+    offset = get_offset_from_item_origin(list(coll.all_objects))
+    location = Vector(offset) if offset else Vector((0.0, 0.0, 0.0))
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=filepath, use_custom_props=True)
+    imported = [obj for obj in bpy.data.objects if obj not in before]
+    if not imported:
+        op.report({'ERROR'}, "Import failed")
+        return None
+
+    for obj in imported:
+        for users in list(obj.users_collection):
+            users.objects.unlink(obj)
+        coll.objects.link(obj)
+        if obj.parent is None:
+            obj.location = location
+    return [obj for obj in imported if obj.parent is None]
+
+
 class TM_OT_Add_Spawn(Operator):
     bl_idname = "tm.add_spawn"
     bl_label = "Add Spawn"
@@ -96,34 +127,34 @@ class TM_OT_Add_Spawn(Operator):
     collection_name: StringProperty()
 
     def execute(self, context):
-        coll = bpy.data.collections.get(self.collection_name)
-        if coll is None:
-            self.report({'ERROR'}, "Collection not found")
+        roots = _import_waypoint_helper(self, self.collection_name, get_templates_car())
+        if roots is None:
             return {'CANCELLED'}
+        for obj in roots:
+            if not obj.name.startswith(SPECIAL_NAME_PREFIX_SOCKET):   # the name sync sets ObjectProp.SOCKET
+                obj.name = SPECIAL_NAME_PREFIX_SOCKET + obj.name
+        return {'FINISHED'}
 
-        filepath = fix_slash(get_templates_car())
-        if not os.path.isfile(filepath):
-            self.report({'ERROR'}, f"Car file not found: {filepath}")
+
+class TM_OT_Add_Trigger(Operator):
+    bl_idname = "tm.add_trigger"
+    bl_label = "Add Trigger"
+    bl_description = "Import the selected trigger into this item collection as waypoint trigger (_triggerWaypoint_), placed at the item origin"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    collection_name: StringProperty()
+
+    def execute(self, context):
+        roots = _import_waypoint_helper(self, self.collection_name, get_templates_trigger())
+        if roots is None:
             return {'CANCELLED'}
-
-        offset = get_offset_from_item_origin(list(coll.all_objects))
-        location = Vector(offset) if offset else Vector((0.0, 0.0, 0.0))
-
-        before = set(bpy.data.objects)
-        bpy.ops.import_scene.fbx(filepath=filepath, use_custom_props=True)
-        imported = [obj for obj in bpy.data.objects if obj not in before]
-        if not imported:
-            self.report({'ERROR'}, "Car import failed")
-            return {'CANCELLED'}
-
-        for obj in imported:
-            for users in list(obj.users_collection):
-                users.objects.unlink(obj)
-            coll.objects.link(obj)
-            if obj.parent is None:
-                obj.location = location
-                if not obj.name.startswith(SPECIAL_NAME_PREFIX_SOCKET):   # the name sync sets ObjectProp.SOCKET
-                    obj.name = SPECIAL_NAME_PREFIX_SOCKET + obj.name
+        for obj in roots:
+            if obj.type == EXPORTABLE_OBJECT_MESH:
+                obj.data.materials.clear()   # triggers need no material (template materials have no config)
+            name = obj.name.replace(SPECIAL_NAME_PREFIX_TRIGGER, "")   # legacy prefix, V2 uses the infix
+            if SPECIAL_NAME_INFIX_TRIGGERWAYPOINT not in name:          # the name sync sets ObjectProp.TRIGGER_WAYPOINT
+                name = SPECIAL_NAME_INFIX_TRIGGERWAYPOINT + name
+            obj.name = name
         return {'FINISHED'}
 
 

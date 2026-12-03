@@ -208,7 +208,20 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
             tm_props.CB_showInvalidMatsPanel = True
             debug("Export stopped, found invalid materials")
             return
-            
+
+        # the converter silently drops meshes without a valid material: optionally stop instead
+        if tm_props.CB_errorOnMeshesWithoutMaterial:
+            missing = get_meshes_without_material(list(objs) + template_objs)
+            if missing:
+                show_report_popup("Meshes without material", (
+                    f"<{coll.name}> skipped: these meshes have faces without a material (they would be dropped):",
+                    *(f"  - {n}" for n in missing[:12]),
+                    *((f"  ... and {len(missing) - 12} more",) if len(missing) > 12 else ()),
+                    "Assign a material, flag them as trigger/spawn/helper, or disable",
+                    "'Error on meshes without material' in the export settings.",
+                ), icon="ERROR")
+                continue
+
 
         # fill metadata
         item_to_export = ExportedItem()
@@ -296,6 +309,33 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
 
     _clean_up_addon_export_settings(len(items_to_export))
     start_batch_convert(items_to_export)
+
+
+# objects whose mesh is not rendered or collided with, so they need no material
+_MATERIAL_FREE_PROPS = (
+    ObjectProp.TRIGGER_WAYPOINT, ObjectProp.TRIGGER_EFFECT, ObjectProp.SOCKET, ObjectProp.ICON_ONLY,
+    ObjectProp.IGNORE, ObjectProp.ORIGIN, ObjectProp.PIVOT, ObjectProp.MAGNET,
+)
+
+def get_meshes_without_material(objects: list[bpy.types.Object]) -> list[str]:
+    """names of exported meshes that expect a material but have faces without one (no slot or an empty slot)"""
+    missing = []
+    for obj in objects:
+        if obj.type != EXPORTABLE_OBJECT_MESH or obj.data is None:
+            continue
+        if any(getattr(obj, prop, False) for prop in _MATERIAL_FREE_PROPS):
+            continue
+        if len(obj.data.polygons) == 0:
+            continue
+        slots = obj.material_slots
+        if len(slots) == 0:
+            missing.append(obj.name)
+            continue
+        used = {p.material_index for p in obj.data.polygons}
+        # an index past the last slot falls back to the last slot in Blender
+        if any(slots[min(i, len(slots) - 1)].material is None for i in used):
+            missing.append(obj.name)
+    return sorted(missing)
 
 
 def _fix_uv_layers_name(objects: list[bpy.types.Object]) -> None:
