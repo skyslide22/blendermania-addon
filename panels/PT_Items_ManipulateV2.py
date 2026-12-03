@@ -498,6 +498,17 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
             row.prop(current_collection, CollectionProp.NO_RESPAWN, text="No Respawn", )
             row.enabled = is_waypoint_collection(current_collection)
 
+            waypoint_type = getattr(current_collection, CollectionProp.WAYPOINT_TYPE, WAYPOINT_NAME_NONE)
+            if waypoint_type in (WAYPOINT_NAME_START, WAYPOINT_NAME_STARTFINISH, WAYPOINT_NAME_CHECKPOINT) \
+                    and not any(getattr(obj, ObjectProp.SOCKET, False) for obj in get_item_collection_objects(current_collection)):
+                err_box = col.box()
+                err_box.alert = True
+                row = err_box.row()
+                row.label(text=f"{waypoint_type} requires a spawn (_socket_)!", icon=ICON_ERROR)
+                row = err_box.row(align=True)
+                row.operator("tm.add_spawn", text="Add Spawn", icon=ICON_ADD).collection_name = current_collection.name
+                row.prop(tm_props, "LI_items_cars", text="")
+
             if False: # disable until we know what it does and where
                 row = col.row(align=True)
                 row.prop(current_collection, CollectionProp.DEFAULT_GRAVITY_SPAWN)

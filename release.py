@@ -21,6 +21,7 @@ PATTERNS_TO_RELEASE = [
     "utils/**",
     "ui/**",
     "FX/**",
+    "importer/**",
 
     # NICE
     "NICE/nice.py",

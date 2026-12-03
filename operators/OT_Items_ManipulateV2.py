@@ -87,6 +87,46 @@ class TM_OT_Create_Anchor(Operator):
         offset = get_offset_from_item_origin(list(coll.all_objects))
         return Vector(offset) if offset else Vector((0.0, 0.0, 0.0))
 
+class TM_OT_Add_Spawn(Operator):
+    bl_idname = "tm.add_spawn"
+    bl_label = "Add Spawn"
+    bl_description = "Import the selected car into this item collection as spawn (_socket_), placed at the item origin"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    collection_name: StringProperty()
+
+    def execute(self, context):
+        coll = bpy.data.collections.get(self.collection_name)
+        if coll is None:
+            self.report({'ERROR'}, "Collection not found")
+            return {'CANCELLED'}
+
+        filepath = fix_slash(get_templates_car())
+        if not os.path.isfile(filepath):
+            self.report({'ERROR'}, f"Car file not found: {filepath}")
+            return {'CANCELLED'}
+
+        offset = get_offset_from_item_origin(list(coll.all_objects))
+        location = Vector(offset) if offset else Vector((0.0, 0.0, 0.0))
+
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.fbx(filepath=filepath, use_custom_props=True)
+        imported = [obj for obj in bpy.data.objects if obj not in before]
+        if not imported:
+            self.report({'ERROR'}, "Car import failed")
+            return {'CANCELLED'}
+
+        for obj in imported:
+            for users in list(obj.users_collection):
+                users.objects.unlink(obj)
+            coll.objects.link(obj)
+            if obj.parent is None:
+                obj.location = location
+                if not obj.name.startswith(SPECIAL_NAME_PREFIX_SOCKET):   # the name sync sets ObjectProp.SOCKET
+                    obj.name = SPECIAL_NAME_PREFIX_SOCKET + obj.name
+        return {'FINISHED'}
+
+
 class TM_OT_Texture_Anim_Add(Operator):
     bl_idname = "tm.texture_anim_add"
     bl_label = "Add Texture Animation"

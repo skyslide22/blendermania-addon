@@ -307,6 +307,7 @@ classes = (
     TM_OT_Lod_Remove,
     TM_OT_Toggle_Lod,
     TM_OT_Create_Anchor,
+    TM_OT_Add_Spawn,
 
     TM_OT_Texture_Anim_Add,
     TM_OT_Texture_Anim_Remove,
