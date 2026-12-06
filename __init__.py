@@ -218,7 +218,9 @@ classes = (
     TM_PT_ItemCollection_Lightmap,
     TM_PT_ItemCollection_Scale,
     TM_PT_ItemCollection_Placement,
+    TM_PT_ItemCollection_LOD,
     TM_PT_ItemCollection_Icon,
+    TM_PT_ItemCollection_Advanced,
 
     TM_PT_Items_SpecialCollectionManipulationV2,
     TM_PT_Items_ObjectManipulationV2,
@@ -520,7 +522,7 @@ def register():
     bpy.types.Object.location_before = FloatVectorProperty(name="old pos", subtype="TRANSLATION")
 
 
-    TM_PT_Items_DefaultCollectionManipulationV2.register_callbacks()
+    TM_PT_ItemCollection_LOD.register_callbacks()
     TM_PT_ItemCollection_Scale.register_callbacks()
 
     from .ui.drawers.gameplay_dir import register_gameplay_dir
@@ -612,7 +614,7 @@ def unregister():
         pass
 
 
-    TM_PT_Items_DefaultCollectionManipulationV2.unregister_callbacks()
+    TM_PT_ItemCollection_LOD.unregister_callbacks()
     TM_PT_ItemCollection_Scale.unregister_callbacks()
 
     from .ui.drawers.gameplay_dir import unregister_gameplay_dir

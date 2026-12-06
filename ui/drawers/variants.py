@@ -18,7 +18,7 @@ def _draw_messages(layout, errors: list[str], warnings: list[str]) -> None:
 
 def draw_item_mode(layout, item: bpy.types.Collection) -> None:
     """item mode (single / variants) of an item collection"""
-    layout.prop(item, CollectionProp.ITEM_MODE, text="Item Mode", expand=True)
+    layout.row(align=True).prop(item, CollectionProp.ITEM_MODE, text="Item Mode", expand=True)
     errors, warnings = get_variant_issues(item)
     _draw_messages(layout, errors, warnings)
 

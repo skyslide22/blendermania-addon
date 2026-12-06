@@ -137,8 +137,6 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
             if bpy.context.selected_objects:
                 col.label(text="Not part of an exportable item", icon=ICON_INFO)
                 col.label(text="Move it into an item collection", icon="BLANK1")
-            else:
-                col.label(text="Select an object to edit its settings", icon=ICON_INFO)
             return
 
         obj          = None
@@ -224,7 +222,12 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
                     editmode = obj.mode == "EDIT"
                     row.operator("object.shade_smooth" if not editmode else "mesh.faces_shade_smooth", icon=ICON_SMOOTH)
                     row.operator("object.shade_flat"   if not editmode else "mesh.faces_shade_flat", icon=ICON_FLAT)
-                    
+
+                    if bpy.app.version >= (4, 1, 0):  # adds the "Smooth by Angle" modifier (object mode only)
+                        sub = row.row(align=True)
+                        sub.enabled = not editmode
+                        sub.operator("object.shade_auto_smooth", text="Shade Auto Smooth", icon=ICON_FLAT_SMOOTH)
+
                     if bpy.app.version < (4, 1, 0): # 4.1 changed auto smooth to geo nodes AHHHH
                         row= col.row(align=True)
                         innercol = row.column(align=True)
@@ -234,33 +237,6 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
                         innercol.prop(obj.data, "auto_smooth_angle", text="")
 
 
-            col = obj_box.column(align=False)
-            row = col.row(align=True)
-
-            split = row.split(factor=0.25, align=True)
-
-            text_row = split.row(align=True)
-            text_row.alignment = "CENTER"
-            text_row.label()
-
-            text_row = split.row(align=True)
-            text_row.alignment = "CENTER"
-            text_row.label(text="X", icon=ICON_AXIS_X)
-
-            text_row = split.row(align=True)
-            text_row.alignment = "CENTER"
-            text_row.label(text="Y", icon=ICON_AXIS_Y)
-                
-            text_row = split.row(align=True)
-            text_row.alignment = "CENTER"
-            text_row.label(text="Z", icon=ICON_AXIS_Z)
-
-            row = col.row(align=False)
-            row.prop(obj, "lock_location", text="Location")
-            row = col.row(align=False)
-            row.prop(obj, "lock_rotation", text="Rotation")
-            row = col.row(align=False)
-            row.prop(obj, "lock_scale", text="Scale")
 
         if is_Light:
             light = obj.data
@@ -418,14 +394,6 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
     # endregion
     bl_order = 30
 
-    @classmethod
-    def register_callbacks(self):
-        register_list_hooks(bpy.types.Collection, CollectionProp.LODS, after_add=self.on_lod_add, after_remove=self.on_lod_remove)
-
-    @classmethod
-    def unregister_callbacks(self):
-        unregister_list_hooks(bpy.types.Collection, CollectionProp.LODS)
-
     def draw_header(self, context):
         layout = self.layout
         current_collection      = get_active_item_collection()
@@ -490,8 +458,6 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
 
         if is_default:
 
-            draw_item_mode(col, current_collection)
-
             row = col.row(align=True)
 
             row.prop(current_collection,CollectionProp.WAYPOINT_TYPE, text="Type")
@@ -527,6 +493,8 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
                     row.operator("tm.add_trigger", text="Add Trigger", icon=ICON_ADD).collection_name = current_collection.name
                     row.prop(tm_props, "LI_items_triggers", text="")
 
+            draw_item_mode(col, current_collection)
+
             if False: # disable until we know what it does and where
                 row = col.row(align=True)
                 row.prop(current_collection, CollectionProp.DEFAULT_GRAVITY_SPAWN)
@@ -535,38 +503,9 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
                 row = col.row(align=True)
                 row.prop(current_collection, CollectionProp.TORQUE_DURATION)
 
-            box = col.box()
-            lods = box.column(align=True)
-            item_list(lods,
-                      owner=current_collection,
-                      collection=CollectionProp.LODS,
-                      draw_item=self.draw_lod_row,
-                      add=WIDGET_ADD_BUTTON_BOTTOM,
-                      add_text="Add LOD",
-                      draw_footer=self.draw_lod_footer)
-    
 
-            active_uvlayer_is_basematerial = True
-            objs_with_uvmaps    = get_item_meshes_which_require_uvmaps(get_active_item_collection() or current_collection)
-            if len(objs_with_uvmaps) > 0:
-                base_uv = objs_with_uvmaps[0].data.uv_layers.get(UV_LAYER_NAME_BASEMATERIAL)
-                if base_uv:
-                    active_uvlayer_is_basematerial = base_uv.active is True
-            depress_basematerial = active_uvlayer_is_basematerial
-            depress_lightmap     = not active_uvlayer_is_basematerial
+            # BaseMaterial UV show/edit buttons hidden for now (operators view3d.tm_showuvmap_v2 / tm_edituvmap_v2 kept)
 
-
-            row = col.row(align=True)
-            row.prop(current_collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, text="Disable Auto Sound FX", toggle=True, icon=ICON_SOUND_FX)
-
-    
-            row = col.row(align=True)
-            col= row.column(align=True)
-            row = col.row()
-            row.enabled = len(objs_with_uvmaps) > 0
-            uv_row = row.column(align=True).row(align=True)
-            uv_row.operator("view3d.tm_showuvmap_v2", text="BaseMaterial", icon=ICON_VISIBLE, depress=depress_basematerial).uv_name = UV_LAYER_NAME_BASEMATERIAL
-            uv_row.operator("view3d.tm_edituvmap_v2", text="",             icon=ICON_EDIT).uv_name = UV_LAYER_NAME_BASEMATERIAL
             #uv_row = row.column(align=True).row(align=True)
             # uv_row.operator("view3d.tm_showuvmap", text="LightMap",     icon=ICON_VISIBLE, depress=depress_lightmap).uv_name = UV_LAYER_NAME_LIGHTMAP
             # uv_row.operator("view3d.tm_edituvmap", text="",             icon=ICON_EDIT).uv_name = UV_LAYER_NAME_LIGHTMAP
@@ -575,6 +514,44 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
 
         return
 
+
+
+
+class TM_PT_ItemCollection_LOD(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "LODs"
+    bl_idname = "TM_PT_Items_CollectionManipulation_LOD"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    # endregion
+
+    @classmethod
+    def register_callbacks(self):
+        register_list_hooks(bpy.types.Collection, CollectionProp.LODS, after_add=self.on_lod_add, after_remove=self.on_lod_remove)
+
+    @classmethod
+    def unregister_callbacks(self):
+        unregister_list_hooks(bpy.types.Collection, CollectionProp.LODS)
+
+    @classmethod
+    def poll(cls, context):
+        current_collection      = get_active_item_collection()
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
+
+    def draw(self, context):
+        layout = self.layout
+        current_collection = get_active_item_collection()
+        if current_collection is None:
+            return
+        layout.enabled = not getattr(current_collection, CollectionProp.IGNORE)
+        lods = layout.column(align=True)
+        item_list(lods,
+                  owner=current_collection,
+                  collection=CollectionProp.LODS,
+                  draw_item=self.draw_lod_row,
+                  add=WIDGET_ADD_BUTTON_BOTTOM,
+                  add_text="Add LOD",
+                  draw_footer=self.draw_lod_footer)
 
     def draw_lod_row(self, layout, item, index):
         row = layout.split(factor=0.25, align=True)
@@ -604,9 +581,29 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
         row.label(text=f"LOD {last_index + 1}")          # clicking here selects the row
         last_distance = last_item.distance if last_item is not None else 0.0
         row.label(text=f"{last_distance:g} → ∞")     # clicking here edits the value
-    
 
 
+class TM_PT_ItemCollection_Advanced(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Advanced"
+    bl_idname = "TM_PT_Items_CollectionManipulation_Advanced"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    # endregion
+
+    @classmethod
+    def poll(cls, context):
+        current_collection      = get_active_item_collection()
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
+
+    def draw(self, context):
+        layout = self.layout
+        current_collection = get_active_item_collection()
+        if current_collection is None:
+            return
+        layout.enabled = not getattr(current_collection, CollectionProp.IGNORE)
+        row = layout.row(align=True)
+        row.prop(current_collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, text="Disable Auto Sound FX", toggle=True, icon=ICON_SOUND_FX)
 
 
 class TM_PT_ItemCollection_Placement(Panel):
