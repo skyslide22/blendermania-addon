@@ -132,5 +132,67 @@ class TM_PT_Items_IconV2(Panel):
         row = layout.row()
         row.scale_y = 1
         row.operator("view3d.tm_make_test_icon_v2", text="Do a test render", icon=ICON_ICON)
+
+
+class TM_PT_Items_IconBadgesV2(Panel):
+    """Badges the converter draws onto the icon (not part of the rendered .tga, so not in the test render).
+    Separate from the icon generation: badges are also drawn onto an icon that isn't re-generated"""
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = ""
+    bl_idname = "TM_PT_Items_IconBadgesV2"
+    bl_parent_id = "TM_PT_Items_ExportV2"
+
+    @classmethod
+    def poll(cls, context):
+        return not is_convert_panel_active()
+
+    def draw_header(self, context):
+        tm_props = get_global_props()
+        row = self.layout.row()
+        row.enabled = tm_props.CB_icon_badges
+        row.label(text="Icon Badges")
+
+    def draw_header_preset(self, context):
+        tm_props = get_global_props()
+        row = self.layout.row(align=True)
+        col = row.column(align=True)
+        col.prop(tm_props, "CB_icon_badges", text="", icon=ICON_UPDATE)
+        col = row.column(align=True)
+        op = col.operator("view3d.tm_open_messagebox", text="", icon=ICON_QUESTION)
+        op.link = ""
+        op.title = "Icon Badges Help"
+        op.infos = TM_OT_Settings_OpenMessageBox.get_text(
+            "Small badges the converter draws onto the item icon",
+            "-> Works on a newly rendered icon and on an existing one",
+            "-> Top row: waypoint, moving, placement, lights, ...",
+            "-> Bottom: physics, scale, gameplay effects",
+            "-> Physics badge per collection: Auto or Fixed (collection > Icon)",
+        )
+
+    def draw(self, context):
+        layout = self.layout
+        tm_props = get_global_props()
+        layout.enabled = tm_props.CB_icon_badges
+
+        col = layout.column(align=True)
+        col.label(text="Top")
+        grid = col.grid_flow(columns=2, even_columns=True, align=True)
+        for prop in ("CB_icon_badgeWaypoint", "CB_icon_badgeVariant", "CB_icon_badgeMoving", "CB_icon_badgePodium",
+                     "CB_icon_badgeSpectator", "CB_icon_badgePlacement", "CB_icon_badgeParticleFx", "CB_icon_badgeLights", "CB_icon_badgeVegetTree",
+                     "CB_icon_badgeEmbedded", "CB_icon_badgeLods"):
+            grid.prop(tm_props, prop, toggle=True)
+
+        col = layout.column(align=True)
+        col.label(text="Bottom")
+        grid = col.grid_flow(columns=2, even_columns=True, align=True)
+        for prop in ("CB_icon_badgePhysics", "CB_icon_badgeGhost", "CB_icon_badgeEffect", "CB_icon_badgeScale"):
+            grid.prop(tm_props, prop, toggle=True)
+        row = col.row(align=True)
+        row.enabled = tm_props.CB_icon_badgePhysics
+        row.prop(tm_props, "NU_icon_badgePhysicsMax", text="Max physics badges (Auto)")
+
+        row = layout.row()
+        row.scale_y = 0.8
+        row.label(text="Added during conversion, not in the test render", icon="INFO")
             
  

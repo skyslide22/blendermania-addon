@@ -619,6 +619,29 @@ class ParticleFxConfig:
 
 
 @dataclass
+class IconBadgeConfig:
+    Enabled: bool = True
+    Directory: str | None = None   # folder with replacement badge PNGs, None = the converter's built-in ones
+    Waypoint: bool = True
+    Variant: bool = True
+    Moving: bool = True
+    Podium: bool = True
+    Spectator: bool = True
+    Placement: bool = True
+    ParticleFx: bool = True
+    Lights: bool = True
+    VegetTree: bool = True
+    Embedded: bool = True
+    Lods: bool = True
+    Effect: bool = True
+    Physics: bool = True
+    PhysicsIcons: list[str] | None = None   # fixed physics badge names (e.g. "Ice"), bottom first; None = chosen from the materials, [] = none
+    MaxPhysics: int = 1                     # physics badges chosen from the materials, 1-4
+    Ghost: bool = True
+    Scale: bool = True
+
+
+@dataclass
 class ItemConfig:
     Version: int = 1
     Type: str = "StaticObject"
@@ -643,6 +666,7 @@ class ItemConfig:
     VegetTrees: list[VegetTreeConfig] = field(default_factory=list)
     ParticleFx: list[ParticleFxConfig] = field(default_factory=list)
     LodParameters: LodParameters | None = None
+    IconBadges: IconBadgeConfig | None = None
     ConversionOptions: ItemConversionOptions = ItemConversionOptions.None_
 
 

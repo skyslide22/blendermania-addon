@@ -86,6 +86,12 @@ class CollectionProp(StrEnum):
 
     ANALYZED_FBXGBX_PLAN = "tm_analyzed_fbxgbx_plan"
 
+    ICON_PHYSICS_MODE = "tm_icon_physics_mode"
+    ICON_PHYSICS_BADGE_1 = "tm_icon_physics_badge_1"
+    ICON_PHYSICS_BADGE_2 = "tm_icon_physics_badge_2"
+    ICON_PHYSICS_BADGE_3 = "tm_icon_physics_badge_3"
+    ICON_PHYSICS_BADGE_4 = "tm_icon_physics_badge_4"
+
     SCALE_ITEM = "tm_scale_item"
     SCALE_MODE = "tm_scale_mode"
     SCALE_FROM = "tm_scale_from"

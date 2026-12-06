@@ -251,6 +251,26 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     LI_icon_viewTransform   : EnumProperty(name="Style", items=icon_view_transform_items, get=get_icon_view_transform, set=set_icon_view_transform,
                                            description="Color view transform of the icon (only for the icon, the scene's color management is not changed). Standard keeps colors as picked, AgX/Filmic tone map and desaturate")
     NU_icon_hdriStrength    : FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=5.0, description="Light strength of the HDRI")
+    # icon badges: drawn by the converter onto the item's icon (the rendered .tga stays clean), sent as IconBadges in the item config
+    CB_icon_badges          : BoolProperty(name="Badges",      default=True, update=redraw_panels,
+                                           description="Draw small badges onto the item icon showing what's inside the item (waypoint, moving, effect, scale, ...)")
+    CB_icon_badgeWaypoint   : BoolProperty(name="Waypoint",    default=True, description="Top-left: start, finish, checkpoint, multilap, dispenser")
+    CB_icon_badgeVariant    : BoolProperty(name="Variants",    default=True, description="Top row: the item is a variant item")
+    CB_icon_badgeMoving     : BoolProperty(name="Moving",      default=True, description="Top row: the item has moving groups")
+    CB_icon_badgePodium     : BoolProperty(name="Podium",      default=True, description="Top row: the item has podium slots")
+    CB_icon_badgeSpectator  : BoolProperty(name="Spectators",  default=True, description="Top row: the item spawns spectators")
+    CB_icon_badgePlacement  : BoolProperty(name="Placement",   default=True, description="Top row: complex placement (attaches to placement groups or has patch layouts)")
+    CB_icon_badgeParticleFx : BoolProperty(name="Particle FX", default=True, description="Top row: the item has particle effects")
+    CB_icon_badgeLights     : BoolProperty(name="Lights",      default=True, description="Top row: the item has lights (moon = night only)")
+    CB_icon_badgeVegetTree  : BoolProperty(name="Veget Tree",  default=True, description="Top row: the item has vegetation trees")
+    CB_icon_badgeEmbedded   : BoolProperty(name="Embedded",    default=True, description="Top row: the item uses own textures/assets, which get embedded into the map")
+    CB_icon_badgeLods       : BoolProperty(name="LODs",        default=False, description="Top row: the item has LODs")
+    CB_icon_badgeEffect     : BoolProperty(name="Effect",      default=True, description="Bottom-right: gameplay effect of a trigger or surface (turbo, reset, ...)")
+    CB_icon_badgePhysics    : BoolProperty(name="Physics",     default=True, description="Left edge: surface physics, the most special ones of the item first (Auto mode of the collection's Icon panel)")
+    NU_icon_badgePhysicsMax : IntProperty(name="Max Physics",  default=2, min=1, max=4,
+                                          description="How many physics badges Auto mode stacks up the left edge, by priority")
+    CB_icon_badgeGhost      : BoolProperty(name="Ghost",       default=True, description="Bottom-left: nothing of the item collides")
+    CB_icon_badgeScale      : BoolProperty(name="Scale",       default=True, description="Bottom: scale of the item in percent (scaled exports, hidden at 100%)")
     # obsolete
     CB_icon_genIcons        : BoolProperty(name="Generate Icons",         default=True, update=redraw_panels)
 

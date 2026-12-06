@@ -68,6 +68,7 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg.MovingGroups = _get_moving_group_configs(collection, get_instanced_collections(item.objects), all_objs)
     _apply_plan_lightmap_overrides(cfg.Meshes, collection)
     cfg.ScaleOptions = _get_scale_config(collection)
+    cfg.IconBadges = _get_icon_badge_config(tm_props, collection)
 
     cfg.DisableAutoCreateSound = getattr(collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, False)
     cfg.Assets = list(assets.values())
@@ -77,6 +78,36 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
 # -----------------------------
 # item level
 # -----------------------------
+def _get_icon_badge_config(tm_props, collection: bpy.types.Collection) -> IconBadgeConfig | None:
+    """badges the converter draws onto the icon, None = no badges (the converter's default)"""
+    if not tm_props.CB_icon_badges:
+        return None
+    fixed_physics = None   # None = Auto, [] = Fixed without badges
+    if getattr(collection, CollectionProp.ICON_PHYSICS_MODE, "AUTO") == "FIXED":
+        slots = (CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_BADGE_2,
+                 CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_BADGE_4)
+        fixed_physics = [badge for badge in (getattr(collection, slot, "NONE") for slot in slots) if badge and badge != "NONE"]
+    return IconBadgeConfig(
+        Waypoint   = tm_props.CB_icon_badgeWaypoint,
+        Variant    = tm_props.CB_icon_badgeVariant,
+        Moving     = tm_props.CB_icon_badgeMoving,
+        Podium     = tm_props.CB_icon_badgePodium,
+        Spectator  = tm_props.CB_icon_badgeSpectator,
+        Placement  = tm_props.CB_icon_badgePlacement,
+        ParticleFx = tm_props.CB_icon_badgeParticleFx,
+        Lights     = tm_props.CB_icon_badgeLights,
+        VegetTree  = tm_props.CB_icon_badgeVegetTree,
+        Embedded   = tm_props.CB_icon_badgeEmbedded,
+        Lods       = tm_props.CB_icon_badgeLods,
+        Effect     = tm_props.CB_icon_badgeEffect,
+        Physics    = tm_props.CB_icon_badgePhysics,
+        PhysicsIcons = fixed_physics,
+        MaxPhysics = tm_props.NU_icon_badgePhysicsMax,
+        Ghost      = tm_props.CB_icon_badgeGhost,
+        Scale      = tm_props.CB_icon_badgeScale,
+    )
+
+
 def _get_lod_parameters(collection: bpy.types.Collection) -> LodParameters | None:
     distances = [float(lod.distance) for lod in getattr(collection, CollectionProp.LODS, [])]
     if not distances:

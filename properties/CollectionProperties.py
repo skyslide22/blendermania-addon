@@ -70,6 +70,29 @@ AXIS_ENUM_ITEMS = [
     ('Z', 'Z', "Z Axis", 'NONE', 2),
 ]
 
+ICON_PHYSICS_MODE_ENUM_ITEMS = [
+    ('AUTO',  'Auto',  "The converter picks the badge of the most special surface of the item's materials"),
+    ('FIXED', 'Fixed', "Always draw the chosen physics badges (up to 4, stacked up the left edge)"),
+]
+
+# badge names of the converter (IconBadgeRenderer.PhysicsBadges, file physics_<name>.png), highest priority first
+ICON_PHYSICS_BADGE_ENUM_ITEMS = [
+    ('NONE',              'None',           "No badge in this slot"),
+    ('TechSuperMagnetic', 'Super Magnetic', "TechSuperMagnetic"),
+    ('TechMagnetic',      'Magnetic',       "TechMagnetic, TechMagneticAccel"),
+    ('Ice',               'Ice',            "Ice, RoadIce"),
+    ('Snow',              'Snow',           "Snow"),
+    ('Water',             'Water',          "Water"),
+    ('Wood',              'Wood',           "Wood, SlidingWood"),
+    ('Dirt',              'Dirt',           "Dirt, DirtRoad, WetDirtRoad"),
+    ('Sand',              'Sand',           "Sand"),
+    ('GrassPenalty',      'Penalty Grass',  "Grass, WetGrass: the slow grass (Penalty, deco hills)"),
+    ('Grass',             'Grass',          "Green: drivable grass (PlatformGrass, CustomGrass)"),
+    ('Plastic',           'Plastic',        "Plastic"),
+    ('Asphalt',           'Asphalt',        "Asphalt (RoadTech, PlatformTech), WetAsphalt, RoadSynthetic"),
+    ('Concrete',          'Concrete',       "Concrete, Pavement, PavementStair, Rock, Stone"),
+]
+
 SCALE_MODE_ENUM_ITEMS = [
     ('LINEAR', 'Linear', "Linear scaling"),
     ('VALUES', 'Values', "Scaling based on values"),
@@ -378,6 +401,15 @@ def register_collection_properties():
         name="Scale Animation Time", default=False))
     setattr(bpy.types.Collection, CollectionProp.SCALE_LIGHTMAP_SIZE, BoolProperty(
         name="Scale Lightmap Size", default=True))
+
+    setattr(bpy.types.Collection, CollectionProp.ICON_PHYSICS_MODE, EnumProperty(
+        name="Physics Badge", items=ICON_PHYSICS_MODE_ENUM_ITEMS, default='AUTO',
+        description="How the physics badge (bottom-left of the icon) is chosen"))
+    for i, (prop, default) in enumerate(((CollectionProp.ICON_PHYSICS_BADGE_1, 'Ice'), (CollectionProp.ICON_PHYSICS_BADGE_2, 'NONE'),
+                                         (CollectionProp.ICON_PHYSICS_BADGE_3, 'NONE'), (CollectionProp.ICON_PHYSICS_BADGE_4, 'NONE')), 1):
+        setattr(bpy.types.Collection, prop, EnumProperty(
+            name=f"Badge {i}", items=ICON_PHYSICS_BADGE_ENUM_ITEMS, default=default,
+            description=f"Fixed physics badge {i}, counted from the bottom of the left edge"))
 
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))

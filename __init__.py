@@ -218,6 +218,7 @@ classes = (
     TM_PT_ItemCollection_Lightmap,
     TM_PT_ItemCollection_Scale,
     TM_PT_ItemCollection_Placement,
+    TM_PT_ItemCollection_Icon,
 
     TM_PT_Items_SpecialCollectionManipulationV2,
     TM_PT_Items_ObjectManipulationV2,
@@ -323,6 +324,7 @@ classes = (
 
 
     TM_PT_Items_IconV2,
+    TM_PT_Items_IconBadgesV2,
     TM_OT_Items_Icon_TestV2,
     TM_PT_Items_UVmaps_LightMapV2,
     TM_PT_Items_UVmaps_BaseMaterial_CubeProjectV2,

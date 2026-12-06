@@ -918,6 +918,45 @@ class TM_PT_ItemCollection_Scale(Panel):
         apply_scale_to_name(owner)
 
 
+class TM_PT_ItemCollection_Icon(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Icon"
+    bl_idname = "TM_PT_Items_CollectionManipulation_Icon"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    bl_options = {"DEFAULT_CLOSED"}
+    # endregion
+
+    @classmethod
+    def poll(cls, context):
+        current_collection      = get_active_item_collection()
+        return getattr(current_collection, CollectionProp.COLLECTION_TYPE, COLLECTION_TYPE_DEFAULT) == COLLECTION_TYPE_DEFAULT
+
+    def draw(self, context):
+        layout = self.layout
+        current_collection = get_active_item_collection()
+        if current_collection is None:
+            return
+        tm_props = context.scene.tm_props
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+
+        col = layout.column()
+        col.enabled = tm_props.CB_icon_badges
+        col.row().prop(current_collection, CollectionProp.ICON_PHYSICS_MODE, expand=True)
+        if getattr(current_collection, CollectionProp.ICON_PHYSICS_MODE) == 'FIXED':
+            slots = col.column(align=True)
+            for prop in (CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_BADGE_2,
+                         CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_BADGE_4):
+                slots.prop(current_collection, prop)
+        elif not tm_props.CB_icon_badgePhysics:
+            col.label(text="Physics badges are off in the icon settings", icon=ICON_INFO)
+        else:
+            col.label(text=f"Up to {tm_props.NU_icon_badgePhysicsMax} badges, chosen from the materials", icon=ICON_INFO)
+        if not tm_props.CB_icon_badges:
+            layout.label(text="Icon badges are off in the icon settings", icon=ICON_INFO)
+
+
 class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
     # region bl_
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
