@@ -154,6 +154,7 @@ class TM_OT_RemoveMaterialAsset(Operator):
 
 class TM_OT_ImportImage(Operator, ImportHelper):
     bl_idname = "tm.import_image"
+    bl_options = {"UNDO"}
     bl_label = "Import Image"
     bl_description = ("Pick a .dds file for the active asset. It is copied into the library "
                       "store once (identical files are reused) and assigned")

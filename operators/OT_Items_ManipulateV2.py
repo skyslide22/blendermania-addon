@@ -14,6 +14,7 @@ from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 
 class TM_OT_Lod_Add(bpy.types.Operator):
     bl_idname = "tm.lod_add"
+    bl_options = {"UNDO"}
     bl_label = "Add LOD"
 
     def execute(self, context):
@@ -25,6 +26,7 @@ class TM_OT_Lod_Add(bpy.types.Operator):
 
 class TM_OT_Lod_Remove(bpy.types.Operator):
     bl_idname = "tm.lod_remove"
+    bl_options = {"UNDO"}
     bl_label = "Remove LOD"
 
     index: IntProperty()
@@ -35,6 +37,7 @@ class TM_OT_Lod_Remove(bpy.types.Operator):
 
 class TM_OT_Toggle_Lod(bpy.types.Operator):
     bl_idname = "tm.toggle_lod"
+    bl_options = {"UNDO"}
     bl_label = "Toggle LOD"
 
     index: IntProperty()
@@ -50,6 +53,33 @@ class TM_OT_Toggle_Lod(bpy.types.Operator):
     @classmethod
     def description(cls, context, properties):
         return properties.tip
+
+class TM_OT_Toggle_Collection_Type(Operator):
+    """type toggle buttons: an operator always gets its own undo step, a property button does not reliably
+    (the click renames the collection and rebuilds the panels, Blender then skipped the undo push)"""
+    bl_idname = "tm.toggle_collection_type"
+    bl_label = "Toggle Collection Type"
+    bl_options = {'UNDO', 'INTERNAL'}
+
+    collection_name: StringProperty()
+    type_id: StringProperty()
+
+    @classmethod
+    def description(cls, context, properties):
+        from ..utils.CollectionTypes import get_type_def
+        type_def = get_type_def(properties.type_id)
+        return f"Collection type is {type_def.label}: {type_def.description}"
+
+    def execute(self, context):
+        from ..utils.CollectionTypes import get_collection_type_id
+        coll = bpy.data.collections.get(self.collection_name)
+        if coll is None:
+            self.report({'ERROR'}, "Collection not found")
+            return {'CANCELLED'}
+        new_type = COLLECTION_TYPE_DEFAULT if get_collection_type_id(coll) == self.type_id else self.type_id
+        setattr(coll, CollectionProp.COLLECTION_TYPE, new_type)   # update callback renames + recolors
+        return {'FINISHED'}
+
 
 class TM_OT_Create_Anchor(Operator):
     bl_idname = "tm.create_anchor"
@@ -317,6 +347,7 @@ class GroupOperatorBase:
 
 class FBX_OT_group_select(GroupOperatorBase, bpy.types.Operator):
     bl_idname = "tm.group_select"
+    bl_options = {"UNDO"}
     bl_label = "Select Group Nodes"
 
     def process(self, context, group, objs):
@@ -387,6 +418,7 @@ def editUVMap(col: bpy.types.Collection, uv_name: str, objs=None) -> None:
 
 class TM_OT_Items_ShowUVMapV2(Operator):
     bl_idname = "view3d.tm_showuvmap_v2"
+    bl_options = {"UNDO"}
     bl_description = f"Show uv map"
     bl_icon = 'ADD'
     bl_label = f"Show uv map"
@@ -402,6 +434,7 @@ class TM_OT_Items_ShowUVMapV2(Operator):
 
 class TM_OT_Items_EditUVMapV2(Operator):
     bl_idname = "view3d.tm_edituvmap_v2"
+    bl_options = {"UNDO"}
     bl_description = f"Edit uv map"
     bl_icon = 'ADD'
     bl_label = f"Edit uv map"

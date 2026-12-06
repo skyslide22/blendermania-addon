@@ -6,6 +6,7 @@ from ..utils.Functions import get_game_doc_path, show_report_popup
 
 class TM_OT_ImportItem(Operator, ExportHelper):
     bl_idname = "view3d.import_item_gbx"
+    bl_options = {"UNDO"}
     bl_label = "Import"
 
     filename_ext = "."

@@ -11,6 +11,7 @@ from ..utils.Constants import *
 
 class TM_OT_Items_UVManipulationsFollowActiveQuadsForFaceLoop(Operator):
     bl_idname      = "wm.tm_follow_active_quads_face_loop"
+    bl_options = {"UNDO"}
     bl_description = "Follow active quads for face loop"
     bl_icon        = 'UV_DATA'
     bl_label       = "Follow active quads for face loop"

@@ -12,6 +12,7 @@ from ..utils.Constants import *
 class TM_OT_Items_ObjectManipulationAddSocketItem(Operator):
     """open convert report"""
     bl_idname = "view3d.tm_createsocketitemincollection"
+    bl_options = {"UNDO"}
     bl_description = f"Create a {SPECIAL_NAME_PREFIX_SOCKET} item"
     bl_icon = 'ADD'
     bl_label = f"Create {SPECIAL_NAME_PREFIX_SOCKET}"
@@ -24,6 +25,7 @@ class TM_OT_Items_ObjectManipulationAddSocketItem(Operator):
 class TM_OT_Items_ObjectManipulationAddTriggerItem(Operator):
     """open convert report"""
     bl_idname = "view3d.tm_createtriggeritemincollection"
+    bl_options = {"UNDO"}
     bl_description = f"Create a {SPECIAL_NAME_PREFIX_TRIGGER} item"
     bl_icon = 'ADD'
     bl_label = f"Create {SPECIAL_NAME_PREFIX_TRIGGER}"
@@ -36,6 +38,7 @@ class TM_OT_Items_ObjectManipulationAddTriggerItem(Operator):
 # later... lightmap ??
 class TM_OT_Items_ObjectManipulationToggleDoublesided(Operator):
     bl_idname = "view3d.tm_toggledoublesided"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_DOUBLESIDED} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_DOUBLESIDED}"
@@ -48,6 +51,7 @@ class TM_OT_Items_ObjectManipulationToggleDoublesided(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleLod1(Operator):
     bl_idname = "view3d.tm_toggleobjectlod1"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_LOD1} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_LOD1}"
@@ -60,6 +64,7 @@ class TM_OT_Items_ObjectManipulationToggleLod1(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleLod0(Operator):
     bl_idname = "view3d.tm_toggleobjectlod0"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_LOD0} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_LOD0}"
@@ -72,6 +77,7 @@ class TM_OT_Items_ObjectManipulationToggleLod0(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleItem(Operator):
     bl_idname = "view3d.tm_toggleobjectitem"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_ITEM} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_ITEM}"
@@ -84,6 +90,7 @@ class TM_OT_Items_ObjectManipulationToggleItem(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleIgnore(Operator):
     bl_idname = "view3d.tm_toggleobjectignore"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE}"
@@ -95,6 +102,7 @@ class TM_OT_Items_ObjectManipulationToggleIgnore(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleIconOnly(Operator):
     bl_idname = "view3d.tm_toggleobjecticononly"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_ICON_ONLY} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_ICON_ONLY}"
@@ -107,6 +115,7 @@ class TM_OT_Items_ObjectManipulationToggleIconOnly(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleSocket(Operator):
     bl_idname = "view3d.tm_toggleobjectsocket"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_SOCKET} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_SOCKET}"
@@ -119,6 +128,7 @@ class TM_OT_Items_ObjectManipulationToggleSocket(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleTrigger(Operator):
     bl_idname = "view3d.tm_toggleobjecttrigger"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_TRIGGER} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_TRIGGER}"
@@ -131,6 +141,7 @@ class TM_OT_Items_ObjectManipulationToggleTrigger(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleNotvisible(Operator):
     bl_idname = "view3d.tm_toggleobjectnotvisible"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NOTVISIBLE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NOTVISIBLE}"
@@ -143,6 +154,7 @@ class TM_OT_Items_ObjectManipulationToggleNotvisible(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleNotcollidable(Operator):
     bl_idname = "view3d.tm_toggleobjectnotcollidable"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NOTCOLLIDABLE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NOTCOLLIDABLE}"
@@ -155,6 +167,7 @@ class TM_OT_Items_ObjectManipulationToggleNotcollidable(Operator):
 
 class TM_OT_Items_CollectionManipulationToggleIgnore(Operator):
     bl_idname = "view3d.tm_togglecollectionignore"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE} on selected collection"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE}"
@@ -167,6 +180,7 @@ class TM_OT_Items_CollectionManipulationToggleIgnore(Operator):
 
 class TM_OT_Items_CollectionManipulationToggleNICE(Operator):
     bl_idname = "view3d.tm_togglecollectionnice"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NICE} on selected collection"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NICE}"
@@ -179,6 +193,7 @@ class TM_OT_Items_CollectionManipulationToggleNICE(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleGate(Operator):
     bl_idname = "view3d.tm_toggle_gate"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_GATE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_GATE}"
@@ -190,6 +205,7 @@ class TM_OT_Items_ObjectManipulationToggleGate(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleOrigin(Operator):
     bl_idname = "view3d.tm_toggle_origin"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_INFIX_ORIGIN} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_INFIX_ORIGIN}"
@@ -201,6 +217,7 @@ class TM_OT_Items_ObjectManipulationToggleOrigin(Operator):
 
 class TM_OT_Items_ObjectManipulationTogglePivot(Operator):
     bl_idname = "view3d.tm_toggle_pivot"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_INFIX_PIVOT} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_INFIX_PIVOT}"
@@ -212,6 +229,7 @@ class TM_OT_Items_ObjectManipulationTogglePivot(Operator):
 
 class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
     bl_idname = "wm.tm_changecollectionscale"
+    bl_options = {"UNDO"}
     bl_description = "Set custom multi scale for collection"
     bl_icon = 'ADD'
     bl_label = "Set custom multi scale for collection"
@@ -341,6 +359,7 @@ class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
 
 class TM_OT_Items_ToggleLightType(Operator):
     bl_idname = "view3d.tm_togglelighttype"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle light type"
     bl_icon = 'ADD'
     bl_label = f"Toggle light type"
@@ -355,6 +374,7 @@ class TM_OT_Items_ToggleLightType(Operator):
 
 class TM_OT_Items_ToggleNightOnly(Operator):
     bl_idname = "view3d.tm_togglenightonly"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle night only"
     bl_icon = 'ADD'
     bl_label = f"Toggle night only"
@@ -370,6 +390,7 @@ class TM_OT_Items_ToggleNightOnly(Operator):
 
 class TM_OT_Items_EditUVMap(Operator):
     bl_idname = "view3d.tm_edituvmap"
+    bl_options = {"UNDO"}
     bl_description = f"Edit uv map"
     bl_icon = 'ADD'
     bl_label = f"Edit uv map"
@@ -385,6 +406,7 @@ class TM_OT_Items_EditUVMap(Operator):
 
 class TM_OT_Items_EditGroupLightmap(Operator):
     bl_idname = "view3d.tm_editgrouplightmap"
+    bl_options = {"UNDO"}
     bl_description = "Select only the nodes of this planned group and edit their lightmap uv map"
     bl_label = "Edit group lightmap"
 
@@ -411,6 +433,7 @@ class TM_OT_Items_EditGroupLightmap(Operator):
     
 class TM_OT_Items_ShowGroupLightmap(Operator):
     bl_idname = "view3d.tm_showgrouplightmap"
+    bl_options = {"UNDO"}
     bl_description = "Select only the nodes of this planned groupslightmap uv map"
     bl_label = "Show group lightmap"
 
@@ -441,6 +464,7 @@ class TM_OT_Items_ShowGroupLightmap(Operator):
 
 class TM_OT_Items_ShowUVMap(Operator):
     bl_idname = "view3d.tm_showuvmap"
+    bl_options = {"UNDO"}
     bl_description = f"Show uv map"
     bl_icon = 'ADD'
     bl_label = f"Show uv map"
@@ -455,6 +479,7 @@ class TM_OT_Items_ShowUVMap(Operator):
 
 class TM_OT_Items_SetItemXMLTemplateOfCollection(Operator):
     bl_idname = "view3d.tm_set_itemxml_template_of_collection"
+    bl_options = {"UNDO"}
     bl_description = f"Change Item xml template of collection"
     bl_icon = 'ADD'
     bl_label = f"Change Item xml template of collection"
@@ -485,6 +510,7 @@ class TM_OT_Items_SetItemXMLTemplateOfCollection(Operator):
 
 class TM_OT_Items_RenameObject(Operator):
     bl_idname = "wm.tm_renameobject"
+    bl_options = {"UNDO"}
     bl_description = f"Rename"
     bl_icon = 'ADD'
     bl_label = f"Rename"

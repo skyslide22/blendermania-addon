@@ -16,6 +16,7 @@ from ..utils.Constants  import *
 
 class TM_OT_Materials_Create(Operator):
     bl_idname = "view3d.tm_creatematerial"
+    bl_options = {"UNDO"}
     bl_label = "create materials"
     bl_description = "create material"
    
@@ -26,6 +27,7 @@ class TM_OT_Materials_Create(Operator):
     
 class TM_OT_Materials_Update(Operator):
     bl_idname = "view3d.tm_updatematerial"
+    bl_options = {"UNDO"}
     bl_label = "update materials"
     bl_description = "update material"
    
@@ -99,6 +101,7 @@ class TM_OT_Materials_RenameLocal(Operator):
 
 class TM_OT_Materials_ClearBaseMaterial(Operator):
     bl_idname = "view3d.tm_clearbasetexture"
+    bl_options = {"UNDO"}
     bl_label = "clear basematerial"
     bl_description = "clear basematerial"
    
@@ -109,6 +112,7 @@ class TM_OT_Materials_ClearBaseMaterial(Operator):
 
 class TM_OT_Materials_RevertCustomColor(Operator):
     bl_idname = "view3d.tm_revertcustomcolor"
+    bl_options = {"UNDO"}
     bl_label = "reset custom color"
     bl_description = "reset custom color"
    

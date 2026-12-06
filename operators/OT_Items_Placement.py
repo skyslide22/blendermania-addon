@@ -123,6 +123,7 @@ class TM_OT_Items_ItemConfig_RemoveUnusedBlendPlacementTemplates(Operator):
 
 class TM_OT_Items_Config_AddCompatiblePatchGroup(Operator):
     bl_idname = "view3d.tm_add_compatible_patch_group"
+    bl_options = {"UNDO"}
     bl_label = "Add a compatible patch group"
     bl_description = "Add a compatible patch group"
 
@@ -134,6 +135,7 @@ class TM_OT_Items_Config_AddCompatiblePatchGroup(Operator):
 
 class TM_OT_Items_Config_RemoveCompatiblePatchGroup(Operator):
     bl_idname = "view3d.tm_remove_compatible_patch_group"
+    bl_options = {"UNDO"}
     bl_label = "Remove compatible patch group"
 
     index: bpy.props.IntProperty()
@@ -144,6 +146,7 @@ class TM_OT_Items_Config_RemoveCompatiblePatchGroup(Operator):
 
 class TM_OT_Items_Config_AddPatchLayoutGroup(bpy.types.Operator):
     bl_idname = "view3d.tm_add_patch_group_ref"
+    bl_options = {"UNDO"}
     bl_label = "Add Group"
     patch_index: bpy.props.IntProperty()
 
@@ -154,6 +157,7 @@ class TM_OT_Items_Config_AddPatchLayoutGroup(bpy.types.Operator):
 
 class TM_OT_Items_Config_RemovePatchLayoutGroup(bpy.types.Operator):
     bl_idname = "view3d.tm_remove_patch_group_ref"
+    bl_options = {"UNDO"}
     bl_label = "Remove Group"
     patch_index: bpy.props.IntProperty()
     group_index: bpy.props.IntProperty()
@@ -165,6 +169,7 @@ class TM_OT_Items_Config_RemovePatchLayoutGroup(bpy.types.Operator):
 
 class TM_OT_Items_Config_AddPatchLayout(bpy.types.Operator):
     bl_idname = "view3d.tm_add_patch_layout"
+    bl_options = {"UNDO"}
     bl_label = "Add Patch Layout"
     bl_description = "Add a new patch layout definition"
 
@@ -178,6 +183,7 @@ class TM_OT_Items_Config_AddPatchLayout(bpy.types.Operator):
 
 class TM_OT_Items_Config_RemovePatchLayout(bpy.types.Operator):
     bl_idname = "view3d.tm_remove_patch_layout"
+    bl_options = {"UNDO"}
     bl_label = "Remove Patch Layout"
     bl_description = "Remove this patch layout definition"
 

@@ -75,6 +75,7 @@ class OT_UIValidateMapCollection(bpy.types.Operator):
 class OT_UICreateUpdateMapItemBlock(bpy.types.Operator):
     """export and or convert an item"""
     bl_idname = "view3d.tm_create_update_map_item_block"
+    bl_options = {"UNDO"}
     bl_description = "Create|Update Item|Block"
     bl_label = "Mark or update map item|block"
         
@@ -92,6 +93,7 @@ class OT_UICreateUpdateMapItemBlock(bpy.types.Operator):
 class OT_UIImportMediatrackerClips(bpy.types.Operator):
     """export and or convert an item"""
     bl_idname = "view3d.tm_import_mediatracker_clips"
+    bl_options = {"UNDO"}
     bl_description = "Import Mediatracker Clips"
     bl_label = "Import Mediatracker Clips"
         
@@ -122,6 +124,7 @@ class OT_UIExportMediatrackerClips(bpy.types.Operator):
 class OT_UIChangeMediatrackerTriggerClipName(bpy.types.Operator):
     """export and or convert an item"""
     bl_idname = "view3d.tm_change_mt_trigger_clipname"
+    bl_options = {"UNDO"}
     bl_description = "Change name of mediatracker trigger"
     bl_label = "MT Trigger Name"
         
@@ -139,6 +142,7 @@ class OT_UIChangeMediatrackerTriggerClipName(bpy.types.Operator):
 class OT_UIRefreshMediatrackerTriggerClipNamesFromMap(bpy.types.Operator):
     """export and or convert an item"""
     bl_idname = "view3d.tm_refresh_mt_clipnames_from_map"
+    bl_options = {"UNDO"}
     bl_description = "Update available clip names(get from map)"
     bl_label = "Update"
         
@@ -167,6 +171,7 @@ class OT_UIRefreshMediatrackerTriggerClipNamesFromMap(bpy.types.Operator):
 class OT_UISelectMediatrackerTriggersByName(bpy.types.Operator):
     """export and or convert an item"""
     bl_idname = "view3d.tm_select_mt_triggers_by_name"
+    bl_options = {"UNDO"}
     bl_description = "Select by name"
     bl_label = "Select"
         

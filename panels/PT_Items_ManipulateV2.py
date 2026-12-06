@@ -22,7 +22,8 @@ from ..ui.widgets.lists import *
 from ..ui.widgets.foldouts import *
 from ..ui.drawers.placement import draw_item_placement_editor, draw_item_placement_template_selection
 from ..ui.drawers.attachments import draw_attachments_collection, draw_attachment_collection
-from ..ui.drawers.collection_types import draw_collection_type_toggles
+from ..ui.drawers.collection_types import draw_collection_type_toggle, draw_collection_type_toggles
+from ..utils.CollectionTypes import get_type_def
 from ..ui.drawers.variants import draw_item_mode, draw_variant_collection
 from ..ui.drawers.tree_model import draw_tree_model_collection
 
@@ -619,7 +620,7 @@ class TM_PT_ItemCollection_Placement(Panel):
     @classmethod
     def poll(cls, context):
         current_collection      = get_active_item_collection()
-        return getattr(current_collection, CollectionProp.COLLECTION_TYPE, COLLECTION_TYPE_DEFAULT) == COLLECTION_TYPE_DEFAULT
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
 
     def draw(self, context):
         layout = self.layout
@@ -654,7 +655,7 @@ class TM_PT_ItemCollection_Lightmap(Panel):
     @classmethod
     def poll(cls, context):
         current_collection      = get_active_item_collection()
-        return getattr(current_collection, CollectionProp.COLLECTION_TYPE, COLLECTION_TYPE_DEFAULT) == COLLECTION_TYPE_DEFAULT
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
     
     def draw(self, context):
         layout = self.layout
@@ -784,7 +785,7 @@ class TM_PT_ItemCollection_Scale(Panel):
     @classmethod
     def poll(cls, context):
         current_collection      = get_active_item_collection()
-        return getattr(current_collection, CollectionProp.COLLECTION_TYPE, COLLECTION_TYPE_DEFAULT) == COLLECTION_TYPE_DEFAULT
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
     
     def draw_header(self, context):
         current_collection      = get_active_item_collection()
@@ -930,7 +931,7 @@ class TM_PT_ItemCollection_Icon(Panel):
     @classmethod
     def poll(cls, context):
         current_collection      = get_active_item_collection()
-        return getattr(current_collection, CollectionProp.COLLECTION_TYPE, COLLECTION_TYPE_DEFAULT) == COLLECTION_TYPE_DEFAULT
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
 
     def draw(self, context):
         layout = self.layout
@@ -1023,7 +1024,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         if is_attachment_collection(current_collection) or is_inside_attachments_collection(current_collection):
             row = toggle_area.row(align=True)
             row.enabled = col.enabled
-            row.prop(current_collection, CollectionProp.ATTACHMENT_GROUP, icon="EMPTY_AXIS", toggle=True)
+            draw_collection_type_toggle(row, current_collection, get_type_def(COLLECTION_GROUP_ATTACHMENT))
             if is_attachment_collection(current_collection):
                 draw_attachment_collection(col, current_collection)
             else:

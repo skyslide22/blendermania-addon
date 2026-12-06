@@ -13,6 +13,7 @@ from ..utils.Constants      import *
 
 class TM_OT_Textures_UpdateTextureSource(Operator):
     bl_idname = "view3d.tm_update_texture_source"
+    bl_options = {"UNDO"}
     bl_description = "Update Texture Source Folder"
     bl_label = "Update Texture Sources"
         
