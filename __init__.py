@@ -27,7 +27,7 @@ bl_info = {
     "author"        : "Achioto, skyslide22, juice & schadocalex",
     "description"   : "Makes creating objects for Trackmania more easy and fun!",
     "blender"       : (5, 3, 0),
-    "version"       : (4, 5, 1),
+    "version"       : (4, 5, 2),
     "location"      : "View3D",
     "warning"       : "",
     "category"      : "Generic",
