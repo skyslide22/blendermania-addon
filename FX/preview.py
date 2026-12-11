@@ -57,6 +57,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
 from . import bridge, fxexpr
+from ..ui import Colors
 from .props import OBJECT_ATTR, is_fx_node, settings_of
 
 PREVIEW_ATTR = "tm_fx_preview"
@@ -899,7 +900,7 @@ def _draw():
             origin = anchor.translation   # leaves fall in world -Z down to the tree's height
             tv["positions"] = [tuple(anchor @ Vector(v) - origin) for v in tv["positions"]]
             image = _asset_image(getattr(tree, "propagation_base_color", None))
-            tint = (1.0, 1.0, 1.0) if image is not None else (0.45, 0.8, 0.3)
+            tint = (1.0, 1.0, 1.0) if image is not None else Colors.FX_TREE_PLACEHOLDER
             quads = _build(_tree_parts(tv, origin, pd, t, 1000 + seed), tv["atlas"], tint,
                            1.0 if image is not None else 0.7, view_rot, view_pos)
             _batch(shader, image, quads)

@@ -224,6 +224,17 @@ def _draw_online_material_library(col, tm_props) -> None:
         sub = box.column(align=True)
         sub.scale_y = 0.8
         sub.label(text="Materials are downloaded when used")
+        from ..utils.MaterialAssetsLibrary import get_online_library_entry
+        entry = get_online_library_entry()
+        if entry is not None:
+            row = box.row(align=True)
+            row.alert = entry.import_method != "APPEND"
+            row.prop(entry, "import_method", text="Import")
+            if entry.import_method != "APPEND":
+                sub = box.column(align=True)
+                sub.scale_y = 0.8
+                sub.alert = True
+                sub.label(text="Pack: read-only materials, no moving texture preview", icon=ICON_ERROR)
     elif state["repo"]:
         box.label(text="Repository added, library not installed yet", icon=ICON_INFO)
     else:

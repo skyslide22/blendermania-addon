@@ -84,6 +84,8 @@ class CollectionProp(StrEnum):
     KINEMATIC_ROT_AXIS = "tm_kinematic_rot_axis"
     KINEMATIC_ROT_MIN = "tm_kinematic_angle_min"
     KINEMATIC_ROT_MAX = "tm_kinematic_angle_max"
+    KINEMATIC_HAS_TRANSLATION = "tm_kinematic_has_translation"
+    KINEMATIC_HAS_ROTATION = "tm_kinematic_has_rotation"
     KINEMATIC_TRANS_ANIMS = "tm_kinematic_trans_anims"
     KINEMATIC_ROT_ANIMS = "tm_kinematic_rot_anims"
 

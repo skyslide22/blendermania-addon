@@ -784,21 +784,21 @@ _ask_state = {"done": False}
 
 
 def should_ask_online_library() -> bool:
-    """first start on Blender 5.3+ (GUI): ask once whether to link the online library; never again after the
-    question was shown (addon preference flag), and not when a library / the repository is already there"""
+    """Blender 5.3+ GUI, once per session (addon enabled / Blender started): ask to add the online library while no
+    material library (online or installed copy) is there, unless the user ticked Don't ask again"""
     if _ask_state["done"] or not supports_online_library() or bpy.app.background:
         return False
     try:
         from ..ui.widgets.panels import get_prefs
-        if get_prefs().online_material_library_asked:
+        if get_prefs().online_material_library_dont_ask:
             return False
     except (KeyError, AttributeError):
         return False
-    return get_online_library_entry() is None and get_installed_library_path() is None and _online_repo()[1] is None
+    return get_online_library_entry() is None and get_installed_library_path() is None
 
 
 def ask_online_library_once() -> None:
-    """startup timer: shows the question dialog (tm.ask_online_material_library) once"""
+    """startup timer: shows the question dialog (tm.ask_online_material_library), at most once per session"""
     if not should_ask_online_library():
         return
     _ask_state["done"] = True
@@ -806,9 +806,6 @@ def ask_online_library_once() -> None:
     window = wm.windows[0] if wm and wm.windows else None
     if window is None:
         return
-    from ..ui.widgets.panels import get_prefs
-    get_prefs().online_material_library_asked = True
-    bpy.context.preferences.is_dirty = True  # saved with the preferences on quit (never save_userpref here)
     with bpy.context.temp_override(window=window, screen=window.screen):
         bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
 
@@ -867,12 +864,17 @@ def add_online_library() -> str:
         raise RuntimeError(f"repository added, installing the library failed ({e}): "
                            "install it in Preferences > Get Extensions") from e
     reset_library_index()
-    if get_online_library_entry() is None:
+    lib = get_online_library_entry()
+    if lib is None:
         exp = getattr(bpy.context.preferences, "experimental", None)
         if exp is not None and not getattr(exp, "use_remote_asset_libraries", True):
             raise RuntimeError("library installed, but Blender's remote asset libraries are turned off "
                                "(Preferences > Experimental > Remote Asset Libraries)")
         raise RuntimeError("library installed, but Blender did not register the asset library")
+    # editable copies: Pack (the extension's default) gives read-only materials, which the moving texture preview
+    # can't wire (utils/MovingTexturePreview.py), and doesn't follow library updates either.
+    # Remote libraries only offer APPEND and PACK (no APPEND_REUSE, no LINK).
+    lib.import_method = "APPEND"
     return "Online material library added (materials are downloaded by Blender when used)"
 
 

@@ -5,16 +5,17 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector, Matrix
 
 from ...properties.PropertyIdentifiers import ObjectProp
+from .. import Colors
 from ...utils.materialLib import has_material_with_gameplay_effect
 
 _draw_handle = None
 _drag_start = {}  # (object name, axis) -> tip offset when the drag started
 _AXES = (
-    (Vector((1, 0, 0)), (1.0, 0.2, 0.32), Matrix.Rotation(math.pi / 2, 4, 'Y')),
-    (Vector((0, 1, 0)), (0.55, 0.86, 0.0), Matrix.Rotation(-math.pi / 2, 4, 'X')),
-    (Vector((0, 0, 1)), (0.16, 0.55, 1.0), Matrix.Identity(4)),
+    (Vector((1, 0, 0)), Colors.GIZMO_AXIS_X, Matrix.Rotation(math.pi / 2, 4, 'Y')),
+    (Vector((0, 1, 0)), Colors.GIZMO_AXIS_Y, Matrix.Rotation(-math.pi / 2, 4, 'X')),
+    (Vector((0, 0, 1)), Colors.GIZMO_AXIS_Z, Matrix.Identity(4)),
 )
-_COLOR = (1.0, 0.55, 0.1, 1.0)
+_COLOR = Colors.GAMEPLAY_DIR_ARROW
 
 
 def _has_gameplay_dir(obj) -> bool:

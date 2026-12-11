@@ -6,17 +6,23 @@ SubTexturesPerLine cells per row and SubTexturesPerColumn rows, counted from the
 top row); a TextureID >= SubTextures shows the last texture. The mesh UVs cover the whole atlas, the shader shrinks
 them to one cell: uv * (1/PerLine, 1/PerColumn) + cell offset (same convention as the library's atlas groups).
 
-Animated library shaders (BigthirstyTM Material Assets Library) bring their own atlas animation: a node group with a
-"UV" in/output and a "Manual Frame (-1 = timeline)" input, driven by the timeline and with the library's own grid.
+Which materials (in-game tests 2026-12-11): only materials on the shaders Tech3_Block_TDSN_CubeOut_DispIn and
+..._DispIn_Parallax (MOVING_TEXTURE_SHADERS), whatever their own animation, and only their 4th texture (MulInside:
+usually _I, the screen image on Ad/Warp screens; node tex_I, slot4_texture). D, R, N, H and _L stay. Custom materials
+(NadeoImporter models) never take it. Some library materials bring their own atlas animation (a group with "UV"
+in/output and a "Manual Frame (-1 = timeline)" input); the moving texture replaces it.
 The switch is the node group TM Moving Texture UV (ensure_node_group; inputs Mesh UV, Own UV, output UV): while an
 object is inside a previewed moving group with a moving texture, the UV comes from the moving group's grid and cell,
 else Own UV passes through. Materials that implement the contract themselves carry CONTRACT_PROP; for library
-materials without it, wire_material inserts the group after their atlas groups. The cell is not a node value
+materials without it, wire_material inserts the group in front of the 4th texture (Own UV = what fed it, Mesh UV =
+UV map BaseMaterial: the material's own UV scale doesn't apply to the cell in game). unwire_material removes switches earlier versions put into materials on
+other shaders (scroll groups). The cell is not a node value
 (that would make every frame a material update, see UvAnimPreview): per object, the preview writes two hidden custom
 props read by Attribute nodes (type Object), so one material can show different cells on different items:
   CELL_PROP  (offset u, offset v, 1 = active)    missing = (0, 0, 0) -> the library animation as before
   SCALE_PROP (1 / PerLine, 1 / PerColumn, 1)
-Linked materials (Asset Browser with import method Link) can't get the nodes and keep the library animation.
+Linked or packed materials (Asset Browser import method Link / Pack) can't get the nodes and keep the library
+animation: the Moving Texture panel warns (locked_materials) and offers Make Local (make_materials_local).
 """
 import bpy
 
@@ -25,7 +31,6 @@ from ..properties.PropertyIdentifiers import CollectionProp
 CELL_PROP = "_tm_mt_cell"       # "_": hidden in the Custom Properties panel
 SCALE_PROP = "_tm_mt_scale"
 NODE_PREFIX = "GBX_MT"
-_MANUAL_FRAME_INPUT = "Manual Frame (-1 = timeline)"
 
 _written: dict[int, bpy.types.Object] = {}   # ob.as_pointer() -> object carrying the props
 
@@ -39,31 +44,74 @@ def grid(col) -> tuple[int, int, int]:
     return per_line, per_column, (count if count > 0 else per_line * per_column)
 
 
-def texture_id_at(anims, t_ms: float) -> int:
-    """TextureID shown at t_ms: the anims loop, each one for its duration (empty / zero length: the first cell)"""
+def anim_index_at(anims, t_ms: float) -> int:
+    """index of the anim (duration, TextureID) playing at t_ms: the anims loop, each one for its duration
+    (empty: -1, zero length: the first one)"""
     total = sum(max(0, d) for d, _ in anims)
     if total <= 0:
-        return anims[0][1] if anims else 0
+        return 0 if anims else -1
     t, cursor = t_ms % total, 0
-    for dur, tex in anims:
+    for i, (dur, _tex) in enumerate(anims):
         cursor += max(0, dur)
         if t < cursor:
-            return tex
-    return anims[-1][1]
+            return i
+    return len(anims) - 1
 
 
-def cell_uv(col, t_ms: float) -> tuple[float, float, float, float]:
-    """(scale u, scale v, offset u, offset v) of the cell col shows at t_ms (Blender V up: row 0 = bottom)"""
-    per_line, per_column, count = grid(col)
-    anims = [(int(a.duration), int(a.textureIndex)) for a in getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS)]
+def texture_id_at(anims, t_ms: float) -> int:
+    """TextureID shown at t_ms (no anims: the first cell)"""
+    i = anim_index_at(anims, t_ms)
+    return anims[i][1] if i >= 0 else 0
+
+
+def _anims(col) -> list[tuple[int, int]]:
+    return [(int(a.duration), int(a.textureIndex)) for a in getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS)]
+
+
+def _phased(col, anims, t_ms: float) -> float:
     phase = col.get("tm_phase", 0.0)              # map placement phase offset (utils/maps/phase.py)
-    if phase:
-        t_ms += phase * sum(max(0, d) for d, _ in anims)
-    idx = min(max(texture_id_at(anims, t_ms), 0), count - 1)
+    return t_ms + phase * sum(max(0, d) for d, _ in anims) if phase else t_ms
+
+
+def cell_of_index(col, idx: int) -> tuple[float, float, float, float]:
+    """(scale u, scale v, offset u, offset v) of atlas cell idx (clamped to the texture count; Blender V up: row 0 =
+    bottom, TopToBottom counts from the top row)"""
+    per_line, per_column, count = grid(col)
+    idx = min(max(idx, 0), count - 1)
     column, row = idx % per_line, (idx // per_line) % per_column
     if getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM):
         row = per_column - 1 - row
     return 1.0 / per_line, 1.0 / per_column, column / per_line, row / per_column
+
+
+def current_texture_id(col, t_ms: float) -> int:
+    anims = _anims(col)
+    return texture_id_at(anims, _phased(col, anims, t_ms))
+
+
+def cell_uv(col, t_ms: float) -> tuple[float, float, float, float]:
+    """(scale u, scale v, offset u, offset v) of the cell col shows at t_ms"""
+    return cell_of_index(col, current_texture_id(col, t_ms))
+
+
+def active_anim(col, scene=None):
+    """(index, progress 0..1) of the moving texture anim the Moving Parts preview shows for col right now; None while
+    the preview is off, col is outside its scope or has no (enabled) moving texture"""
+    from .Animations import collection_in_scope, scope_collection, current_time_ms
+    scene = scene or bpy.context.scene
+    if scene is None or not getattr(scene, "tm_preview_enabled", False) or not has_moving_texture(col):
+        return None
+    if not collection_in_scope(col, scope_collection(scene)):
+        return None
+    anims = _anims(col)
+    t_ms = _phased(col, anims, current_time_ms(scene))
+    i = anim_index_at(anims, t_ms)
+    if i < 0:
+        return None
+    total = sum(max(0, d) for d, _ in anims)
+    start = sum(max(0, d) for d, _ in anims[:i])
+    dur = max(0, anims[i][0])
+    return i, (min(1.0, ((t_ms % total) - start) / dur) if total > 0 and dur > 0 else 1.0)
 
 
 def has_moving_texture(col) -> bool:
@@ -83,7 +131,9 @@ def _own_objects(col) -> set:
 GROUP_NAME = "TM Moving Texture UV"
 CONTRACT_PROP = "tm_moving_texture_contract"   # material / node group prop: contract version it implements
 CONTRACT_VERSION = 1
-_OLD_NODE_KINDS = ("Cell", "Scale", "Shrink", "Offset", "Active", "Mix")   # loose nodes of the first fallback draft
+MOVING_TEXTURE_SHADERS = ("Tech3_Block_TDSN_CubeOut_DispIn", "Tech3_Block_TDSN_CubeOut_DispIn_Parallax")
+MESH_UV_MAP = "BaseMaterial"                 # the cell covers this UV map 0..1
+_MAP_SHADER_KEY = "TDSN_CubeOut_DispIn"        # Textures key in materials-map-trackmania2020 (both shaders)
 
 
 def _build_group(ng) -> None:
@@ -170,60 +220,158 @@ def add_group_node(nt, mesh_uv, own_uv, targets, name: str, location):
     return node
 
 
-def _atlas_groups(nt) -> list:
-    """the library's atlas animation groups of a node tree"""
-    return [n for n in nt.nodes
-            if n.type == "GROUP" and n.node_tree is not None and _MANUAL_FRAME_INPUT in n.inputs
-            and "UV" in n.inputs and "UV" in n.outputs]
+def material_shader(mat) -> str:
+    """game shader of a library material ("" if unknown): recorded by the BigthirstyTM library (tm_exact_shader_resource,
+    tm_vista_shader on the InWorld variants), else from the addon's material map by the material's link"""
+    res = (mat.get("tm_exact_shader_resource") or mat.get("tm_vista_shader")) if mat is not None else None   # vista: InWorld variants
+    if res:
+        name = str(res).replace("\\", "/").rsplit("/", 1)[-1]
+        return name[:-len(".Shader.Gbx")] if name.lower().endswith(".shader.gbx") else name
+    from .Constants import MATERIALS_MAP_TM2020
+    entry = MATERIALS_MAP_TM2020.get(getattr(mat, "link", "") or "")
+    if entry and _MAP_SHADER_KEY in entry.get("Textures", {}):
+        return MOVING_TEXTURE_SHADERS[0]        # the map doesn't tell DispIn from DispIn_Parallax: both take it
+    return ""
+
+
+def takes_moving_texture(mat) -> bool:
+    """in game a moving group's moving texture only changes materials on these shaders (tested 2026-12-11); never
+    the addon's Custom Materials (NadeoImporter models)"""
+    props = getattr(mat, "tm_asset_properties", None)
+    if props is not None and getattr(props, "asset_type", "") == "CUSTOMMATERIAL":
+        return False
+    return material_shader(mat) in MOVING_TEXTURE_SHADERS
+
+
+def slot4_texture(nt):
+    """Image Texture node of the shader's 4th texture (MulInside: _I, or the screen image of Ad/Warp screens), the only
+    texture a moving texture moves: tex_I in library and addon materials, "... MulInside" in the InWorld variants"""
+    node = nt.nodes.get("tex_I") if nt is not None else None
+    if node is not None and node.type == "TEX_IMAGE":
+        return node
+    for node in nt.nodes if nt is not None else ():
+        if node.type == "TEX_IMAGE" and ("MulInside" in node.name or "MulInside" in node.label):
+            return node
+    return None
 
 
 def _implements_contract(mat) -> bool:
     return int(mat.get(CONTRACT_PROP, 0)) >= CONTRACT_VERSION
 
 
-def needs_wiring(mat) -> bool:
-    """fallback for library materials without the contract (local only: linked ones can't be edited)"""
+def _fed_by_switch(tex) -> bool:
+    vec = tex.inputs["Vector"]
+    return vec.is_linked and is_moving_texture_group_node(vec.links[0].from_node)
+
+
+def _wants_switch(mat) -> bool:
     nt = mat.node_tree if mat is not None else None
-    return bool(nt is not None and mat.library is None and not _implements_contract(mat)
-                and any(f"{NODE_PREFIX}_{g.name}" not in nt.nodes for g in _atlas_groups(nt)))
+    if nt is None or _implements_contract(mat) or not takes_moving_texture(mat):
+        return False
+    tex = slot4_texture(nt)
+    return tex is not None and not _fed_by_switch(tex)
 
 
-def _remove_old_draft_nodes(nt, group) -> None:
-    """first fallback draft: loose nodes + a Mix; its targets go back to the library group"""
-    mix = nt.nodes.get(f"{NODE_PREFIX}_Mix_{group.name}")
-    if mix is None:
-        return
-    for link in list(mix.outputs[1].links):
-        nt.links.new(group.outputs["UV"], link.to_socket)
-    for kind in _OLD_NODE_KINDS:
-        old = nt.nodes.get(f"{NODE_PREFIX}_{kind}_{group.name}")
-        if old is not None:
-            nt.nodes.remove(old)
+def _is_base_uv(socket) -> bool:
+    return socket is not None and socket.node.type == "UVMAP" and socket.node.uv_map == MESH_UV_MAP
+
+
+def _stale_switch(mat):
+    """a switch this fallback added whose Mesh UV isn't the plain UV map (earlier versions fed it the material's scaled
+    UV); None if there is none"""
+    nt = mat.node_tree if mat is not None else None
+    tex = slot4_texture(nt) if nt is not None and not _implements_contract(mat) else None
+    if tex is None or not _fed_by_switch(tex):
+        return None
+    node = tex.inputs["Vector"].links[0].from_node
+    mesh = node.inputs["Mesh UV"]
+    if not node.name.startswith(NODE_PREFIX) or (mesh.is_linked and _is_base_uv(mesh.links[0].from_socket)):
+        return None
+    return node
+
+
+def needs_wiring(mat) -> bool:
+    """fallback for library materials without the contract (local only: linked / packed ones can't be edited)"""
+    return bool(mat is not None and mat.library is None and (_wants_switch(mat) or _stale_switch(mat) is not None))
+
+
+def is_locked_library_material(mat) -> bool:
+    """library material that needs the fallback but can't get it: linked or packed (import method Link / Pack)"""
+    return bool(mat is not None and mat.library is not None and _wants_switch(mat))
+
+
+def locked_materials(col) -> list:
+    """materials on the objects of moving group col whose atlas can't follow its moving texture in the preview"""
+    mats = {}
+    for ob in _own_objects(col):
+        for slot in getattr(ob, "material_slots", ()):
+            if is_locked_library_material(slot.material):
+                mats[slot.material.as_pointer()] = slot.material
+    return sorted(mats.values(), key=lambda m: m.name)
+
+
+def make_materials_local(mats) -> int:
+    """local editable copies replace the linked / packed materials everywhere, then get the fallback nodes"""
+    count = 0
+    for mat in mats:
+        local = mat.make_local()
+        if local is not None and local != mat:     # a copy (the original is used indirectly too): use it everywhere
+            mat.user_remap(local)
+        wire_material(local or mat)
+        count += 1
+    return count
+
+
+def _base_uv_socket(nt, tex):
+    """UV map BaseMaterial node of the switch in front of tex (created once)"""
+    uv_node = nt.nodes.get(f"{NODE_PREFIX}_UV_{tex.name}") or nt.nodes.new("ShaderNodeUVMap")
+    uv_node.name = uv_node.label = f"{NODE_PREFIX}_UV_{tex.name}"
+    uv_node.uv_map = MESH_UV_MAP
+    uv_node.location = (tex.location.x - 500, tex.location.y - 250)
+    return uv_node.outputs["UV"]
 
 
 def wire_material(mat) -> bool:
-    """fallback for library materials without the contract: a TM Moving Texture UV node after each library atlas group
-    (idempotent); True if nodes were added"""
+    """fallback for library materials without the contract: a TM Moving Texture UV node in front of the 4th texture
+    (idempotent); True if nodes were added or fixed. Own UV = what fed it (the library's atlas group or its UVs);
+    Mesh UV = UV map BaseMaterial: in game the cell covers the mesh UV 0..1 and the material's own UV scale doesn't
+    apply while the moving texture is active (tested 2026-12-11, MT_17_UvScale)."""
     if not needs_wiring(mat):
         return False
     nt = mat.node_tree
-    for group in _atlas_groups(nt):
-        name = f"{NODE_PREFIX}_{group.name}"
-        if name in nt.nodes:
-            continue
-        _remove_old_draft_nodes(nt, group)
-        targets = [link.to_socket for link in group.outputs["UV"].links]
-        uv_in = group.inputs["UV"]
-        if uv_in.is_linked:
-            mesh_uv = uv_in.links[0].from_socket
-        else:
-            uv_node = nt.nodes.get(f"{NODE_PREFIX}_UV_{group.name}") or nt.nodes.new("ShaderNodeUVMap")
-            uv_node.name = uv_node.label = f"{NODE_PREFIX}_UV_{group.name}"
-            uv_node.location = (group.location.x - 200, group.location.y - 300)
-            mesh_uv = uv_node.outputs["UV"]
-        add_group_node(nt, mesh_uv, group.outputs["UV"], targets, name,
-                       (group.location.x + 250, group.location.y))
+    tex = slot4_texture(nt)
+    stale = _stale_switch(mat)
+    if stale is not None:           # wired by an earlier version: only the Mesh UV changes
+        nt.links.new(_base_uv_socket(nt, tex), stale.inputs["Mesh UV"])
+        return True
+    vec = tex.inputs["Vector"]
+    src = vec.links[0].from_socket if vec.is_linked else None
+    mesh_uv = _base_uv_socket(nt, tex)
+    add_group_node(nt, mesh_uv, src if src is not None else mesh_uv, [vec], f"{NODE_PREFIX}_{tex.name}",
+                   (tex.location.x - 250, tex.location.y))
     return True
+
+
+def unwire_material(mat) -> bool:
+    """removes switches the addon added to a material whose shader doesn't take a moving texture (earlier versions
+    matched any atlas group, e.g. scroll groups, and wired every Custom Material texture); their targets get Own UV
+    back. True if something was removed."""
+    nt = mat.node_tree if mat is not None else None
+    if nt is None or mat.library is not None or takes_moving_texture(mat):
+        return False
+    ours = [n for n in nt.nodes if n.name.startswith((NODE_PREFIX, "GBX_CM_")) and is_moving_texture_group_node(n)]
+    for node in ours:
+        own = node.inputs["Own UV"].links[0].from_socket if node.inputs["Own UV"].is_linked else None
+        for link in list(node.outputs["UV"].links):
+            if own is not None:
+                nt.links.new(own, link.to_socket)
+            else:
+                nt.links.remove(link)
+        nt.nodes.remove(node)
+    for node in [n for n in nt.nodes if n.name.startswith(f"{NODE_PREFIX}_UV_")]:
+        if not any(o.is_linked for o in node.outputs):
+            nt.nodes.remove(node)
+    return bool(ours)
 
 
 # ---------- per object props ----------
@@ -256,8 +404,8 @@ def apply(cols, t_ms: float) -> None:
             if ob.type != "MESH":
                 continue
             for slot in ob.material_slots:
-                if slot.material is not None and needs_wiring(slot.material):
-                    wire_material(slot.material)
+                if slot.material is not None:
+                    wire_material(slot.material) or unwire_material(slot.material)
             _set_props(ob, cell, scale)
             seen[ob.as_pointer()] = ob
     for key, ob in list(_written.items()):

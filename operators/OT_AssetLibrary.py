@@ -552,20 +552,22 @@ class TM_OT_BigthirstyExtra(Operator):
 
 
 class TM_OT_AskOnlineMaterialLibrary(Operator):
-    """first start on Blender 5.3+: asked once (MaterialAssetsLibrary.ask_online_library_once)"""
+    """Blender 5.3+: asked on startup while no material library is installed
+    (MaterialAssetsLibrary.ask_online_library_once), until Don't ask again is ticked"""
     bl_idname = "tm.ask_online_material_library"
-    bl_label = "Blendermania: Online Material Library"
+    bl_label = "Blendermania: Material Library"
     bl_options = {"INTERNAL"}
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self, width=430, confirm_text="Link Library",
+        return context.window_manager.invoke_props_dialog(self, width=450, confirm_text="Add Library",
                                                           cancel_default=False)
 
     def draw(self, context):
         col = self.layout.column(align=True)
-        col.label(text="Link BigthirstyTM's TM2020 material library?", icon="URL")
+        col.label(text="No material library installed. Add BigthirstyTM's TM2020 library?", icon="URL")
         col.separator()
-        col.label(text="Game materials + shaders in the Asset Browser.")
+        col.label(text="Recommended: the game's materials and shaders in the Asset Browser,")
+        col.label(text="ready for export, with previews (also moving textures).")
         col.label(text="Only the small listing is added now, materials are downloaded when used.")
         col.label(text="Adds the extension repository bigthirstytm.github.io to your preferences.")
         if not getattr(bpy.app, "online_access", False):
@@ -574,7 +576,12 @@ class TM_OT_AskOnlineMaterialLibrary(Operator):
             row.alert = True
             row.label(text="Needs Allow Online Access (Preferences > System).", icon="ERROR")
         col.separator()
-        col.label(text="Asked only once. Later: Asset Library tab > Add Online Library", icon="INFO")
+        col.label(text="Later: Asset Library tab > Add Online Library", icon="INFO")
+        from ..ui.widgets.panels import get_prefs
+        try:
+            col.prop(get_prefs(context), "online_material_library_dont_ask")
+        except (KeyError, AttributeError):
+            pass
 
     def execute(self, context):
         if not getattr(bpy.app, "online_access", False):

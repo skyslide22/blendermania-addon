@@ -91,6 +91,39 @@ def eval_channel(defs, t_ms, lo, hi):
         cursor += dur
     return lo
 
+def segment_at(defs, t_ms):
+    """(index, progress 0..1) of the segment the channel plays at t_ms; (-1, 0) without a playable segment.
+    Same loop as eval_channel."""
+    total = sum(d[0] for d in defs)
+    if total <= 0:
+        return -1, 0.0
+    t = t_ms % total
+    cursor = 0.0
+    for i, d in enumerate(defs):
+        dur = d[0]
+        if t < cursor + dur:
+            return i, (t - cursor) / dur
+        cursor += dur
+    return len(defs) - 1, 1.0
+
+def channel_enabled(col, kind) -> bool:
+    """translation / rotation toggle of the Moving Group panel ("TRANS" / "ROT"); off = the game default (no motion)"""
+    prop = CollectionProp.KINEMATIC_HAS_TRANSLATION if kind == "TRANS" else CollectionProp.KINEMATIC_HAS_ROTATION
+    return bool(getattr(col, prop, True))
+
+def active_segment(col, kind, scene=None):
+    """(index, progress) of the translation ("TRANS") / rotation ("ROT") segment the Moving Parts preview shows
+    for col right now, None while the preview is off, col is outside its scope or the channel is disabled"""
+    scene = scene or bpy.context.scene
+    if scene is None or not scene.tm_preview_enabled or not channel_enabled(col, kind):
+        return None
+    if not collection_in_scope(col, scope_collection(scene)):
+        return None
+    prop = CollectionProp.KINEMATIC_TRANS_ANIMS if kind == "TRANS" else CollectionProp.KINEMATIC_ROT_ANIMS
+    defs = read_defs(getattr(col, prop))
+    idx, u = segment_at(defs, _phased(defs, current_time_ms(scene), col.get("tm_phase", 0.0)))
+    return None if idx < 0 else (idx, u)
+
 def world_of(ob):
     """world matrix from location/rotation/scale and the parents: matrix_world is never evaluated for objects that are
     not in the view layer (map proxies are excluded) and holds stale values there (e.g. after loading the file)"""
@@ -138,14 +171,14 @@ def local_matrix(col, t_ms, rot=True):
     # translation (axis is in anchor local space)
     loc = Vector()
     tdefs = read_defs(g(CollectionProp.KINEMATIC_TRANS_ANIMS))
-    if tdefs or g(CollectionProp.KINEMATIC_TRANS_MIN):     # no segments: the game holds the minimum
+    if channel_enabled(col, "TRANS") and (tdefs or g(CollectionProp.KINEMATIC_TRANS_MIN)):     # no segments: the game holds the minimum
         idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_TRANS_AXIS)]
         local = Vector(); local[idx] = sign * eval_channel(tdefs, _phased(tdefs, t_ms, phase), g(CollectionProp.KINEMATIC_TRANS_MIN), g(CollectionProp.KINEMATIC_TRANS_MAX))
         loc = orient @ local
     # rotation about the anchor point = rest position of the anchor object (angles are already radians via subtype ANGLE)
     rdefs = read_defs(g(CollectionProp.KINEMATIC_ROT_ANIMS))
     R = Matrix.Identity(4)
-    if (rdefs or g(CollectionProp.KINEMATIC_ROT_MIN)) and rot:
+    if channel_enabled(col, "ROT") and (rdefs or g(CollectionProp.KINEMATIC_ROT_MIN)) and rot:
         idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_ROT_AXIS)]
         ang = sign * eval_channel(rdefs, _phased(rdefs, t_ms, phase), g(CollectionProp.KINEMATIC_ROT_MIN), g(CollectionProp.KINEMATIC_ROT_MAX))
         axis = Vector(); axis[idx] = 1.0
@@ -351,7 +384,7 @@ def redraw_viewports():
     wm = bpy.context.window_manager
     for win in wm.windows if wm else ():
         for area in win.screen.areas:
-            if area.type == "VIEW_3D":
+            if area.type in ("VIEW_3D", "IMAGE_EDITOR"):     # sidebar rows + UV editor atlas overlay follow the clock
                 area.tag_redraw()
 
 def apply_preview(scene):
@@ -403,6 +436,7 @@ def tm_preview_handler(scene, depsgraph=None):
     if scene.tm_preview_use_timeline:
         apply_preview(scene)
         apply_uv_anims(scene)
+        redraw_viewports()      # active segment rows / UV editor overlay
 
 @persistent
 def tm_detect_edits(scene, depsgraph):

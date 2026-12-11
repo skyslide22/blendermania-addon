@@ -271,6 +271,17 @@ class TM_OT_List_Clipboard(bpy.types.Operator):
 
 ROW_DRAWERS = {}   # PropertyGroup class name -> fn(layout, item, index)
 
+class TM_OT_List_Playing(bpy.types.Operator):
+    """Marker of the entry the animation preview plays right now (drawn pressed = highlighted); does nothing"""
+    bl_idname = "tm.list_playing"
+    bl_label = "Playing"
+    bl_description = "This entry is playing in the animation preview right now"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        return {'CANCELLED'}
+
+
 def register_row_drawer(prop_group_cls, fn):
     ROW_DRAWERS[prop_group_cls.__name__] = fn
 
@@ -372,8 +383,10 @@ def item_list(layout, owner, collection: str, draw_item,
               add=WIDGET_ADD_BUTTON_NONE, add_icon='ADD', add_text="",
               numbered: bool = False, open_prop="", draw_footer=None,
               show_move=False, copy_on_add=None, show_clipboard=False,
-              inline_buttons=False):
+              inline_buttons=False, active=None):
     """Items drawn directly, remove button per item.
+    active: None, or (index, progress 0..1) of the entry that is playing right now (animation preview): with
+    numbered, that entry's number is drawn highlighted (pressed button) with a progress ring.
     inline_buttons: True puts move/remove/clipboard buttons in ONE row
     (use when draw_item draws a single line) instead of stacked columns.
     add: 'TOP' | 'BOTTOM' | None (draw the add button yourself)
@@ -393,8 +406,16 @@ def item_list(layout, owner, collection: str, draw_item,
         if numbered:
             num = row.row(align=True)
             num.alignment = 'LEFT'
-            num.ui_units_x = 1.2
-            num.label(text=f"{i + 1}.")
+            num.ui_units_x = 1.2 if active is None else 2.4   # preview running: room for the ring, same for all rows
+            if active is not None and i == active[0]:   # playing entry: number on a pressed (theme blue) button + progress ring
+                cell = num.row(align=True)
+                cell.ui_units_x = 1.3
+                cell.operator("tm.list_playing", text=f"{i + 1}.", depress=True)
+                ring = num.row(align=True)
+                ring.ui_units_x = 1.1
+                ring.progress(text="", factor=max(0.0, min(1.0, active[1])), type='RING')
+            else:
+                num.label(text=f"{i + 1}.")
         content = row.column(align=True)
         draw_item(content, item, i)
         # right of the entry: move column, then delete / dropdown column

@@ -815,16 +815,17 @@ def _get_moving_group_config(col: bpy.types.Collection, group_names=None, export
         TextureId=getattr(col, CollectionProp.KINEMATIC_TEXTURE_ID),
     )
 
-    movement = KinematicMovement(
-        TransAxis=getattr(col, CollectionProp.KINEMATIC_TRANS_AXIS),
-        TransMin=getattr(col, CollectionProp.KINEMATIC_TRANS_MIN),
-        TransMax=getattr(col, CollectionProp.KINEMATIC_TRANS_MAX),
-        RotAxis=getattr(col, CollectionProp.KINEMATIC_ROT_AXIS),
-        AngleMinDeg=math.degrees(getattr(col, CollectionProp.KINEMATIC_ROT_MIN)),
-        AngleMaxDeg=math.degrees(getattr(col, CollectionProp.KINEMATIC_ROT_MAX)),
-        TranslationAnims=_get_sub_anims(getattr(col, CollectionProp.KINEMATIC_TRANS_ANIMS)),
-        RotationAnims=_get_sub_anims(getattr(col, CollectionProp.KINEMATIC_ROT_ANIMS)),
-    )
+    movement = KinematicMovement()      # a disabled channel (panel toggle) keeps the defaults: no motion
+    if getattr(col, CollectionProp.KINEMATIC_HAS_TRANSLATION, True):
+        movement.TransAxis = getattr(col, CollectionProp.KINEMATIC_TRANS_AXIS)
+        movement.TransMin = getattr(col, CollectionProp.KINEMATIC_TRANS_MIN)
+        movement.TransMax = getattr(col, CollectionProp.KINEMATIC_TRANS_MAX)
+        movement.TranslationAnims = _get_sub_anims(getattr(col, CollectionProp.KINEMATIC_TRANS_ANIMS))
+    if getattr(col, CollectionProp.KINEMATIC_HAS_ROTATION, True):
+        movement.RotAxis = getattr(col, CollectionProp.KINEMATIC_ROT_AXIS)
+        movement.AngleMinDeg = math.degrees(getattr(col, CollectionProp.KINEMATIC_ROT_MIN))
+        movement.AngleMaxDeg = math.degrees(getattr(col, CollectionProp.KINEMATIC_ROT_MAX))
+        movement.RotationAnims = _get_sub_anims(getattr(col, CollectionProp.KINEMATIC_ROT_ANIMS))
     if getattr(col, CollectionProp.KINEMATIC_HAS_MOVING_TEXTURE):
         movement.MovingTexture = MovingTextureConfig(
             SubTextures=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM),

@@ -46,8 +46,9 @@ class TM_TextureAnimProperties(bpy.types.PropertyGroup):
     textureIndex: IntProperty(name="Texture ID",subtype='UNSIGNED', default=0, min=0, update=_on_moving_texture_update)
 
 class TM_SubAnimProperties(bpy.types.PropertyGroup):
-    reverse: BoolProperty(name="Reverse", default=False)
-    duration: IntProperty(name="Duration", subtype='UNSIGNED', default=1000, min=0, step=100)
+    reverse: BoolProperty(name="Reverse", default=False, description="Play this segment from max to min")
+    duration: IntProperty(name="Duration", description="Duration of this segment in milliseconds",
+                          subtype='UNSIGNED', default=1000, min=0, step=100)
     ease: EnumProperty(
         name="Ease",
         description="Easing function for the animation",
@@ -289,6 +290,18 @@ def register_collection_properties():
     ))
 
     # moving params
+    setattr(bpy.types.Collection, CollectionProp.KINEMATIC_HAS_TRANSLATION, BoolProperty(
+        name="Translation",
+        description="Export the translation animation. Off: the item gets the default translation (none)",
+        default=True,
+        update=_on_moving_texture_update,
+    ))
+    setattr(bpy.types.Collection, CollectionProp.KINEMATIC_HAS_ROTATION, BoolProperty(
+        name="Rotation",
+        description="Export the rotation animation. Off: the item gets the default rotation (none)",
+        default=True,
+        update=_on_moving_texture_update,
+    ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_TRANS_AXIS, EnumProperty(
         name="Translation Axis",
         description="Axis of translation for the kinematic object",

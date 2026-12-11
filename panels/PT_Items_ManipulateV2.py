@@ -1063,68 +1063,15 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                 row = col.row(align=True)
                 row.prop(current_collection, CollectionProp.KINEMATIC_TEXTURE_ID, text="TextureID", toggle=True)
 
-            # translation
-            trans_anims = getattr(current_collection, CollectionProp.KINEMATIC_TRANS_ANIMS)
-            trans_anim_count = len(trans_anims)
-            trans_body, trans_header = foldout_toggle(col,
-                                                      tm_props,
-                                                      "CB_cfg_show_trans_anims", 
-                                                      label=f"Translation Animations ({trans_anim_count}/{MAX_ANIMS})",
-                                                      indent = UI_FOLDOUT_INDENT)
-            if trans_body:
-                row = trans_body.row(align=True)
-                row.prop(current_collection, CollectionProp.KINEMATIC_TRANS_AXIS, text="Translation Axis")
-                row = trans_body.row(align=True)
-                row.prop(current_collection, CollectionProp.KINEMATIC_TRANS_MIN)
-                row.prop(current_collection, CollectionProp.KINEMATIC_TRANS_MAX)
-                if trans_anim_count == 0:
-                    trans_body.label(text="No translation animations", icon='INFO')
-                box = trans_body.box()
-                item_list(box,
-                          current_collection,
-                          CollectionProp.KINEMATIC_TRANS_ANIMS,
-                          draw_item=self.draw_anim_row,
-                          add_text="Add Translation Animation",
-                          numbered=True)
-                row = box.row(align=True)
-                row.enabled = trans_anim_count < MAX_ANIMS
-                list_add_button(row,
-                                current_collection,
-                                CollectionProp.KINEMATIC_TRANS_ANIMS,
-                                text="Add Translation Animation",
-                                icon=ICON_ADD)
-
-            # rotation
-            rot_anims = getattr(current_collection, CollectionProp.KINEMATIC_ROT_ANIMS)
-            rot_anim_count = len(rot_anims)
-            rot_body, rot_header = foldout_toggle(col,
-                                                  tm_props,
-                                                  "CB_cfg_show_rot_anims", 
-                                                  label=f"Rotation Animations ({rot_anim_count}/{MAX_ANIMS})",
-                                                  indent = UI_FOLDOUT_INDENT)
-            if rot_body:
-                row = rot_body.row(align=True)
-                row.prop(current_collection, CollectionProp.KINEMATIC_ROT_AXIS, text="Rotation Axis")
-                row = rot_body.row(align=True)
-                row.prop(current_collection, CollectionProp.KINEMATIC_ROT_MIN)
-                row.prop(current_collection, CollectionProp.KINEMATIC_ROT_MAX)
-                if rot_anim_count == 0:
-                    rot_body.label(text="No rotation animations", icon='INFO')
-                box = rot_body.box()
-                item_list(box,
-                          current_collection,
-                          CollectionProp.KINEMATIC_ROT_ANIMS,
-                          draw_item=self.draw_anim_row,
-                          add_text="Add Rotation Animation",
-                          numbered=True)
-                row = box.row(align=True)
-                row.enabled = rot_anim_count < MAX_ANIMS
-                list_add_button(row,
-                                current_collection,
-                                CollectionProp.KINEMATIC_ROT_ANIMS,
-                                text="Add Rotation Animation",
-                                icon=ICON_ADD)
-
+            from ..utils.Animations import active_segment
+            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_trans_anims", "Translation",
+                              CollectionProp.KINEMATIC_HAS_TRANSLATION, CollectionProp.KINEMATIC_TRANS_AXIS,
+                              CollectionProp.KINEMATIC_TRANS_MIN, CollectionProp.KINEMATIC_TRANS_MAX,
+                              CollectionProp.KINEMATIC_TRANS_ANIMS, active_segment(current_collection, "TRANS"))
+            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_rot_anims", "Rotation",
+                              CollectionProp.KINEMATIC_HAS_ROTATION, CollectionProp.KINEMATIC_ROT_AXIS,
+                              CollectionProp.KINEMATIC_ROT_MIN, CollectionProp.KINEMATIC_ROT_MAX,
+                              CollectionProp.KINEMATIC_ROT_ANIMS, active_segment(current_collection, "ROT"))
 
             # tex anims
             tex_body, tex_header = foldout_toggle(col,
@@ -1141,6 +1088,8 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                 row = tex_body.row(align=True)
                 row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE, text="Textures Per Line")
                 row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, text="Textures Per Column")
+                from ..operators.OT_MovingTexture import draw_locked_materials
+                draw_locked_materials(tex_body, current_collection)
 
                 tex_anims = getattr(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS)
                 anim_count = len(tex_anims)
@@ -1150,13 +1099,14 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                                                       label=f"Moving Texture Animations ({anim_count}/{MAX_TEXTURE_ANIMS})",
                                                       indent = UI_FOLDOUT_INDENT)
                 if tex_anim_body:
-                    
+                    from ..utils.MovingTexturePreview import active_anim
                     item_list(tex_anim_body,
                             current_collection,
                             CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS,
                             draw_item=self.draw_tex_anim_row,
                             add_text="Add Moving Texture Animation",
-                            numbered=True, show_move=True, show_clipboard=True, inline_buttons=True)
+                            numbered=True, show_move=True, show_clipboard=True, inline_buttons=True,
+                            active=active_anim(current_collection))
                     row = tex_anim_body.row(align=True)
                     row.enabled = anim_count < MAX_TEXTURE_ANIMS
                     list_add_button(row,
@@ -1169,12 +1119,53 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         if is_container:
             row = col.row(align=True)
 
+    def draw_channel(self, layout, tm_props, coll, show_prop, label, enable_prop, axis_prop, min_prop, max_prop,
+                     anims_prop, active):
+        """translation / rotation foldout: enable toggle (off = default values in the export), axis, min/max and the
+        segments, one row each; active = (index, progress) of the segment the preview plays"""
+        anims = getattr(coll, anims_prop)
+        count = len(anims)
+        body, _header = foldout_toggle(layout,
+                                       tm_props,
+                                       show_prop,
+                                       enable_prop=enable_prop,
+                                       enable_owner=coll,
+                                       label=f"{label} Animations ({count}/{MAX_ANIMS})",
+                                       indent=UI_FOLDOUT_INDENT)
+        if not body:
+            return
+        if not getattr(coll, enable_prop):
+            body.label(text=f"Disabled: exported without {label.lower()}", icon='INFO')
+        row = body.row(align=True)
+        row.prop(coll, axis_prop, text=f"{label} Axis")
+        row = body.row(align=True)
+        row.prop(coll, min_prop)
+        row.prop(coll, max_prop)
+        body.separator(factor=1.0)      # gap between the range and the segments
+        if count == 0:
+            body.label(text=f"No {label.lower()} animations", icon='INFO')
+        item_list(body,
+                  coll,
+                  anims_prop,
+                  draw_item=self.draw_anim_row,
+                  add_text=f"Add {label} Animation",
+                  numbered=True, show_move=True, show_clipboard=True, inline_buttons=True,
+                  active=active)
+        row = body.row(align=True)
+        row.enabled = count < MAX_ANIMS
+        list_add_button(row,
+                        coll,
+                        anims_prop,
+                        text=f"Add {label} Animation",
+                        icon=ICON_ADD,
+                        copy_from=WIDGET_NEW_ENTRY_MODE_LAST)
+
     def draw_anim_row(self, layout, item, index):
-        box = layout.box()
-        col = box.column(align=True)
-        col.prop(item, "reverse", text="Reverse", toggle=True)
-        col.prop(item, "duration", text="Duration Millis")
-        col.prop(item, "ease", text="Ease")
+        row = layout.row(align=True)
+        row.prop(item, "reverse", text="", icon='ARROW_LEFTRIGHT', toggle=True)
+        split = row.split(factor=0.5, align=True)
+        split.prop(item, "duration", text="")
+        split.prop(item, "ease", text="")
 
     def draw_tex_anim_row(self, layout, item, index):
         row = layout.row(align=True)

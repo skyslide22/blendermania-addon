@@ -11,6 +11,7 @@ import bpy
 from mathutils import Vector
 
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...ui import Colors
 from .transforms import AXES_INV
 
 ROLE_STADIUM = "STADIUM"
@@ -23,9 +24,9 @@ STAND_HEIGHT = 48.0
 WALL_HEIGHT = 8.0
 GROUND_SINK = 0.05
 GROUND_MARK = "tm_map_ground"    # object custom property: placing ignores it (lands on z 0)
-GROUND_COLOR = (0.22, 0.42, 0.18, 1.0)
-GROUND_COLOR_2 = (0.17, 0.34, 0.14, 1.0)
-STAND_COLOR = (0.55, 0.56, 0.6, 1.0)
+GROUND_COLOR = Colors.MAP_STADIUM_GROUND
+GROUND_COLOR_2 = Colors.MAP_STADIUM_GROUND_2
+STAND_COLOR = Colors.MAP_STADIUM_STANDS
 CLIP_START = 0.1                 # view clipping while the stadium is shown (depth precision: end / start)
 CLIP_END = 4000.0
 

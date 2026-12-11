@@ -123,6 +123,7 @@ from .panels.PT_AssetLibrary             import register as register_asset_libra
 from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries   # view panel, registered with the views
 from .operators                         import OT_AssetLibraries
 from .operators                         import OT_MovingTexture
+from .utils                             import AtlasUvOverlay
 from .utils                             import AssetLibraries
 
 from .utils.Placement import register_placement_templates, unregister_placement_templates
@@ -412,6 +413,7 @@ classes = (
     TM_OT_List_Remove,
     TM_OT_List_Move,
     TM_OT_List_Clipboard,
+    TM_OT_List_Playing,
     TM_MT_List_Clipboard,
     TM_UL_Generic,
     
@@ -491,6 +493,7 @@ def register():
     AssetLibraries.register()
     OT_AssetLibraries.register()
     OT_MovingTexture.register()
+    AtlasUvOverlay.register()
 
     register_asset_library_panels()
 
@@ -592,6 +595,7 @@ def unregister():
 
     unregister_placement_templates()
 
+    AtlasUvOverlay.unregister()
     OT_MovingTexture.unregister()
     OT_AssetLibraries.unregister()
     AssetLibraries.unregister()

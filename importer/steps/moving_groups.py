@@ -100,6 +100,11 @@ def _apply_settings(ctx, col, group: dict) -> None:
     setattr(col, CP.KINEMATIC_ROT_MAX, math.radians(float(movement.get("AngleMaxDeg", 0))))
     _fill_anims(ctx, getattr(col, CP.KINEMATIC_TRANS_ANIMS), movement.get("TranslationAnims"))
     _fill_anims(ctx, getattr(col, CP.KINEMATIC_ROT_ANIMS), movement.get("RotationAnims"))
+    # toggles off only for channels that are all defaults (export writes the same then)
+    setattr(col, CP.KINEMATIC_HAS_TRANSLATION, bool(movement.get("TranslationAnims")
+                                                    or float(movement.get("TransMin", 0)) or float(movement.get("TransMax", 0))))
+    setattr(col, CP.KINEMATIC_HAS_ROTATION, bool(movement.get("RotationAnims")
+                                                 or float(movement.get("AngleMinDeg", 0)) or float(movement.get("AngleMaxDeg", 0))))
 
     texture = movement.get("MovingTexture")
     setattr(col, CP.KINEMATIC_HAS_MOVING_TEXTURE, bool(texture))

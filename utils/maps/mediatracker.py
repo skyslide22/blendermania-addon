@@ -12,6 +12,7 @@ import bpy
 from mathutils import Vector
 
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...ui import Colors
 from ..FunctionsV2 import fresh_world_matrix
 from .transforms import AXES, AXES_INV
 
@@ -22,7 +23,7 @@ CELL_XZ = 32.0 / 3.0
 CELL_Y = 8.0
 Y_OFFSET = 8
 CELL_MESH = "BM Trigger Cell"
-COLOR = (0.75, 0.3, 0.9, 1.0)
+COLOR = Colors.MAP_MEDIATRACKER
 
 
 def mediatracker_collection(map_col: bpy.types.Collection) -> bpy.types.Collection | None:

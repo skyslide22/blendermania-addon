@@ -15,6 +15,7 @@ import bpy
 from mathutils import Vector
 
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...ui import Colors
 
 PROXY_ROOT_NAME = "Map Proxies"       # flagged ignore (the flag strips an _ignore_ prefix from names)
 PROXY_ROOT_MARK = "ROOT"              # tm_map_proxy of the root
@@ -25,13 +26,7 @@ DEFAULT_MIN = (-2.0, 0.0, -2.0)      # TM item space (Y up), item without readab
 DEFAULT_MAX = (2.0, 4.0, 2.0)
 
 # placeholder colour (viewport display) per waypoint type
-WAYPOINT_COLORS = {
-    "None": (0.55, 0.55, 0.6, 1.0),
-    "Start": (0.2, 0.75, 0.25, 1.0),
-    "Finish": (0.85, 0.2, 0.2, 1.0),
-    "Checkpoint": (0.2, 0.45, 0.9, 1.0),
-    "StartFinish": (0.65, 0.3, 0.85, 1.0),
-}
+WAYPOINT_COLORS = Colors.MAP_WAYPOINT
 
 
 def tm_bounds_to_blender(tm_min, tm_max) -> tuple[Vector, Vector]:

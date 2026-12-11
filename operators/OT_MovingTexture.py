@@ -48,13 +48,48 @@ class TM_OT_AddMovingTextureUV(Operator):
         return {"FINISHED"}
 
 
+class TM_OT_MovingTextureMakeLocal(Operator):
+    bl_idname = "tm.moving_texture_make_local"
+    bl_label = "Make Materials Local"
+    bl_description = ("Replace the linked / packed library materials of this moving group with editable local copies, "
+                      "so the Moving Parts preview can show its moving texture on them. The copies no longer follow "
+                      "the library file")
+    bl_options = {"REGISTER", "UNDO"}
+
+    collection: bpy.props.StringProperty()
+
+    def execute(self, context):
+        col = bpy.data.collections.get(self.collection)
+        if col is None:
+            return {"CANCELLED"}
+        count = MT.make_materials_local(MT.locked_materials(col))
+        MT.refresh()
+        self.report({"INFO"}, f"Made {count} material(s) local")
+        return {"FINISHED"}
+
+
+def draw_locked_materials(layout, col) -> None:
+    """Moving Texture panel: warning for library materials the preview can't drive, with Make Local"""
+    mats = MT.locked_materials(col)
+    if not mats:
+        return
+    box = layout.box()
+    box.alert = True
+    c = box.column(align=True)
+    c.label(text="Preview can't show the moving texture on linked/packed materials:", icon="ERROR")
+    for mat in mats:
+        c.label(text=mat.name, icon="LIBRARY_DATA_DIRECT")
+    box.alert = False
+    box.operator(TM_OT_MovingTextureMakeLocal.bl_idname, icon="FILE_BLEND").collection = col.name
+
+
 def draw_add_menu(self, context):
     if getattr(context.space_data, "tree_type", "") == "ShaderNodeTree":
         self.layout.separator()
         self.layout.operator(TM_OT_AddMovingTextureUV.bl_idname, icon="UV")
 
 
-classes = (TM_OT_AddMovingTextureUV,)
+classes = (TM_OT_AddMovingTextureUV, TM_OT_MovingTextureMakeLocal)
 
 
 def register():

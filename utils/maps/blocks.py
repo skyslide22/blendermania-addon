@@ -10,13 +10,14 @@ import bpy
 from mathutils import Matrix, Vector
 
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...ui import Colors
 from .transforms import AXES_INV, ypr_to_rotation
 
 ROLE_BLOCKS = "BLOCKS"
 BLOCKS_COLLECTION = "Map Blocks"
 UNIT = (32.0, 8.0, 32.0)
 Y_OFFSET = 8
-COLOR = (0.35, 0.37, 0.42, 1.0)
+COLOR = Colors.MAP_BLOCK
 
 _CORNERS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 _FACES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]

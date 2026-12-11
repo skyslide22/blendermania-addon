@@ -8,17 +8,22 @@ ADDON_ID = __package__.rsplit(".ui.widgets", 1)[0]
 class TM_HiddenView(bpy.types.PropertyGroup):
     view_id: StringProperty()
 
+def _prefs_changed(self, context):
+    context.preferences.is_dirty = True    # saved with the preferences on quit (never save_userpref here)
+
+
 class TM_Preferences(bpy.types.AddonPreferences):
     bl_idname = ADDON_ID
- 
+
     hidden_views: CollectionProperty(type=TM_HiddenView)
-    online_material_library_asked: BoolProperty(
-        name="Online material library question shown",
-        description="Blender 5.3+: the first-start question about linking the online material library was shown",
-        default=False)
+    online_material_library_dont_ask: BoolProperty(
+        name="Don't ask again",
+        description="Blender 5.3+: don't ask on startup to add the online material library while none is installed",
+        default=False, update=_prefs_changed)
 
     def draw(self, context):
         self.layout.label(text="Panel visibility is managed in the 'Views' panel.")
+        self.layout.prop(self, "online_material_library_dont_ask", text="Don't ask to add the material library on startup")
 
 
 def get_prefs(context=None):
