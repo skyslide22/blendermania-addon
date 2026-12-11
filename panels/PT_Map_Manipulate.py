@@ -23,7 +23,7 @@ from ..utils.Functions import (
 )
 from ..utils.Constants import * 
 from ..operators.OT_WikiLink import add_ui_wiki_icon
-from ..utils.Wiki import wiki_url
+from ..utils.Wiki import is_extended_active, wiki_url
 
 
 
@@ -60,6 +60,14 @@ class PT_UIMapManipulation(ViewPanelMixin, bpy.types.Panel):
         op.link = wiki_url("map_export")
 
     def draw(self, context):
+        # Standard: map export of utils/maps (panels/PT_Map.py); Legacy: the old map export, unchanged
+        if is_extended_active():
+            from .PT_Map import draw_map_main
+            draw_map_main(self.layout, context)
+        else:
+            self.draw_legacy(context)
+
+    def draw_legacy(self, context):
         layout = self.layout
         tm_props = get_global_props()
         has_map_file = len(tm_props.ST_map_filepath) != 0
@@ -105,6 +113,10 @@ class PT_UIMapExport(bpy.types.Panel):
     bl_context = "objectmode"
     bl_parent_id = "TM_PT_Map_Manipulate"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+
+    @classmethod
+    def poll(cls, context):
+        return not is_extended_active()   # Legacy only, Standard uses panels/PT_Map.py
 
     def draw_header_preset(self, context):
         tm_props = get_global_props()
@@ -183,6 +195,10 @@ class PT_UIMapObjectsManipulation(bpy.types.Panel):
     bl_context = "objectmode"
     bl_parent_id = "TM_PT_Map_Manipulate"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+
+    @classmethod
+    def poll(cls, context):
+        return not is_extended_active()   # Legacy only, Standard uses panels/PT_Map.py
 
     def draw(self, context):
         layout = self.layout
@@ -289,11 +305,25 @@ class PT_UIMediatrackerClips(bpy.types.Panel):
     bl_idname  = "TM_PT_UIMediatrackerClips"
     bl_context = "objectmode"
     bl_parent_id = "TM_PT_Map_Manipulate"
+    bl_order = 10   # after the map export sub panels (panels/PT_Map.py)
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+
+    def draw_clip_map_fields(self, tm_props):
+        """map collection + map file of the clip import/export (Standard: the Map panel shows the new map export)"""
+        col = self.layout.column(align=True)
+        row = col.row(align=True)
+        row.alert = tm_props.PT_map_collection is None
+        row.prop(tm_props, "PT_map_collection", text="Clips Collection")
+        row = col.row(align=True)
+        row.alert = not tm_props.ST_map_filepath
+        row.prop(tm_props, "ST_map_filepath", text="Map File")
 
     def draw(self, context):
         layout = self.layout
         tm_props = get_global_props()
+
+        if is_extended_active():   # Legacy: these fields are in the Map panel itself
+            self.draw_clip_map_fields(tm_props)
 
         row = layout.row(align=True)
         row.scale_y = 1.5
@@ -360,6 +390,7 @@ class PT_UIMapHelpers(bpy.types.Panel):
     bl_idname  = "TM_PT_UIMapHelpers"
     bl_context = "objectmode"
     bl_parent_id = "TM_PT_Map_Manipulate"
+    bl_order = 11
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
 
     def draw(self, context):

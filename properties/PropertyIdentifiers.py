@@ -26,6 +26,7 @@ class ObjectProp(StrEnum):
     LIGHTMAP_SIZE          = "tm_lightmap_size"
 
     ICON_ONLY = "tm_icon_only"
+    MAP_PLACEMENT = "tm_map_placement"   # placement settings of a collection instance inside a map collection
 
     OVERRIDE_MATERIAL = "tm_override_material"
     SURFACE_MATERIAL_TYPE = "tm_surface_material"
@@ -46,6 +47,15 @@ class CollectionProp(StrEnum):
     TREE_MODEL_GROUP = "tm_tree_model_group"      # read-only bool derived from COLLECTION_TYPE
     VEGET_TREE = "tm_veget_tree"    # veget tree settings of a collection of type TreeModel
     ITEM_MODE = "tm_item_mode"      # SINGLE or VARIANTS, how an item collection is split into variants
+    ITEM_GBX_PATH = "tm_item_gbx_path"  # written by item export: Item.Gbx of the last successful export, relative to Items
+    ITEM_ORIGIN = "tm_item_origin"      # written by item export: world position used as the item origin by that export
+    MAP_SETTINGS = "tm_map"             # map settings of a map collection
+    MAP_PLACEMENT = "tm_map_placement"  # placement settings of a one-time item (map export)
+    MAP_PROXY_STYLE = "tm_map_proxy_style"   # placeholder style of a proxy (AUTO or a PLACEHOLDER_STYLES id)
+    MAP_PROXY_REAL = "tm_map_proxy_real"     # proxy shows the imported item instead of the placeholder
+    MAP_ROLE = "tm_map_role"            # helper collections of a map: REFERENCE, BLOCKS, MEDIATRACKER, CLIP, REAL_MESH
+    MAP_CLIP = "tm_map_clip"            # MediaTracker clip name of a CLIP collection (trigger cells)
+    MAP_PROXY = "tm_map_proxy"          # placeholder proxy of an item without collection (utils/maps/proxies.py): source kind
     
     LODS = "tm_lods"
     SELECTED_LODS = "tm_selected_lods"

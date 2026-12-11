@@ -26,7 +26,6 @@ SECTIONS = ("Materials", "Assets")
 _TEXTURE_FIELDS = {
     "ColorImage": "color_image",
     "NormalImage": "normal_image",
-    "RoughnessImage": "roughness_image",
     "SelfIllumImage": "selfillum_image",
     "EnergyImage": "energy_image",
 }

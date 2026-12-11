@@ -71,6 +71,12 @@ COLLECTION_TYPE_DEFS: tuple[CollectionTypeDef, ...] = (
         toggle_prop=CollectionProp.TREE_MODEL_GROUP, toggle_icon="OUTLINER_OB_GREASEPENCIL",
         allowed_parents=(C.COLLECTION_TYPE_DEFAULT, C.COLLECTION_GROUP_VARIANT, C.COLLECTION_GROUP_CONTAINER),   # item (or instanced) collection, variant, container
     ),
+    CollectionTypeDef(
+        C.COLLECTION_GROUP_MAP, "Map", "Content is exported into a map file by map export: collection instances are placed items, "
+        "collections inside are one-time items. Nothing below it is exported by item export",
+        infix="_map_", color_tag=C.COLLECTION_COLOR_TAG_BLUE,
+        is_group=False, exported=False, show_toggle=False,
+    ),
 )
 
 _DEFS_BY_ID: dict[str, CollectionTypeDef] = {d.id: d for d in COLLECTION_TYPE_DEFS}

@@ -649,7 +649,7 @@ def _get_custom_material_config(mat: bpy.types.Material, assets: dict[str, Asset
     cfg.PhysicsId = cm.surface_material                 # always written: there is no "no physics"
     cfg.GameplayId = cm.gameplay_effect
     slots = CUSTOM_MATERIAL_SLOTS.get(cm.model, ())
-    fields = {"color_image": "ColorImage", "normal_image": "NormalImage", "roughness_image": "RoughnessImage",
+    fields = {"color_image": "ColorImage", "normal_image": "NormalImage",
               "selfillum_image": "SelfIllumImage", "energy_image": "EnergyImage"}
     for prop, field in fields.items():
         if prop in slots:

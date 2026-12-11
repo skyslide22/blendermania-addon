@@ -194,7 +194,7 @@ class AssetTextureSetProperties(PropertyGroup):
 
 # Shading models of Custom materials verified in game (TM_GenericMapping CustomMaterialUtils / ItemConfig.md)
 
-# texture slots (property names) used by each model, in display order
+# texture slots (property names) used by each model, in display order. No roughness: it had no visible effect in game
 CUSTOM_MATERIAL_MODELS = [
     ("TDSN", "TDSN", "Opaque: Color + Normal"),
     ("TDOSN", "TDOSN", "Alpha test (alpha 0 = hole): Color with alpha + Normal"),
@@ -205,12 +205,12 @@ CUSTOM_MATERIAL_MODELS = [
     ("TIAdd", "TIAdd", "Additive glow (black = invisible, Self Illum Scale): Self Illum only"),
 ]
 CUSTOM_MATERIAL_SLOTS = {
-    "TDSN": ("color_image", "normal_image", "roughness_image"),
-    "TDOSN": ("color_image", "normal_image", "roughness_image"),
-    "TDOBSN": ("color_image", "normal_image", "roughness_image"),
-    "TDSNE": ("color_image", "normal_image", "roughness_image", "energy_image"),
-    "TDSNI": ("color_image", "normal_image", "roughness_image", "selfillum_image"),
-    "TDSNI_Night": ("color_image", "normal_image", "roughness_image", "selfillum_image"),
+    "TDSN": ("color_image", "normal_image"),
+    "TDOSN": ("color_image", "normal_image"),
+    "TDOBSN": ("color_image", "normal_image"),
+    "TDSNE": ("color_image", "normal_image", "energy_image"),
+    "TDSNI": ("color_image", "normal_image", "selfillum_image"),
+    "TDSNI_Night": ("color_image", "normal_image", "selfillum_image"),
     "TIAdd": ("selfillum_image",),
 }
 
@@ -264,8 +264,6 @@ class AssetCustomMaterialProperties(PropertyGroup):
 
     color_image: PointerProperty(type=bpy.types.Material, name="Color", poll=poll_asset("IMAGE"), update=on_render_prop_changed)
     normal_image: PointerProperty(type=bpy.types.Material, name="Normal", poll=poll_asset("IMAGE"), update=on_render_prop_changed)
-    roughness_image: PointerProperty(type=bpy.types.Material, name="Roughness", poll=poll_asset("IMAGE"), update=on_render_prop_changed,
-                                     description="Written, but showed no visible effect in game")
     selfillum_image: PointerProperty(type=bpy.types.Material, name="Self Illum", poll=poll_asset("IMAGE"), update=on_render_prop_changed)
     energy_image: PointerProperty(type=bpy.types.Material, name="Energy", poll=poll_asset("IMAGE"), update=on_render_prop_changed)
 

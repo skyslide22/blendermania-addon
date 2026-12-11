@@ -72,6 +72,12 @@ try
             return await ReadPakAssets.Execute(payload);
         case ConvertGbxToGltf.COMMAND_NAME:
             return await ConvertGbxToGltf.Execute(payload);
+        case SyncMap.COMMAND_NAME:
+            return await SyncMap.Execute(payload);
+        case ReadItemInfo.COMMAND_NAME:
+            return await ReadItemInfo.Execute(payload);
+        case ReadMap.COMMAND_NAME:
+            return await ReadMap.Execute(payload);
 
         default:
             throw new Exception("No such command: " + command);

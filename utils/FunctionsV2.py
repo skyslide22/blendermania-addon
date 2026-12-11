@@ -166,6 +166,58 @@ def is_group_collection(col: bpy.types.Collection) -> bool:
     """collection that is not an item itself (moving group, container, variant or attachments collection incl. everything below it)"""
     return col is not None and (get_collection_type_def(col).is_group or is_inside_attachments_collection(col))
 
+# map collections (utils/maps): nothing below a map is exported by item export, map export walks it
+
+# collections map export exports as one-time items: allowed although they live inside a map (mutated in place only)
+MAP_EXPORT_COLLECTIONS: set[str] = set()
+# export path (below the export folder, no extension) per collection name, used instead of the collection hierarchy
+R_PATH_OVERRIDES: dict[str, str] = {}
+
+def is_map_collection(col: bpy.types.Collection | None) -> bool:
+    return is_collection_of_type(col, COLLECTION_GROUP_MAP)
+
+def get_map_collection_of(col: bpy.types.Collection | None) -> bpy.types.Collection | None:
+    """the map collection col is (inside), None if it is not part of a map"""
+    scene = bpy.context.scene
+    seen: set[str] = set()
+    while col is not None and col.name not in seen:
+        if is_map_collection(col):
+            return col
+        seen.add(col.name)
+        col = get_parent_collection(col, scene)
+    return None
+
+def is_inside_map_collection(col: bpy.types.Collection | None) -> bool:
+    return get_map_collection_of(col) is not None
+
+def is_map_folder(col: bpy.types.Collection | None) -> bool:
+    """container used for organizing a map: only containers between it and the map (not inside a one-time item)"""
+    scene = bpy.context.scene
+    while col is not None and is_container_collection(col):
+        col = get_parent_collection(col, scene)
+    return is_map_collection(col)
+
+def item_gbx_relative_path(fbx_path: str) -> str:
+    """Item.Gbx the converter writes for an exported fbx, relative to the Items folder (Work/Items/x.fbx -> x.Item.Gbx)"""
+    path = fix_slash(fbx_path)
+    m = re.search(r"/work/items/", path, flags=re.IGNORECASE)
+    rel = path[m.end():] if m else path.split("/")[-1]
+    return re.sub(r"\.fbx$", ".Item.Gbx", rel, flags=re.IGNORECASE)
+
+def store_exported_item_info(col_name: str, rel_gbx_path: str, origin) -> None:
+    """remember where an item collection was exported to (map export places it from there)"""
+    col = bpy.data.collections.get(col_name)
+    if col is None or col.library is not None:
+        return
+    setattr(col, CollectionProp.ITEM_GBX_PATH, rel_gbx_path)
+    setattr(col, CollectionProp.ITEM_ORIGIN, tuple(origin))
+
+def is_excluded_as_map_content(col: bpy.types.Collection | None) -> bool:
+    """map collections and everything below them are not exported by item export (except during map export)"""
+    if col is None or col.name in MAP_EXPORT_COLLECTIONS:
+        return False
+    return is_inside_map_collection(col)
+
 def is_helper_collection(col: bpy.types.Collection) -> bool:
     """collection that only configures the item, nothing inside is exported (attachments, attachment and everything below)"""
     return col is not None and (not get_collection_type_def(col).exported or is_inside_attachments_collection(col))
@@ -244,6 +296,8 @@ def can_convert_to_collection_type(col: bpy.types.Collection, type_id: str) -> b
             return False
     if not type_def.exported:
         return len(col.objects) == 0   # helper types only hold collections / empties
+    if type_id == COLLECTION_GROUP_CONTAINER and is_map_folder(get_parent_collection(col, bpy.context.scene)):
+        return True   # map folders organize placements and one-time items
     return all(is_group_collection(child) for child in col.children)   # groups may not contain items
 
 def can_convert_to_moving_group_collection(col: bpy.types.Collection) -> bool:
@@ -362,8 +416,9 @@ def get_invalid_group_children(item: bpy.types.Collection) -> list[bpy.types.Col
     return invalid
 
 def is_inside_group_collection(col: bpy.types.Collection) -> bool:
-    """item collections must end at a moving group/container, they can not live inside one"""
-    return is_group_collection(get_parent_collection(col, bpy.context.scene))
+    """item collections must end at a moving group/container, they can not live inside one (map folders excepted)"""
+    parent = get_parent_collection(col, bpy.context.scene)
+    return is_group_collection(parent) and not is_map_folder(parent)
 
 # selected collections (outliner selection, falls back to the active collection)
 
@@ -421,7 +476,9 @@ def is_collection_exportable(coll: bpy.types.Collection)->bool:
 
     if is_collection_hierarchy_ignored(coll):
         return False
-    if is_group_collection(coll):
+    if is_group_collection(coll) or is_map_collection(coll):
+        return False
+    if is_excluded_as_map_content(coll):
         return False
 
     return any(is_object_exportable(obj) for obj in get_item_collection_objects(coll))
@@ -546,6 +603,7 @@ def get_exportable_collections(objs, stop_after: int | None = None) -> set:
                 continue
 
             if (root.name.lower() in NOT_ALLOWED_COLLECTION_NAMES
+                    or is_map_collection(root) or is_excluded_as_map_content(root)
                     or is_collection_hierarchy_ignored(root)
                     or is_collection_excluded_or_hidden(root)):
                 rejected.add(root)

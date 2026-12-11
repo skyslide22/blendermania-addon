@@ -443,6 +443,49 @@ def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_outpu
     }
     return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
 
+def run_sync_map(payload: dict) -> DotnetExecResult:
+    """mirror placements into a map (map export), payload = blendermania-dotnet SyncMapPayload; stdout = json report"""
+    return _run_dotnet_with_payload_file(SYNC_MAP, payload)
+
+def run_read_map(map_path: str, blocks: bool = False) -> DotnetExecResult:
+    """map content as json on stdout (items, manifest, embedded files, clips; blocks on request)"""
+    payload = {"MapPath": map_path, "Blocks": blocks}
+    if not blocks:
+        return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="blendermania-map-", suffix=".json")   # thousands of blocks: via a file
+    os.close(fd)
+    try:
+        payload["OutputPath"] = out
+        res = _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
+        if res.success:
+            with open(out, encoding="utf-8") as f:
+                res.stdout = f.read()
+        return res
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+
+def run_read_item_info(entries: list[dict]) -> DotnetExecResult:
+    """entries: {"Path": Item.Gbx, "IconPath": .webp or ""} -> json {"Items": [...]} on stdout (bbox, waypoint, icon)"""
+    return _run_dotnet_with_payload_file(READ_ITEM_INFO, {"Items": entries})
+
+def _run_dotnet_with_payload_file(command: str, payload: dict) -> DotnetExecResult:
+    """big payloads (thousands of placements) exceed the command line length: pass a temp file"""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="blendermania-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        return _run_dotnet(command, path)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
 def _run_dotnet(command: str, payload: str) -> DotnetExecResult:
     dotnet_exe = get_blendermania_dotnet_path()
 

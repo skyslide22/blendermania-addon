@@ -16,6 +16,9 @@ DOTNET_COMMANDS = (
     CONVERT_ASSET                    := "convert-asset",
     CONVERT_FX_TO_JSON               := "convert-fx-to-json",
     CONVERT_GBX_TO_GLTF              := "convert-gbx-to-gltf",
+    SYNC_MAP                         := "sync-map",
+    READ_MAP                         := "read-map",
+    READ_ITEM_INFO                   := "read-item-info",
 
 )
 
@@ -376,6 +379,7 @@ COLLECTION_GROUP_VALID_NAMES = (
     COLLECTION_GROUP_ATTACHMENT := "Attachment",
     COLLECTION_GROUP_VARIANT := "Variant",
     COLLECTION_GROUP_TREE_MODEL := "TreeModel",
+    COLLECTION_GROUP_MAP := "Map",
 )
 
 

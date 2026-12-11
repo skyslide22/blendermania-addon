@@ -687,6 +687,7 @@ class ExportedItem:
     assigned_index: int = -1
     scale:          int  = 1
     target_type:    ItemModel = ItemModel.Prefab
+    origin:         tuple = (0.0, 0.0, 0.0)   # world position the export moved to 0,0,0 (item origin)
 
 # -----------------------------
 # JSON-ready conversion helpers

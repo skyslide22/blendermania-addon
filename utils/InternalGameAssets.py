@@ -509,11 +509,11 @@ def build(pak_root: Path, out_root: Path, data_json: Path, payload_out: Path) ->
         if "D" not in files or "N" not in files or stem.lower() in linked:
             continue        # TDSN needs color + normal; sets of library materials are linked materials already
         mat = _new_asset(names.get(TYPE_PREFIX["CUSTOMMATERIAL"] + stem, env), "CUSTOMMATERIAL",
-                         f"{CATALOG_ROOT}/{env}/CustomMaterials", env, f"{folder}/{stem}_D/_N/_R")
+                         f"{CATALOG_ROOT}/{env}/CustomMaterials", env, f"{folder}/{stem}_D/_N")
         cm = mat.tm_asset_properties.custom_material
         # alpha in the color texture (leaves, branches, fences): alpha test, else opaque
         cm.model = "TDOSN" if _dds_has_alpha(pak_root / files["D"]) else "TDSN"
-        for key, prop in (("D", "color_image"), ("N", "normal_image"), ("R", "roughness_image")):
+        for key, prop in (("D", "color_image"), ("N", "normal_image")):
             target = image_assets.get(files[key].lower()) if key in files else None
             if target is not None:
                 setattr(cm, prop, target)

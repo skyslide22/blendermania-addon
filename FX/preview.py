@@ -712,10 +712,27 @@ def tree_models(context) -> list:
 
 
 def _fx_objects(context, p):
-    """every visible fx node of the preview scope (Preview panel 'Active Collection Only')"""
+    """(fx node, world matrix) of every visible fx node of the preview scope (Preview panel 'Active Collection
+    Only'), plus the fx nodes shown by collection instances (map placements, also of linked items) at each instance"""
     from ..utils.Animations import scope_collection, object_in_scope
     scope = scope_collection(context.scene, context)
-    return [ob for ob in context.scene.objects if is_fx_node(ob) and ob.visible_get() and object_in_scope(ob, scope)]
+    out = [(ob, ob.matrix_world) for ob in context.scene.objects
+           if is_fx_node(ob) and ob.visible_get() and object_in_scope(ob, scope)]
+    try:
+        depsgraph = context.evaluated_depsgraph_get()
+    except Exception:
+        return out
+    for inst in depsgraph.object_instances:
+        if not inst.is_instance:
+            continue
+        ob = inst.object.original
+        if not is_fx_node(ob):
+            continue
+        parent = inst.parent.original if inst.parent is not None else None
+        if scope is not None and not object_in_scope(ob, scope) and not (parent and object_in_scope(parent, scope)):
+            continue
+        out.append((ob, inst.matrix_world.copy()))
+    return out
 
 
 # ------------------------------------------------------------------ drawing
@@ -805,8 +822,8 @@ def particle_colour(m: dict, q: dict) -> tuple:
     return (r * k, g * k, b * k)
 
 
-def _fx_parts(ob, m, p, t, seed):
-    mw = ob.matrix_world
+def _fx_parts(ob, m, p, t, seed, mw=None):
+    mw = ob.matrix_world if mw is None else mw
     rot = mw.to_3x3().normalized()
     origin = mw.translation
     # Weight: negative falls, positive rises (in-game tests); magnitude taken as m/s² x the scale setting
@@ -862,7 +879,7 @@ def _draw():
     try:
         shader.bind()
         shader.uniform_float("ViewProjectionMatrix", rv3d.perspective_matrix)
-        for ob in (_fx_objects(context, p) if p.show else ()):
+        for ob, mw in (_fx_objects(context, p) if p.show else ()):
             settings = getattr(ob, OBJECT_ATTR)
             for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
                 m = _model_values(gm, node, spawn, settings, node_path, p.use_expressions)
@@ -872,7 +889,7 @@ def _draw():
                 alpha_scale = 1.0 if image is not None else 0.6
                 if m.get("distortion"):
                     alpha_scale *= 0.25            # heat haze: only a faint hint, the blur is not drawn
-                quads = _build(_fx_parts(ob, m, pd, t, seed), (m["TextureAtlasDimX"], m["TextureAtlasDimY"]),
+                quads = _build(_fx_parts(ob, m, pd, t, seed, mw), (m["TextureAtlasDimX"], m["TextureAtlasDimY"]),
                                tint, alpha_scale, view_rot, view_pos)
                 gpu.state.blend_set("ADDITIVE" if m.get("glow") else "ALPHA")   # additive glow (sparks)
                 _batch(shader, image, quads)

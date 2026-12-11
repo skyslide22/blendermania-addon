@@ -232,7 +232,7 @@ def _set_render_method(mat, method):
 def _sync_custommaterial_preview(mat):
     """rough look of the Nadeo shading model: color/normal, alpha test/blend, self illumination, additive glow"""
     from ..properties.AssetProperties import CUSTOM_MATERIAL_SLOTS, SELFILLUM_SCALE_MODELS, UV_ANIM_MODELS
-    from . import UvAnimPreview
+    from . import UvAnimPreview, MovingTexturePreview
     cm = mat.tm_asset_properties.custom_material
     slots = CUSTOM_MATERIAL_SLOTS.get(cm.model, ())
 
@@ -254,7 +254,9 @@ def _sync_custommaterial_preview(mat):
         t.image = img
         if cm.use_tiling and cm.tiling_u == "Clamp" and cm.tiling_v == "Clamp":
             t.extension = "EXTEND"
-        L.new(vector or coord.outputs["UV"], t.inputs["Vector"])
+        # moving groups with a moving texture pick the atlas cell (Moving Parts preview), else the UV as before
+        MovingTexturePreview.add_group_node(nt, coord.outputs["UV"], vector or coord.outputs["UV"], [t.inputs["Vector"]],
+                                            f"GBX_CM_{name}_MovingTexture", (-750, y))
         return t
 
     def uv_anim_vector():

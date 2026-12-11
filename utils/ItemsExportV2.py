@@ -9,7 +9,7 @@ from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
 from ..utils.Functions import strip_ignore_prefix
-from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects
+from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
@@ -231,7 +231,7 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
         item_to_export.collection = coll
         #item_to_export.color_tag = coll.color_tag
         #item_to_export.tm_itemxml_template = coll.tm_itemxml_template
-        item_to_export.r_path = get_coll_relative_path(coll)
+        item_to_export.r_path = R_PATH_OVERRIDES.get(coll.name) or get_coll_relative_path(coll)
         item_to_export.fbx_path = f"{export_work_path}{item_to_export.r_path}.fbx"
         item_to_export.icon_path = get_icon_path_from_fbx_path(item_to_export.fbx_path)
         item_to_export.item_path = f"{get_game_doc_path_items()}{item_to_export.r_path}.Item.Gbx"
@@ -263,6 +263,7 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
         with muted_transform_animation(animated):
             # move collection to 0,0,0
             offset = _move_collection_to(objs)
+            item_to_export.origin = tuple(offset)
 
             scaled_items: list[ExportedItem] = []
             try:

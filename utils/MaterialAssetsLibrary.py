@@ -296,6 +296,8 @@ def _append_library_material(name: str) -> bpy.types.Material | None:
     if color_node is not None:
         mat[LIBRARY_DEFAULT_COLOR] = list(color_node.outputs[0].default_value)
     setattr(mat, LIBRARY_ASSET_PROP, name)
+    from .MovingTexturePreview import wire_material
+    wire_material(mat)   # atlas cell from moving groups with a moving texture (Moving Parts preview)
     return mat
 
 

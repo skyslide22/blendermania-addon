@@ -111,8 +111,6 @@ def draw_custom_material(layout, cm) -> None:
             sub = row.row(align=True)
             sub.enabled = False
             sub.label(text="", icon="WORLD" if note == "game texture" else "FILE")
-    if "roughness_image" in CUSTOM_MATERIAL_SLOTS.get(cm.model, ()) and cm.roughness_image:
-        col.label(text="Roughness showed no visible effect in game", icon="INFO")
     _draw_embed_note(col, cm)
 
     if cm.model == "TIAdd":

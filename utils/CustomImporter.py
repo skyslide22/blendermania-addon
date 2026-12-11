@@ -429,6 +429,23 @@ _CONVERT_RESULTS = []
 _CONVERT_STEP_UPDATE = "update"
 _CONVERT_STEP_COMPLETE = "complete"
 
+# convert index -> (collection name, Item.Gbx relative to Items, origin): written to the collection when the convert succeeds
+_EXPORTED_ITEM_TARGETS: dict[int, tuple[str, str, tuple]] = {}
+
+def exported_item_targets(items: list[ExportedItem]) -> dict[int, tuple[str, str, tuple]]:
+    """one target per item collection: the unscaled copy (scale 1) of scaled items, else the first exported file"""
+    from .FunctionsV2 import item_gbx_relative_path
+    chosen: dict[str, ExportedItem] = {}
+    for item in items:
+        col = item.collection
+        if col is None:
+            continue
+        current = chosen.get(col.name)
+        if current is None or (current.scale != 1 and item.scale == 1):
+            chosen[col.name] = item
+    return {item.assigned_index: (name, item_gbx_relative_path(item.fbx_path), tuple(item.origin))
+            for name, item in chosen.items()}
+
 def start_batch_convert(items: list[ExportedItem]):
     """convert each fbx one after one, create a new thread for it"""
     tm_props_convertingItems = get_convert_items_props()
@@ -456,6 +473,8 @@ def start_batch_convert(items: list[ExportedItem]):
 
     global _CONVERT_THREADS
     _CONVERT_THREADS.clear()
+    _EXPORTED_ITEM_TARGETS.clear()
+    _EXPORTED_ITEM_TARGETS.update(exported_item_targets(items))
 
     debug("Generating config and starting convert threads...")
 
@@ -656,6 +675,9 @@ def _process_convert_queue():
                 failobjs.add().object = obj
             else:
                 tm_props.NU_convertedSuccess += 1
+                if (target := _EXPORTED_ITEM_TARGETS.get(idx)) is not None:
+                    from .FunctionsV2 import store_exported_item_info
+                    store_exported_item_info(*target)
 
 
         elif convert_step == _CONVERT_STEP_COMPLETE:

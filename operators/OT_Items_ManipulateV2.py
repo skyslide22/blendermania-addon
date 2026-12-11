@@ -204,6 +204,8 @@ class TM_OT_Texture_Anim_Add(Operator):
             self.report({'WARNING'}, f"Maximum of {MAX_TEXTURE_ANIMS} animations reached")
             return {'CANCELLED'}
         anims.add()
+        from ..utils.MovingTexturePreview import refresh
+        refresh()
         return {'FINISHED'}
 
 
@@ -223,6 +225,8 @@ class TM_OT_Texture_Anim_Remove(Operator):
         if not (0 <= self.index < len(anims)):
             return {'CANCELLED'}
         anims.remove(self.index)
+        from ..utils.MovingTexturePreview import refresh
+        refresh()
         return {'FINISHED'}
 
 class TM_OT_Trans_Anim_Add(Operator):

@@ -122,6 +122,7 @@ from .panels.PT_Animation               import *
 from .panels.PT_AssetLibrary             import register as register_asset_library_panels, unregister as unregister_asset_library_panels
 from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries   # view panel, registered with the views
 from .operators                         import OT_AssetLibraries
+from .operators                         import OT_MovingTexture
 from .utils                             import AssetLibraries
 
 from .utils.Placement import register_placement_templates, unregister_placement_templates
@@ -141,6 +142,7 @@ from .ui.drawers.custom_material import register as register_custom_material_dra
 from .NICE.nice import NICE_register, NICE_unregister
 from . import FX as TM_FX
 from . import importer as TM_Importer
+from .utils import maps as TM_Maps
 
 
 # owner of the object eventlistener
@@ -381,7 +383,7 @@ classes = (
     OT_UICollectionToMap,
     OT_UIValidateMapCollection,
     #PT_UIMapManipulation,
-    PT_UIMapExport,
+    PT_UIMapExport,                  # Legacy only (poll), Standard: map export of utils/maps (panels/PT_Map.py)
     PT_UIMapObjectsManipulation,
     OT_UICreateUpdateMapItemBlock,
     OT_UIImportMediatrackerClips,
@@ -488,6 +490,7 @@ def register():
     register_asset_library_operators()
     AssetLibraries.register()
     OT_AssetLibraries.register()
+    OT_MovingTexture.register()
 
     register_asset_library_panels()
 
@@ -531,6 +534,7 @@ def register():
     NICE_register()
     TM_FX.register()
     TM_Importer.register()
+    TM_Maps.register()
     for cls in item_import_operator_classes:
         bpy.utils.register_class(cls)
 
@@ -588,6 +592,7 @@ def unregister():
 
     unregister_placement_templates()
 
+    OT_MovingTexture.unregister()
     OT_AssetLibraries.unregister()
     AssetLibraries.unregister()
     from .utils import AssetEditStaging
@@ -622,6 +627,7 @@ def unregister():
 
     for cls in reversed(item_import_operator_classes):
         bpy.utils.unregister_class(cls)
+    TM_Maps.unregister()
     TM_Importer.unregister()
     TM_FX.unregister()
     NICE_unregister()

@@ -91,9 +91,23 @@ def eval_channel(defs, t_ms, lo, hi):
         cursor += dur
     return lo
 
+def world_of(ob):
+    """world matrix from location/rotation/scale and the parents: matrix_world is never evaluated for objects that are
+    not in the view layer (map proxies are excluded) and holds stale values there (e.g. after loading the file)"""
+    m = ob.matrix_basis.copy()
+    if ob.parent is not None:
+        m = world_of(ob.parent) @ ob.matrix_parent_inverse @ m
+    return m
+
+def set_world(ob, m):
+    """counterpart of world_of (the matrix_world setter uses the parent's possibly stale matrix_world)"""
+    if ob.parent is not None:
+        m = (world_of(ob.parent) @ ob.matrix_parent_inverse).inverted_safe() @ m
+    ob.matrix_basis = m
+
 def rest_matrix(ob):
     f = ob.get("tm_rest")
-    return Matrix([f[i*4:i*4+4] for i in range(4)]) if f else ob.matrix_world.copy()
+    return Matrix([f[i*4:i*4+4] for i in range(4)]) if f else world_of(ob)
 
 def item_origin_object(col):
     origin = None
@@ -113,22 +127,27 @@ def anchor_orientation(col):
         return Matrix.Identity(3)
     return rest_matrix(anchor).to_3x3().normalized()
 
+def _phased(defs, t_ms, phase):
+    """time shifted by a fraction of the channel's cycle (map placement phase offset, utils/maps/phase.py)"""
+    return t_ms + phase * sum(d[0] for d in defs) if phase else t_ms
+
 def local_matrix(col, t_ms, rot=True):
     g = lambda k: getattr(col, k)
+    phase = col.get("tm_phase", 0.0)
     orient = anchor_orientation(col)
     # translation (axis is in anchor local space)
     loc = Vector()
     tdefs = read_defs(g(CollectionProp.KINEMATIC_TRANS_ANIMS))
-    if tdefs:
+    if tdefs or g(CollectionProp.KINEMATIC_TRANS_MIN):     # no segments: the game holds the minimum
         idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_TRANS_AXIS)]
-        local = Vector(); local[idx] = sign * eval_channel(tdefs, t_ms, g(CollectionProp.KINEMATIC_TRANS_MIN), g(CollectionProp.KINEMATIC_TRANS_MAX))
+        local = Vector(); local[idx] = sign * eval_channel(tdefs, _phased(tdefs, t_ms, phase), g(CollectionProp.KINEMATIC_TRANS_MIN), g(CollectionProp.KINEMATIC_TRANS_MAX))
         loc = orient @ local
     # rotation about the anchor point = rest position of the anchor object (angles are already radians via subtype ANGLE)
     rdefs = read_defs(g(CollectionProp.KINEMATIC_ROT_ANIMS))
     R = Matrix.Identity(4)
-    if rdefs and rot:
+    if (rdefs or g(CollectionProp.KINEMATIC_ROT_MIN)) and rot:
         idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_ROT_AXIS)]
-        ang = sign * eval_channel(rdefs, t_ms, g(CollectionProp.KINEMATIC_ROT_MIN), g(CollectionProp.KINEMATIC_ROT_MAX))
+        ang = sign * eval_channel(rdefs, _phased(rdefs, t_ms, phase), g(CollectionProp.KINEMATIC_ROT_MIN), g(CollectionProp.KINEMATIC_ROT_MAX))
         axis = Vector(); axis[idx] = 1.0
         axis = orient @ axis
         pv = pivot_object(col)
@@ -137,23 +156,24 @@ def local_matrix(col, t_ms, rot=True):
     return Matrix.Translation(loc) @ R   # order rotate-then-translate: verify in game
 
 def total_matrix(col, t_ms, cache, stack=(), no_rot=False):
-    if not no_rot and col.name in cache:
-        return cache[col.name]
-    if col.name in stack:
+    key = col.as_pointer()          # never names: a linked item and its local phase copy share them
+    if not no_rot and key in cache:
+        return cache[key]
+    if key in stack:
         return Matrix.Identity(4)
     m = local_matrix(col, t_ms, rot=not no_rot)
     parent = getattr(col, CollectionProp.RELATIVE_MOVING_GROUP)
     if parent and getattr(parent, CollectionProp.MOVING_GROUP):
-        m = total_matrix(parent, t_ms, cache, stack + (col.name,)) @ m
+        m = total_matrix(parent, t_ms, cache, stack + (key,)) @ m
     if not no_rot:
-        cache[col.name] = m
+        cache[key] = m
     return m
 
 
 
 
 # ---------- rest pose ----------
-_written = {}      # ob.name -> (M applied, matrix_world read back after writing)
+_written = {}      # ob.as_pointer() -> (ob, M applied, matrix_world read back after writing, moving collection)
 _busy = [False]
 _t = [0.0]
 _scoped = [set()]  # names of the moving collections currently previewed
@@ -173,7 +193,9 @@ def scope_collection(scene=None, context=None):
     if vl is None:
         return None
     ob = vl.objects.active
-    if ob is not None and ob.select_get(view_layer=vl) and ob.users_collection:
+    if ob is not None and ob.select_get(view_layer=vl) and ob.instance_type == 'COLLECTION' and ob.instance_collection:
+        col = ob.instance_collection     # selected collection instance (map placement): the item it shows
+    elif ob is not None and ob.select_get(view_layer=vl) and ob.users_collection:
         col = ob.users_collection[0]     # selected active object wins (clicking a collection deselects objects)
     elif vl.active_layer_collection is not None:
         col = vl.active_layer_collection.collection
@@ -184,11 +206,37 @@ def scope_collection(scene=None, context=None):
     from .FunctionsV2 import get_item_root
     return get_item_root(col, scene) or col
 
+_instanced_cache = [None, 0.0, ()]
+
+def _instanced_in(scope):
+    """collections shown by collection instances inside the scope (map placements), with their children"""
+    import time
+    key = scope.as_pointer()
+    if _instanced_cache[0] != key or time.monotonic() - _instanced_cache[1] > 0.25:
+        cols = {o.instance_collection for o in scope.all_objects
+                if o.instance_type == 'COLLECTION' and o.instance_collection is not None}
+        _instanced_cache[:] = [key, time.monotonic(), tuple(cols)]
+    return _instanced_cache[2]
+
 def collection_in_scope(col, scope) -> bool:
-    return scope is None or col == scope or col in scope.children_recursive
+    if scope is None or col == scope or col in scope.children_recursive:
+        return True
+    return any(col == c or col in c.children_recursive for c in _instanced_in(scope))
+
+_scope_objects_cache = [None, 0.0, frozenset()]
 
 def object_in_scope(ob, scope) -> bool:
-    return scope is None or ob.name in scope.all_objects
+    """by identity: names are not unique (linked objects, local copies of them)"""
+    if scope is None:
+        return True
+    import time
+    key = scope.as_pointer()
+    if _scope_objects_cache[0] != key or time.monotonic() - _scope_objects_cache[1] > 0.25:
+        ptrs = {o.as_pointer() for o in scope.all_objects}
+        for c in _instanced_in(scope):
+            ptrs.update(o.as_pointer() for o in c.all_objects)
+        _scope_objects_cache[:] = [key, time.monotonic(), frozenset(ptrs)]
+    return ob.as_pointer() in _scope_objects_cache[2]
 
 def _scoped_moving_collections(scene):
     scope = scope_collection(scene)
@@ -211,17 +259,18 @@ def _same(a, b, eps=1e-4):
 
 def commit_edits():
     edited, pivot_changed = set(), False
-    for name, (M, written, cn) in list(_written.items()):
-        ob = bpy.data.objects.get(name)
-        if not ob or "tm_rest" not in ob:
-            _written.pop(name, None)
+    for key, (ob, M, written, col) in list(_written.items()):
+        try:
+            if "tm_rest" not in ob:
+                raise ReferenceError
+        except ReferenceError:               # removed, or back at rest
+            _written.pop(key, None)
             continue
-        cur = ob.matrix_world.copy()
+        cur = world_of(ob)
         if _same(cur, written):
             continue
         rest = M.inverted_safe() @ cur
-        col = bpy.data.collections.get(cn)
-        if col and pivot_object(col) == ob:
+        if _alive(col) and pivot_object(col) == ob:
             Mt = total_matrix(col, _t[0], {}, no_rot=True)
             new_p = Mt.inverted_safe() @ cur.translation
             old_p = rest_matrix(ob).translation
@@ -229,45 +278,51 @@ def commit_edits():
             if (new_p - old_p).length > 1e-3:
                 pivot_changed = True
         _store_rest(ob, rest)
-        edited.add(name)
+        edited.add(key)
 
     if not edited:
         return
     cache = {}                                   # built AFTER the new rests are stored
-    for name, (M, written, cn) in list(_written.items()):
-        ob = bpy.data.objects.get(name)
-        col = bpy.data.collections.get(cn)
-        if not ob or not col or "tm_rest" not in ob:
+    for key, (ob, M, written, col) in list(_written.items()):
+        if not _alive(ob) or not _alive(col) or "tm_rest" not in ob:
             continue
         M_new = total_matrix(col, _t[0], cache)
-        if pivot_changed and name not in edited:
+        if pivot_changed and key not in edited:
             # keep the geometry where it is displayed, relative to the new pivot
-            _store_rest(ob, M_new.inverted_safe() @ ob.matrix_world)
-        _written[name] = (M_new, ob.matrix_world.copy(), cn)
+            _store_rest(ob, M_new.inverted_safe() @ world_of(ob))
+        _written[key] = (ob, M_new, world_of(ob), col)
+
+def _alive(idb) -> bool:
+    try:
+        return idb is not None and idb.name is not None
+    except ReferenceError:
+        return False
 
 def capture_rest(cols=None):
     for col in (_moving_collections() if cols is None else cols):
         for ob in _objects_to_track(col):
             if "tm_rest" not in ob:
-                _store_rest(ob, ob.matrix_world)
+                _store_rest(ob, world_of(ob))
 
 def _restore_objects(objs):
     for ob in objs:
         if "tm_rest" in ob:
             f = ob["tm_rest"]
-            ob.matrix_world = Matrix([f[i*4:i*4+4] for i in range(4)])
+            set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
             del ob["tm_rest"]
-        _written.pop(ob.name, None)
+        _written.pop(ob.as_pointer(), None)
 
 def restore_rest():
     commit_edits()
     for ob in bpy.data.objects:
         if "tm_rest" in ob:
             f = ob["tm_rest"]
-            ob.matrix_world = Matrix([f[i*4:i*4+4] for i in range(4)])
+            set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
             del ob["tm_rest"]
     _written.clear()
     _scoped[0] = set()
+    from .MovingTexturePreview import clear_all as clear_moving_textures
+    clear_moving_textures()
 
 # ---------- evaluation ----------
 def current_time_ms(scene):
@@ -304,31 +359,42 @@ def apply_preview(scene):
         return
     _busy[0] = True
     try:
+        try:
+            from .maps.phase import sync_phase_copies
+            sync_phase_copies(scene)     # placements with a phase offset show their phase copy
+        except Exception as err:
+            print("Blendermania phase preview:", err)
         commit_edits()
         t_ms = current_time_ms(scene)
         _t[0] = t_ms
         cache = {}
         cols = _scoped_moving_collections(scene)
-        names = {c.name for c in cols}
+        names = {c.as_pointer() for c in cols}      # identities, not names (linked items / phase copies)
         if names != _scoped[0]:
             # scope changed: objects leaving it go back to rest, entering ones are captured at rest
             keep = set()
             for c in cols:
                 keep.update(_objects_to_track(c))
-            _restore_objects([o for c in _moving_collections() if c.name not in names
+            _restore_objects([o for c in _moving_collections() if c.as_pointer() not in names
                               for o in _objects_to_track(c) if o not in keep])
-            capture_rest([c for c in cols if c.name not in _scoped[0]])
+            capture_rest([c for c in cols if c.as_pointer() not in _scoped[0]])
             _scoped[0] = names
         for col in cols:
             M = total_matrix(col, t_ms, cache)
-            for ob in _objects_to_track(col):
+            objs = _objects_to_track(col)
+            for ob in objs:
                 if "tm_rest" not in ob:
                     # object added (e.g. new anchor) while preview is on: it is shown under M right now
-                    _store_rest(ob, M.inverted_safe() @ ob.matrix_world)
-                if ob.parent and ob.parent.name in col.all_objects:
+                    _store_rest(ob, M.inverted_safe() @ world_of(ob))
+                if ob.parent and ob.parent in objs:
                     continue
-                ob.matrix_world = M @ rest_matrix(ob)
-                _written[ob.name] = (M.copy(), ob.matrix_world.copy(), col.name)
+                set_world(ob, M @ rest_matrix(ob))
+                _written[ob.as_pointer()] = (ob, M.copy(), world_of(ob), col)
+        try:
+            from .MovingTexturePreview import apply as apply_moving_textures
+            apply_moving_textures(cols, t_ms)    # atlas cells of moving groups with a moving texture
+        except Exception as err:
+            print("Blendermania moving texture preview:", err)
     finally:
         _busy[0] = False
 
@@ -384,7 +450,7 @@ _scope_key = [None]
 
 def _current_scope_key(scene):
     scope = scope_collection(scene)
-    return scope.name if scope is not None else None
+    return scope.as_pointer() if scope is not None else None
 
 def _scope_watch():
     """the active collection has no update callback: poll it while a preview is on"""
@@ -420,6 +486,14 @@ def _u_enabled(self, ctx):
             _start_tick()
     else:
         restore_rest()
+        _clear_phase_copies(self)
+
+def _clear_phase_copies(scene=None):
+    try:
+        from .maps.phase import clear_phase_copies
+        clear_phase_copies(scene)
+    except Exception as err:
+        print("Blendermania phase preview:", err)
 
 def _u_time(self, ctx):
     if not self.tm_preview_use_timeline:
@@ -454,6 +528,10 @@ def on_preview_toggled(scene):
 def tm_preview_load(_dummy=None):
     """a saved 'playing' state has no timer after loading: restart it"""
     scene = bpy.context.scene
+    if scene is not None and not getattr(scene, "tm_preview_enabled", False):
+        _clear_phase_copies(scene)        # saved while the preview was on
+        from .MovingTexturePreview import clear_all as clear_moving_textures
+        clear_moving_textures()
     if scene is not None and (getattr(scene, "tm_preview_playing", False) or any_preview_active(scene)):
         on_preview_toggled(scene)
 
@@ -464,13 +542,17 @@ def disable_animation_preview(scene=None):
         scene.tm_preview_enabled = False   # update callback restores the rest matrices
     else:
         restore_rest()
+    try:
+        bpy.context.view_layer.update()    # rests are written as loc/rot/scale: matrix_world for the export
+    except Exception:
+        pass
 
 _PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "uv_anims", "active_collection_only")
 
 def register_animation_preview():
     S = bpy.types.Scene
     S.tm_preview_enabled = BoolProperty(name="Moving Parts", default=False, update=_u_enabled,
-                                        description="Preview moving groups (translation/rotation animations). "
+                                        description="Preview moving groups (translation/rotation animations, moving texture cells). "
                                                     "Moves the objects while active, restored when switched off")
     S.tm_preview_use_timeline = BoolProperty(name="Sync with Timeline", default=False, update=_u_mode,
                                              description="Use the Blender timeline as preview clock (frame start = 0 s) "
@@ -507,5 +589,6 @@ def unregister_animation_preview():
         if bpy.app.timers.is_registered(fn):
             bpy.app.timers.unregister(fn)
     restore_rest()
+    _clear_phase_copies()
     for n in _PROPS:
         delattr(bpy.types.Scene, "tm_preview_" + n)

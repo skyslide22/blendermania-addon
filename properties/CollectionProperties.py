@@ -37,9 +37,13 @@ def _sort_lods(self, context):
 class TM_LodDistanceProperties(bpy.types.PropertyGroup):
     distance: FloatProperty(name="Distance", default=64.0, min=0.0, step=100, update=_sort_lods)
 
+def _on_moving_texture_update(self, context):
+    from ..utils.MovingTexturePreview import refresh
+    refresh()
+
 class TM_TextureAnimProperties(bpy.types.PropertyGroup):
-    duration: IntProperty(name="Duration", subtype='UNSIGNED', default=1000, min=0, step=100)
-    textureIndex: IntProperty(name="Texture ID",subtype='UNSIGNED', default=0, min=0)
+    duration: IntProperty(name="Duration", subtype='UNSIGNED', default=1000, min=0, step=100, update=_on_moving_texture_update)
+    textureIndex: IntProperty(name="Texture ID",subtype='UNSIGNED', default=0, min=0, update=_on_moving_texture_update)
 
 class TM_SubAnimProperties(bpy.types.PropertyGroup):
     reverse: BoolProperty(name="Reverse", default=False)
@@ -188,6 +192,17 @@ def register_collection_properties():
         default=ITEM_MODE_SINGLE,
     ))
 
+    setattr(bpy.types.Collection, CollectionProp.ITEM_GBX_PATH, StringProperty(
+        name="Exported Item",
+        description="Item.Gbx of the last successful export of this item, relative to the Items folder (used by map export)",
+        default="",
+    ))
+    setattr(bpy.types.Collection, CollectionProp.ITEM_ORIGIN, FloatVectorProperty(
+        name="Exported Origin",
+        description="World position the last export used as the item origin (used by map export)",
+        size=3, default=(0.0, 0.0, 0.0), subtype="TRANSLATION",
+    ))
+
     setattr(bpy.types.Collection, CollectionProp.LODS, CollectionProperty(
         name="LODs",
         description="LOD distance settings for the collection",
@@ -329,33 +344,38 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_HAS_MOVING_TEXTURE, BoolProperty(
         name="Has Moving Texture",
         description="Indicates if the kinematic object has a moving texture",
-        default=False
+        default=False,
+        update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM, IntProperty(
         name="Num Textures",
         description="Number of moving textures for the kinematic object",
         subtype='UNSIGNED',
         default=8,
-        min=0
+        min=0,
+        update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE, IntProperty(
         name="Textures Per Line",
         description="Number of moving textures per line for the kinematic object",
         subtype='UNSIGNED',
         default=1,
-        min=0
+        min=0,
+        update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, IntProperty(
         name="Textures Per Column",
         description="Number of moving textures per column for the kinematic object",
         subtype='UNSIGNED',
         default=8,
-        min=0
+        min=0,
+        update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM, BoolProperty(
         name="Top to Bottom",
         description="Indicates if the moving texture is arranged top to bottom",
-        default=False
+        default=False,
+        update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS, CollectionProperty(
         name="Moving Texture Animations",

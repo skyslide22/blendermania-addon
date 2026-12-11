@@ -74,7 +74,8 @@ def identity_from_config(mat_cfg: dict, assets: dict, collection: str) -> Materi
     entry = _library_entry(link, collection) if kind == "Link" else {}
     physics = mat_cfg.get("PhysicsId") or entry.get("PhysicsId") or ""
     gameplay = mat_cfg.get("GameplayId") or entry.get("GameplayId") or "None"
-    textures = tuple(sorted((f, asset_key(assets.get(mat_cfg[f]))) for f in _TEXTURE_FIELDS if mat_cfg.get(f)))
+    textures = tuple(sorted((f, asset_key(assets.get(mat_cfg[f]))) for f in _TEXTURE_FIELDS
+                            if mat_cfg.get(f) and not (kind == "Custom" and f == "RoughnessImage")))  # custom: not exported
     model = str(mat_cfg.get("Model") or "") if kind != "Link" else ""
     if kind == "TextureSet":   # converter: explicit kind, else bark with physics, leaves without
         veget = mat_cfg.get("VegetMaterialKind")
