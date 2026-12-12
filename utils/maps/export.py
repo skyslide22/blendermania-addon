@@ -295,6 +295,14 @@ def _resolve(map_col, p: Placement, one_time: dict[str, _OneTime], result: MapEx
     return rel, AUTHOR_CUSTOM, tuple(origin)
 
 
+def _src_model_matches(src_model: str, model_id: str, col) -> bool:
+    """the imported model is still placed; an item edited in the map (editing.py) counts as the model it was made from
+    (the position check still decides whether the placement moved)"""
+    from .editing import EDITED_FROM
+    src = src_model.lower()
+    return src == model_id.lower() or bool(src) and src == str(col.get(EDITED_FROM, "")).lower()
+
+
 def _build_placements(map_col, content: MapContent, one_time, result: MapExportResult) -> list[dict]:
     from mathutils import Vector
     settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
@@ -317,7 +325,7 @@ def _build_placements(map_col, content: MapContent, one_time, result: MapExportR
         pivot = (0.0, 0.0, 0.0)
         # imported, not moved. Also at the spot an import before the pivot fix put it (origin = position, pivot
         # ignored): unmoved too, else the export would move it in the map
-        if st.has_src and st.src_model.lower() == model_id.lower() and (
+        if st.has_src and _src_model_matches(st.src_model, model_id, p.collection) and (
                 same_placement(pos, ypr, pivot_origin(st.src_position, st.src_ypr, st.src_pivot), st.src_ypr)
                 or (any(st.src_pivot) and same_placement(pos, ypr, st.src_position, st.src_ypr))):
             pos, ypr, pivot = tuple(st.src_position), tuple(st.src_ypr), tuple(st.src_pivot)   # imported, not moved

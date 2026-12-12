@@ -365,6 +365,106 @@ class TM_OT_MapCopySettings(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# ---------------------------------------------------------------- editing the item of a placement (utils/maps/editing.py)
+
+def _active_placement(context) -> bpy.types.Object | None:
+    """the active object when it is a collection instance placed in the scene's map"""
+    from ..utils.FunctionsV2 import get_map_collection_of, is_collection_instance
+    obj = context.view_layer.objects.active if context.view_layer else None
+    map_col = _map_collection()
+    if obj is None or map_col is None or not is_collection_instance(obj) or not obj.users_collection:
+        return None
+    return obj if get_map_collection_of(obj.users_collection[0]) == map_col else None
+
+
+class TM_OT_MapOpenSourceBlend(bpy.types.Operator):
+    """Open the .blend the item of the active placement comes from in a second Blender, to see its original
+    structure (the map file stays open)"""
+    bl_idname = "tm.map_open_source_blend"
+    bl_label = "Open Source Blend"
+    bl_options = {"REGISTER"}
+
+    @classmethod
+    def poll(cls, context):
+        from ..utils.maps.editing import source_blend
+        obj = _active_placement(context)
+        if obj is None:
+            cls.poll_message_set("Select a placement of the map")
+            return False
+        path, reason = source_blend(obj.instance_collection)
+        if not path:
+            cls.poll_message_set(reason)
+        return bool(path)
+
+    def execute(self, context):
+        from ..utils.maps.editing import open_blend, source_blend
+        path, reason = source_blend(_active_placement(context).instance_collection)
+        if not path:
+            self.report({"ERROR"}, reason)
+            return {"CANCELLED"}
+        open_blend(path)
+        self.report({"INFO"}, f"Opening {path}")
+        return {"FINISHED"}
+
+
+class TM_OT_MapEditItem(bpy.types.Operator):
+    """Make the item of the active placement editable in this file: a copy of it becomes a one-time item of the map
+    (exported into the map folder and embedded by the map export)"""
+    bl_idname = "tm.map_edit_item"
+    bl_label = "Edit Item"
+    bl_options = {"REGISTER", "UNDO"}
+
+    all_placements: BoolProperty(
+        name="All Placements", default=False,
+        description="One copy shared by every placement of the item in the map (else only this placement)")
+
+    @classmethod
+    def description(cls, context, props):
+        if props.all_placements:
+            return ("Replace the item for every placement of it in this map: one copy as a one-time item of the map, "
+                    "all of them place it")
+        return ("Edit the item for this placement only: a copy as a one-time item of the map, placed here instead of "
+                "the item")
+
+    @classmethod
+    def poll(cls, context):
+        from ..utils.maps.editing import edit_source
+        obj = _active_placement(context)
+        if obj is None or context.mode != "OBJECT":
+            cls.poll_message_set("Select a placement of the map (Object Mode)")
+            return False
+        reason = edit_source(obj.instance_collection)[1]
+        if reason:
+            cls.poll_message_set(reason)
+        return not reason
+
+    def execute(self, context):
+        from ..utils.maps.editing import edit_all_reason, edit_item, placements_of
+        from ..utils.maps.phase import item_of
+        map_col = _map_collection()
+        obj = _active_placement(context)
+        item = item_of(obj.instance_collection)
+        if self.all_placements:
+            reason = edit_all_reason(map_col, item)
+            if reason:
+                self.report({"ERROR"}, reason)
+                return {"CANCELLED"}
+            targets = placements_of(map_col, item)
+        else:
+            targets = [obj]
+        copy, warnings = edit_item(map_col, targets)
+        for w in warnings:
+            self.report({"WARNING"}, w)
+        if copy is None:
+            return {"CANCELLED"}
+        if getattr(context.scene, "tm_preview_enabled", False):
+            from ..utils.maps.phase import sync_phase_copies
+            sync_phase_copies(context.scene, force=True)
+        self.report({"INFO"}, f"{copy.name}: one-time item of the map, placed by {len(targets)} placement(s). "
+                              "Edit its collection (shown where it is modelled), the placements follow")
+        return {"FINISHED"}
+
+
 class TM_OT_MapRefreshItems(bpy.types.Operator):
     """Rescan the Items folder, rebuild the placeholders of the map and read the item files (bounds, icons) in the
     background"""
@@ -628,5 +728,6 @@ def unregister_previews() -> None:
 
 MAP_OPERATOR_CLASSES = (
     TM_OT_MapNewCollection, TM_OT_MapImport, TM_OT_MapExport, TM_OT_MapLoadContext, TM_OT_MapRealMeshes, TM_OT_MapPlaceItem, TM_OT_MapPaletteRefresh, TM_OT_MapPalettePlace, TM_OT_MapDuplicatePlacement, TM_OT_MapCopySettings,
+    TM_OT_MapOpenSourceBlend, TM_OT_MapEditItem,
     TM_OT_MapRefreshItems, TM_OT_MapStopReading, TM_OT_MapCheck, TM_OT_MapExportMissing,
 )

@@ -198,6 +198,31 @@ def draw_placement_params(layout, group, item) -> None:
             sub.prop(group, p.prop)
 
 
+def _draw_edit_item(layout, context, item) -> None:
+    """Open Source Blend / Edit Here / Edit All (utils/maps/editing.py); a disabled row says why"""
+    from ..utils.maps.editing import edit_all_reason, edit_source, placements_of, source_blend
+    map_col = _map_col(context)
+    col = layout.column(align=True)
+    blend, why_no_blend = source_blend(item)
+    row = col.row(align=True)
+    row.enabled = bool(blend)
+    row.operator("tm.map_open_source_blend", icon="FILE_BLEND")
+    if not blend:
+        col.label(text=why_no_blend, icon="INFO")
+    reason = edit_source(item)[1]
+    row = col.row(align=True)
+    row.enabled = not reason
+    row.operator("tm.map_edit_item", text="Edit Here", icon="GREASEPENCIL").all_placements = False
+    reason_all = reason or edit_all_reason(map_col, item)
+    sub = row.row(align=True)
+    sub.enabled = not reason_all
+    count = len(placements_of(map_col, item)) if not reason_all else 0
+    sub.operator("tm.map_edit_item", text=f"Edit All ({count})" if count else "Edit All",
+                 icon="MOD_INSTANCE").all_placements = True
+    if reason_all:
+        col.label(text=reason_all, icon="INFO")
+
+
 class TM_PT_MapSelectedPlacement(bpy.types.Panel):
     bl_label = "Selected Placement"
     bl_idname = "TM_PT_MapSelectedPlacement"
@@ -248,6 +273,7 @@ class TM_PT_MapSelectedPlacement(bpy.types.Panel):
             row = box.row(align=True)
             op = row.operator("tm.map_place_item", text="Change Item", icon="FILE_REFRESH")
             op.replace = True
+            _draw_edit_item(box, context, item)
 
         draw_placement_params(layout, group, owner if one_time else item_of_owner(owner))
         if is_object:
