@@ -98,6 +98,24 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
         return modwork_enabled
     
     
+    def draw_mod_source(self, context, tm_props) -> bool:
+        from ..operators.OT_TextureMods import draw_mod_download_status
+        from ..utils.TextureMods import current_map_file, map_mod
+        layout = self.layout
+        layout.prop(tm_props, "ST_TextureMod", text="Mod")
+        row = layout.row(align=True)
+        row.operator("tm.texture_mod_select", text="Select Mod", icon="FILE_FOLDER")
+        row.operator("tm.texture_mod_download", text="Download Mod", icon="IMPORT").source = "AUTO"
+        url_row = layout.row(align=True)
+        url_row.prop(tm_props, "ST_TextureModUrl", text="", icon="URL")
+        if not tm_props.ST_TextureModUrl:
+            mod = map_mod(current_map_file(context), read=False)   # known after Import Mod / a download
+            if mod:
+                layout.label(text=f"Map mod: {mod['FileName']}", icon="FILE_ARCHIVE")
+        draw_mod_download_status(layout)
+        return tm_props.ST_TextureMod != ""
+
+
     def draw(self, context):
 
         layout = self.layout
@@ -122,7 +140,9 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
             enable_update_btn = self.draw_default_source()
         elif tex_source_type == "MODWORK":
             enable_update_btn = self.draw_modwork_source(tm_props)
-        
+        elif tex_source_type == "MOD":
+            enable_update_btn = self.draw_mod_source(context, tm_props)
+
         btn_col = layout.column(align=True)
         btn_col.enabled = enable_update_btn
         row = btn_col.row(align=True)

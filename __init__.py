@@ -81,6 +81,7 @@ from .operators.OT_NinjaRipper             import *
 from .operators.OT_Settings                import *
 from .operators.OT_Items_Export            import *
 from .operators.OT_Materials               import *
+from .operators.OT_TextureMods             import TEXTURE_MOD_CLASSES
 from .operators.OT_Items_XML               import *
 from .operators.OT_Items_Icon              import *
 from .operators.OT_Items_Manipulate        import *
@@ -367,6 +368,7 @@ classes = (
     TM_PT_Textures_Install,
     TM_OT_Textures_ToggleModwork,
     TM_OT_Textures_UpdateTextureSource,
+    *TEXTURE_MOD_CLASSES,
     
     # ninja
     TM_OT_Ninja17Install,

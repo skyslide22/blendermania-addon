@@ -161,9 +161,12 @@ def read_map(map_path: str, blocks: bool = False) -> tuple[dict | None, str]:
     if not res.success:
         return None, res.message
     try:
-        return json.loads(res.stdout.strip().splitlines()[-1]), ""
+        data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return None, "read-map: unreadable output"
+    from ..TextureMods import remember_map_mod
+    remember_map_mod(map_path, data)   # texture mod: Map panel "Import Mod"
+    return data, ""
 
 
 def manifest_uids(manifest_text: str | None) -> dict[str, list[str]]:

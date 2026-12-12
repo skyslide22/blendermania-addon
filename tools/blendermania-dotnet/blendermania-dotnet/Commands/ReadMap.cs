@@ -83,6 +83,9 @@ public class ReadMap : ICommand
             }).ToList(),
             Manifest = map.ScriptMetadata?.GetText(MapManifest.TraitName),
             Embedded = embedded,
+            // texture mod of the map (Skins/Stadium/Mod/<FilePath>), null without mod
+            Mod = map.ModPackDesc is { } mod && (!string.IsNullOrEmpty(mod.FilePath) || !string.IsNullOrEmpty(mod.LocatorUrl))
+                ? new { mod.FilePath, Url = mod.LocatorUrl ?? "" } : null,
         };
         var text = JsonSerializer.Serialize(result);
         if (string.IsNullOrEmpty(input.OutputPath))

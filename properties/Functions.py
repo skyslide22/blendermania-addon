@@ -1106,6 +1106,10 @@ def get_texture_sources() -> list:
         name = "ModWork",
         desc = "Take textures from active modwork/image folder",
         # icon = "NEWFOLDER"
+    ).add(
+        id   = "MOD",
+        name = "Mod",
+        desc = "Take textures from a texture mod (zip or folder in Skins/Stadium/Mod)",
     ).to_list()
 
 

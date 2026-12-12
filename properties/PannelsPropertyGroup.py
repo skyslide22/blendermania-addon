@@ -412,6 +412,8 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     ST_TextureSource            : StringProperty(name="Texture Source", subtype="DIR_PATH", update=_make_texsrc_abspath)
     LI_TextureSources           : EnumProperty(items=get_texture_sources(), update=redraw_panels)
     LI_TextureSourcePreferKind  : EnumProperty(items=get_texture_sources_prefer_kind(), update=redraw_panels)
+    ST_TextureMod               : StringProperty(name="Mod", subtype="FILE_PATH", description="Texture mod: zip or folder, usually in Skins/Stadium/Mod")
+    ST_TextureModUrl            : StringProperty(name="Mod Url", description="Download url of a texture mod zip (empty: mod of the current map)")
     # cars
     LI_items_cars     : EnumProperty(name="Car",     items=get_car_names())
     LI_items_triggers : EnumProperty(name="Trigger", items=getTriggerNames())
