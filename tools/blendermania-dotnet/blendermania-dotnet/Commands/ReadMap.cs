@@ -93,6 +93,9 @@ public class ReadMap : ICommand
             // zip paths of the files now in ExtractEmbeddedTo (Item.Gbx and the shared parts they reference)
             Extracted = extracted,
             ExtractErrors = extractErrors,
+            // texture mod of the map (Skins/Stadium/Mod/<FilePath>), null without mod
+            Mod = map.ModPackDesc is { } mod && (!string.IsNullOrEmpty(mod.FilePath) || !string.IsNullOrEmpty(mod.LocatorUrl))
+                ? new { mod.FilePath, Url = mod.LocatorUrl ?? "" } : null,
         };
         var text = JsonSerializer.Serialize(result);
         if (string.IsNullOrEmpty(input.OutputPath))

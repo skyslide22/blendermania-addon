@@ -43,6 +43,22 @@ def selected_placement(context, map_col):
     return None
 
 
+def _draw_map_mod_row(layout, map_file: str) -> None:
+    """texture mod of the map: Import Mod (asks, downloads to Skins/Stadium/Mod, selects it in Texture Mods)"""
+    from ..utils.TextureMods import current_download, map_mod
+    job = current_download()
+    if job is not None and not job.finished:
+        from ..operators.OT_TextureMods import draw_mod_download_status
+        draw_mod_download_status(layout)
+        return
+    mod = map_mod(map_file, read=False)              # None: not read yet (read on click)
+    if mod == {}:
+        return                                       # map without texture mod
+    row = layout.row(align=True)
+    text = f"Import Mod: {mod['FileName']}" if mod else "Import Mod"
+    row.operator("tm.texture_mod_download", text=text, icon="TEXTURE").source = "MAP"
+
+
 def draw_map_main(layout, context) -> None:
     scene = context.scene
     row = layout.row(align=True)
@@ -57,6 +73,7 @@ def draw_map_main(layout, context) -> None:
     row = layout.row()
     row.alert = not settings.map_file
     row.prop(settings, "map_file", text="")
+    _draw_map_mod_row(layout, settings.map_file)
 
     row = layout.row(align=True)
     row.scale_y = 1.3
