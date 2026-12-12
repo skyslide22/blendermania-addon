@@ -8,7 +8,7 @@ from ..properties.ItemConfigProperties import ItemConfigProperties
 from ..properties.AttachmentProperties import AttachmentProperties
 from ..properties.VariantProperties import VariantProperties
 from ..properties.VegetTreeProperties import VegetTreeProperties
-from .Functions import has_infix, has_prefix, apply_collection_type, toggle_infix, toggleNameSpecialPrefix
+from .Functions import has_infix, has_prefix, apply_collection_type, set_name_prefix, toggle_infix
 from .PropertyFunctions import enum_items, subscribe_to_msgbus
 from .PropertyIdentifiers import CollectionProp
 from ..utils.Constants import *
@@ -447,6 +447,15 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))
 
+    setattr(bpy.types.Collection, CollectionProp.SHARED_PARTS, BoolProperty(
+        name="Shared Parts", default=False,
+        description="Keep reused content in separate files: every collection instance of this item is exported once as a "
+                    "shared part (Items/_Shared) and referenced instead of copied into the item. Other items with this "
+                    "option reuse the same files. Maps using the item need its files embedded (map export does this)"))
+    setattr(bpy.types.Collection, CollectionProp.SHARED_PART_FILES, StringProperty(
+        name="Shared Part Files", default="", options={"HIDDEN"},
+        description="Part files the last export referenced, relative to Items"))
+
 
     subscribe_to_msgbus(_msgbus_owner, bpy.types.Collection, "name", _on_collection_renamed)
     if _on_load_post not in bpy.app.handlers.load_post:
@@ -484,7 +493,7 @@ def _update_waypoint(self, context):
 
 def _update_ignore(self, context):
     if _syncing: return
-    toggleNameSpecialPrefix(self, SPECIAL_NAME_PREFIX_IGNORE)
+    set_name_prefix(self, SPECIAL_NAME_PREFIX_IGNORE, getattr(self, CollectionProp.IGNORE))
 
 def _anchor_poll(self, obj):
     # self = the owner of the property (here: the PropertyGroup)

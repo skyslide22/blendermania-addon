@@ -472,6 +472,12 @@ def run_read_item_info(entries: list[dict]) -> DotnetExecResult:
     """entries: {"Path": Item.Gbx, "IconPath": .webp or ""} -> json {"Items": [...]} on stdout (bbox, waypoint, icon)"""
     return _run_dotnet_with_payload_file(READ_ITEM_INFO, {"Items": entries})
 
+def run_convert_part(fbx_path: str, material_library_path: str, output_directory: str, part_name: str) -> DotnetExecResult:
+    """shared part fbx (+ config json next to it) -> part files in output_directory; stdout: json [{"Path", "Class"}]"""
+    payload = {"FbxPath": fbx_path, "MaterialLibraryPath": material_library_path,
+               "OutputDirectory": output_directory, "PartName": part_name}
+    return _run_dotnet(CONVERT_PART, json.dumps(payload, ensure_ascii=False))
+
 def _run_dotnet_with_payload_file(command: str, payload: dict) -> DotnetExecResult:
     """big payloads (thousands of placements) exceed the command line length: pass a temp file"""
     import tempfile

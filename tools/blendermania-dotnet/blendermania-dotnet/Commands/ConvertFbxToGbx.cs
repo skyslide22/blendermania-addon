@@ -37,6 +37,12 @@ public class ConvertFbxToGbxPayload
     /// Required.
     /// </summary>
     public ItemCompilerOptimization Optimization { get; set; } = ItemCompilerOptimization.PreferNadeoImporterStructure;
+
+    /// <summary>
+    /// Optional. When set, a json array of every external file the saved item references (shared parts, textures,
+    /// transitively) is written there: map export embeds these with the item.
+    /// </summary>
+    public string ReferencedFilesPath { get; set; } = "";
 }
 
 public class ConvertFbxToGbx : ICommand
@@ -82,6 +88,9 @@ public class ConvertFbxToGbx : ICommand
             return (int)ExitCodes.GBXError;
         }
 
+        if (!string.IsNullOrWhiteSpace(Payload.ReferencedFilesPath))
+            File.WriteAllText(Payload.ReferencedFilesPath, JsonSerializer.Serialize(FbxGbxConverter.ReferencedFiles(result.Value)));
+
         return (int)ExitCodes.Success;
     }
         
@@ -90,7 +99,7 @@ public class ConvertFbxToGbx : ICommand
     /// Text for a failed conversion: a readable text for known error codes (the code itself otherwise),
     /// plus the details the converter attached to the failure (Data), e.g. which objects to change in Blender.
     /// </summary>
-    static string FormatFailure(IToolResult failure)
+    internal static string FormatFailure(IToolResult failure)
     {
         string msg = failure.ErrorCode switch
         {

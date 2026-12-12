@@ -1414,8 +1414,35 @@ def toggle_infix(obj, infix: str) -> None:
         obj.name = name[:pos] + infix + name[pos:]
 
 
+_PREFIX_TOKEN_RE = re.compile(_alternation(sorted(SPECIAL_NAME_PREFIXES, key=len, reverse=True)), re.IGNORECASE)
+
+
+def _prefix_run(name: str) -> tuple[str, list[str]]:
+    """the special prefixes at the start of the name: (run, [prefixes in order])"""
+    m = _PREFIX_RE.match(name)
+    run = m.group(0) if m else ""
+    return run, _PREFIX_TOKEN_RE.findall(run)
+
+
 def has_prefix(name: str, prefix: str) -> bool:
-    return name.lower().startswith(prefix.lower())
+    """prefix anywhere in the special prefixes at the start ("_ignore__socket_X" has both)"""
+    return any(t.lower() == prefix.lower() for t in _prefix_run(name)[1])
+
+
+def set_name_prefix(obj, prefix: str, on: bool) -> None:
+    """add or remove one special prefix to match a flag; other prefixes and infixes stay"""
+    if has_prefix(obj.name, prefix) == bool(on):
+        return
+    run, tokens = _prefix_run(obj.name)
+    rest = obj.name[len(run):]
+    tokens = [prefix] + tokens if on else [t for t in tokens if t.lower() != prefix.lower()]
+    obj.name = "".join(tokens) + rest
+
+
+def set_infix(obj, infix: str, on: bool) -> None:
+    """add or remove an infix to match a flag"""
+    if has_infix(obj.name, infix) != bool(on):
+        toggle_infix(obj, infix)
 
 def has_suffix(name: str, suffix: str) -> bool:
     return name.lower().endswith(suffix.lower())

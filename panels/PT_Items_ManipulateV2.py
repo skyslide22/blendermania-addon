@@ -605,6 +605,27 @@ class TM_PT_ItemCollection_Advanced(Panel):
         row = layout.row(align=True)
         row.prop(current_collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, text="Disable Auto Sound FX", toggle=True, icon=ICON_SOUND_FX)
 
+        row = layout.row(align=True)
+        row.prop(current_collection, CollectionProp.SHARED_PARTS, text="Shared Parts (separate files)", toggle=True, icon="LINKED")
+        if getattr(current_collection, CollectionProp.SHARED_PARTS, False):
+            box = layout.box()
+            col = box.column(align=True)
+            col.scale_y = 0.8
+            col.label(text="Collection instances (also nested ones) and meshes used by", icon="INFO")
+            col.label(text="several objects or linked from a library are exported once")
+            col.label(text="to Items/_Shared and referenced, other items reuse them.")
+            col.label(text="Maps using this item need it embedded (map export does this).")
+            col.label(text="Parts: meshes + collision only, not scaled per instance.")
+            col.label(text="Mesh objects with modifiers, scale or flags stay in the item.")
+            files = [f for f in getattr(current_collection, CollectionProp.SHARED_PART_FILES, "").splitlines() if f]
+            if files:
+                col.separator()
+                col.label(text=f"Part files of the last export ({len(files)}):")
+                for f in files[:12]:
+                    col.label(text=f"  {f}", icon="FILE")
+                if len(files) > 12:
+                    col.label(text=f"  ... and {len(files) - 12} more")
+
 
 class TM_PT_ItemCollection_Placement(Panel):
     # region bl_
@@ -697,13 +718,31 @@ class TM_PT_ItemCollection_Lightmap(Panel):
             else:
                 row.label(text="", icon='BLANK1')
                 row.separator(factor=2.1)
-            row.operator("view3d.tm_showgrouplightmap", text="LightMap", icon=ICON_VISIBLE).group_index = i
+            row.operator("view3d.tm_showgrouplightmap", text="", icon=ICON_VISIBLE).group_index = i   # text did not fit
             row.operator("view3d.tm_editgrouplightmap", text="",icon=ICON_EDIT).group_index = i
 
-            row.prop(g, "override_lightmap_size", text="", icon=ICON_DAYTIME, toggle=True)
-            row = row.row(align=True)
-            row.enabled = g.override_lightmap_size
-            row.prop(g, "lightmap_size", text="Override Lightmap Size", )
+            if g.shared_part:
+                # an own file used by other items too: no per item override, the size comes from the part's objects
+                row.operator("view3d.tm_info_tip", text="", icon='LINKED', emboss=False).tip = (
+                    f"Lightmap size of shared part '{g.shared_part}': set it on the part's objects (Override Lightmap "
+                    "Size of each object). The part is its own file used by every item that uses it, an override "
+                    "here would only belong to this item")
+            else:
+                row.prop(g, "override_lightmap_size", text="", icon=ICON_DAYTIME, toggle=True)
+            if g.override_lightmap_size and not g.shared_part:
+                # own row: in the header the field squeezed the group name and buttons
+                size_row = box.row(align=True)
+                size_row.separator(factor=2)
+                size_row.prop(g, "lightmap_size", text="Override Lightmap Size")
+
+            if g.shared_part:
+                # own row: next to the group type and buttons the name did not fit at the default sidebar width
+                part_row = box.row(align=True)
+                part_row.alignment = 'LEFT'
+                part_row.separator(factor=2)
+                part_row.operator("view3d.tm_info_tip", text=f"Shared: {g.shared_part}", icon='LINKED', emboss=False).tip = (
+                    f"'{g.shared_part}' is a shared part: its own file in Items/_Shared, referenced by this item "
+                    "instead of embedded. Other items using the same collection / mesh use the same file")
 
             # actions always visible; move into the expanded part if you prefer
             # draw_group_actions(box, col.name, i)

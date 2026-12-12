@@ -18,6 +18,7 @@ class FbxGbxPlanGroupProperties(bpy.types.PropertyGroup):
     group_type: StringProperty()
     original_group_id: StringProperty()
     lod_distances: StringProperty()
+    shared_part: StringProperty()   # set: the group belongs to this shared part (own file), not to the item
     nodes: CollectionProperty(type=FBXPlanNodeProperties)
     show_expanded: BoolProperty(default=False)
     # applied to the mesh configs of the group's nodes on export, the objects stay untouched

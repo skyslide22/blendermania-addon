@@ -216,6 +216,7 @@ class AssetType(str, Enum):
     ImgFile = "ImgFile"
     Bitmap = "Bitmap"
     GameTexture = "GameTexture"   # path inside the game data (custom materials), nothing is shipped
+    Part = "Part"                 # shared part file (Items/_Shared/...), see utils/SharedParts.py
 
 class MaterialConfigType(str, Enum):
     Link = "Link"
@@ -478,6 +479,7 @@ class InstanceCollectionConfig:
     Lights: list[str] = field(default_factory=list)
     ParticleFx: list[str] = field(default_factory=list)
     Instances: list[str] = field(default_factory=list)
+    PartFiles: list[str] = field(default_factory=list)   # asset ids (AssetType.Part): instances reference these files
 
 
 
@@ -688,6 +690,9 @@ class ExportedItem:
     scale:          int  = 1
     target_type:    ItemModel = ItemModel.Prefab
     origin:         tuple = (0.0, 0.0, 0.0)   # world position the export moved to 0,0,0 (item origin)
+    part_files:     "dict[str, list[str]] | None" = None   # shared parts: config collection name -> part files (abs)
+    part_plan:      "object | None" = None                  # shared parts: SharedParts.PartPlan of the item
+    part_work:      "dict | None" = None                    # shared parts: config collection name -> (PartSource, work fbx)
 
 # -----------------------------
 # JSON-ready conversion helpers

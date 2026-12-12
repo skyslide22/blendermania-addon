@@ -62,6 +62,8 @@ try
             return await ConvertFbxToGbx.Execute(payload);
         case ConvertFbxToGbx.PLANNING_COMMAND_NAME:
             return await ConvertFbxToGbx.ExecutePlanning(payload);
+        case ConvertPart.COMMAND_NAME:
+            return await ConvertPart.Execute(payload);
         case ConvertAsset.COMMAND_NAME:
             return await ConvertAsset.Execute(payload);
         case ConvertFxToJson.COMMAND_NAME:

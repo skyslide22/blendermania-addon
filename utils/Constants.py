@@ -19,6 +19,7 @@ DOTNET_COMMANDS = (
     SYNC_MAP                         := "sync-map",
     READ_MAP                         := "read-map",
     READ_ITEM_INFO                   := "read-item-info",
+    CONVERT_PART                     := "convert-part",
 
 )
 

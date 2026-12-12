@@ -61,6 +61,13 @@ class OT_ITEMS_analyze_groups(ProgressTaskMixin, bpy.types.Operator):
                 self._failed.append(item.name)
                 continue
             apply_plan(context.scene, item.name_raw, plan, item.collection)
+            # shared parts are own files: their groups are not in the item plan, plan each part on its own
+            for source, work_fbx in (item.part_work or {}).values():
+                part_plan = plan_shared_part(work_fbx)
+                if part_plan is None:
+                    self._failed.append(f"{item.name}: shared part {source.name}")
+                    continue
+                apply_plan(context.scene, item.name_raw, part_plan, item.collection, shared_part=source)
             self._analyzed += 1
 
         yield 1.0, "Done"
@@ -89,16 +96,46 @@ def _get(d: dict, key: str, default=None):
     return d.get(key, d.get(key[:1].lower() + key[1:], default))
 
 
-def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collection) -> None:
+def plan_shared_part(work_fbx: str) -> dict | None:
+    """plan of a shared part from its work fbx + config (written when the part was built)"""
+    import os, json
+    from ..utils.Dotnet import run_plan_fbx_to_gbx, ItemModel, OptimizationOptions
+    from ..utils.FunctionsV2 import get_global_props
+    if not work_fbx or not os.path.isfile(work_fbx) or not os.path.isfile(work_fbx[:-4] + ".json"):
+        return None
+    res = run_plan_fbx_to_gbx(
+        fbx_path=work_fbx,
+        material_library_path=get_global_props().ST_materialLibPath,
+        item_output_path=work_fbx[:-4] + ".Item.Gbx",   # nothing is written, the planner only needs a path
+        icon_path="",
+        target=ItemModel.Prefab,
+        optimization=OptimizationOptions.PreferNadeoImporterStructure,
+    )
+    if not res.success:
+        return None
+    return json.loads(res.stdout)
+
+
+def _part_node_object(original: str, shared_part) -> str:
+    """nodes of a shared mesh part come from a temporary copy (<name>_Part): show the object it was copied from"""
+    if shared_part is not None and shared_part.kind == "MESH" and bpy.data.objects.get(original) is None:
+        return shared_part.example.name
+    return original
+
+
+def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collection, shared_part=None) -> None:
     # FbxGbxPlanReport { Version, Groups: [ { Key, Type, OriginalGroupId, LodDistances, Nodes: [ { Name, LodIndices } ] } ] }
+    # shared_part: plan of a part the item uses, appended to the item's groups
     plan_prop = getattr(collection, CollectionProp.ANALYZED_FBXGBX_PLAN)
-    plan_prop.groups.clear()
+    if shared_part is None:
+        plan_prop.groups.clear()
 
 
     for group in _get(plan, "Groups", []):
         group_prop = plan_prop.groups.add()
         group_prop.key = _get(group, "Key", "")
         group_prop.group_type = _get(group, "Type", "")
+        group_prop.shared_part = shared_part.name if shared_part is not None else ""
         #group_prop.original_group_id = _get(group, "OriginalGroupId", "")
         lods = _get(group, "LodDistances", [])
         if isinstance(lods, list):
@@ -118,7 +155,7 @@ def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collecti
             node_prop = group_prop.nodes.add()
             node_prop.name = _get(node, "Name", "")
             # nodes created from collection instances only exist in the fbx, OriginalNode is the blender object they come from
-            node_prop.original_node = _get(node, "OriginalNode") or node_prop.name
+            node_prop.original_node = _part_node_object(_get(node, "OriginalNode") or node_prop.name, shared_part)
             node_prop.obj = bpy.data.objects.get(node_prop.original_node)
             lod_distances = _get(node, "LodIndices", [])
             if isinstance(lod_distances, list):
@@ -133,6 +170,22 @@ def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collecti
         # print(f"[plan] {item_name}: group={_get(group, 'Key')} type={_get(group, 'Type')} lods={_get(group, 'LodDistances')} nodes={nodes}")
         # # TODO: map nodes to blender objects/collections and write properties
 
+
+
+class OT_ITEMS_info_tip(bpy.types.Operator):
+    """a label with a tooltip (plain labels have none): draw it with emboss=False, the click does nothing"""
+    bl_idname = "view3d.tm_info_tip"
+    bl_label = "Info"
+    bl_options = {"INTERNAL"}
+
+    tip: StringProperty()
+
+    @classmethod
+    def description(cls, context, properties):
+        return properties.tip
+
+    def execute(self, context):
+        return {"CANCELLED"}
 
 
 class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):

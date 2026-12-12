@@ -65,6 +65,8 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg.Meshes = _get_mesh_configs(all_objs, collection, variants)
     cfg.Instances = _get_instance_configs(item.objects, variants)
     cfg.InstanceCollections = _get_instance_collection_configs(item.objects)
+    if item.part_plan is not None:
+        _apply_shared_parts(cfg, item.part_plan, item.part_files, variants, assets)
     cfg.MovingGroups = _get_moving_group_configs(collection, get_instanced_collections(item.objects), all_objs)
     _apply_plan_lightmap_overrides(cfg.Meshes, collection)
     cfg.ScaleOptions = _get_scale_config(collection)
@@ -163,7 +165,7 @@ def _apply_plan_lightmap_overrides(meshes: list[MeshConfig], collection: bpy.typ
         return
     by_name = {m.Name: m for m in meshes}
     for group in plan.groups:
-        if not group.override_lightmap_size:
+        if not group.override_lightmap_size or group.shared_part:   # parts are own files, see the part's objects
             continue
         for node in group.nodes:
             mesh = by_name.get(node.original_node or node.name)
@@ -234,6 +236,41 @@ def _get_instance_collection_configs(objs) -> list[InstanceCollectionConfig]:
         )
         for col in get_instanced_collections(objs)
     ]
+
+def _apply_shared_parts(cfg: ItemConfig, plan, part_files: dict | None, variants: VariantResolver,
+                        assets: dict[str, AssetConfig]) -> None:
+    """shared parts (utils/SharedParts.py): every part placement is an instance of a collection config listing the
+    part files; the converter references them instead of building geometry. Shared mesh objects are exported as empties
+    (their mesh configs go), collections without own content are not placed at all."""
+    replaced = plan.replaced_meshes
+    cfg.Meshes = [m for m in cfg.Meshes if m.Name not in replaced]
+    # every instanced collection is a part: only the placements are instances (the instancing empties inside the
+    # collections are not in the item fbx, their content is placed by the plan)
+    placed = {p.node for p in plan.placements}
+    cfg.Instances = [i for i in cfg.Instances if i.Name in placed]
+    cfg.InstanceCollections = [c for c in cfg.InstanceCollections if c.Name not in plan.hidden_collections]
+    for c in cfg.InstanceCollections:
+        c.Instances = []
+    known = {i.Name: i for i in cfg.Instances}
+    for p in plan.placements:
+        if p.node in known:
+            known[p.node].Collection = p.config_name   # lod variants of a collection are their own parts
+            continue
+        moving_group = get_object_moving_group(p.owner)
+        cfg.Instances.append(InstanceConfig(Name=p.node, Collection=p.config_name,
+                                            MovingGroup=moving_group.name if moving_group else None,
+                                            Variant=variants.of_object(p.owner)))
+    by_name = {c.Name: c for c in cfg.InstanceCollections}
+    for name in dict.fromkeys(p.config_name for p in plan.placements):
+        icc = by_name.get(name)
+        if icc is None:
+            icc = by_name[name] = InstanceCollectionConfig(Name=name)
+            cfg.InstanceCollections.append(icc)
+        icc.PartFiles = []
+        for i, path in enumerate((part_files or {}).get(name, [])):
+            asset_id = f"SharedPart:{name}:{i}"
+            assets[asset_id] = AssetConfig(Id=asset_id, Path=path.replace("/", "\\"), Type=AssetType.Part)
+            icc.PartFiles.append(asset_id)
 
 def _get_instanced_objects_with_world(objs) -> list[tuple[bpy.types.Object, Matrix]]:
     """

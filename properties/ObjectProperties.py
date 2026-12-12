@@ -1,6 +1,6 @@
 import bpy
 from bpy.props import *
-from .Functions import has_infix, has_prefix, toggle_infix, toggleNameSpecialPrefix
+from .Functions import has_infix, has_prefix, set_infix, set_name_prefix
 from .PropertyFunctions import enum_items, subscribe_to_msgbus
 from .PropertyIdentifiers import ObjectProp
 from ..utils.Constants import *
@@ -82,54 +82,54 @@ def unregister_object_properties():
 # automatic renames on property change
 def _update_tm_ignore(self, context):
     if _syncing: return
-    toggleNameSpecialPrefix(self, SPECIAL_NAME_PREFIX_IGNORE)
+    set_name_prefix(self, SPECIAL_NAME_PREFIX_IGNORE, getattr(self, ObjectProp.IGNORE))
 
 def _update_tm_socket(self, context):
     if _syncing: return
-    toggleNameSpecialPrefix(self, SPECIAL_NAME_PREFIX_SOCKET)
+    set_name_prefix(self, SPECIAL_NAME_PREFIX_SOCKET, getattr(self, ObjectProp.SOCKET))
 
 def _update_tm_origin(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_ORIGIN)
+    set_infix(self, SPECIAL_NAME_INFIX_ORIGIN, getattr(self, ObjectProp.ORIGIN))
 
 def _update_tm_no_merge(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_NOMERGE)
+    set_infix(self, SPECIAL_NAME_INFIX_NOMERGE, getattr(self, ObjectProp.NO_MERGE))
 
 def _update_tm_particle_fx(self, context):
     if not _syncing:
-        toggle_infix(self, SPECIAL_NAME_INFIX_PARTICLEFX)
+        set_infix(self, SPECIAL_NAME_INFIX_PARTICLEFX, getattr(self, ObjectProp.PARTICLE_FX))
     if getattr(self, ObjectProp.PARTICLE_FX):
         from ..FX import api as fx_api
         fx_api.init_fx(self)
 
 def _update_tm_pivot(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_PIVOT)
+    set_infix(self, SPECIAL_NAME_INFIX_PIVOT, getattr(self, ObjectProp.PIVOT))
 
 def _update_tm_magnet(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_MAGNET)
+    set_infix(self, SPECIAL_NAME_INFIX_MAGNET, getattr(self, ObjectProp.MAGNET))
 
 def _update_tm_trigger_effect(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_TRIGGEREFFECT)
+    set_infix(self, SPECIAL_NAME_INFIX_TRIGGEREFFECT, getattr(self, ObjectProp.TRIGGER_EFFECT))
 
 def _update_tm_trigger_waypoint(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_TRIGGERWAYPOINT)
+    set_infix(self, SPECIAL_NAME_INFIX_TRIGGERWAYPOINT, getattr(self, ObjectProp.TRIGGER_WAYPOINT))
 
 def _update_tm_invisible(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_NOTVISIBLE)
+    set_infix(self, SPECIAL_NAME_INFIX_NOTVISIBLE, getattr(self, ObjectProp.INVISIBLE))
 
 def _update_tm_non_collidable(self, context):
     if _syncing: return
-    toggle_infix(self, SPECIAL_NAME_INFIX_NOTCOLLIDABLE)
+    set_infix(self, SPECIAL_NAME_INFIX_NOTCOLLIDABLE, getattr(self, ObjectProp.NON_COLLIDABLE))
 
 def _update_tm_icon_only(self, context):
     if _syncing: return
-    toggleNameSpecialPrefix(self, SPECIAL_NAME_PREFIX_ICON_ONLY)
+    set_name_prefix(self, SPECIAL_NAME_PREFIX_ICON_ONLY, getattr(self, ObjectProp.ICON_ONLY))
 
 
 

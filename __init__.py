@@ -341,6 +341,7 @@ classes = (
 
 
     OT_ITEMS_analyze_groups,
+    OT_ITEMS_info_tip,
     OT_ITEMS_analyze_uv_overlaps,
     TM_OT_select_all_uvs,
     #anim

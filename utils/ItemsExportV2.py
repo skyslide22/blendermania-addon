@@ -18,6 +18,7 @@ from .ObjectAnimation import get_animated_objects, muted_transform_animation, sh
 from .ItemsIconV2 import generate_collection_icon, get_icon_path_from_fbx_path, generate_objects_icon
 from .ItemsUVs import generate_base_material_cube_projection, generate_lightmap
 from ..utils.CustomImporter import is_collection_exportable, start_batch_convert, get_convert_items_failed_props
+from . import SharedParts
 import queue
 import json
 import math
@@ -124,6 +125,8 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
 
 
     deselect_all_objects()
+
+    shared_parts = SharedParts.ExportSession()
 
     for coll in colls:
         if not is_collection_exportable(coll):
@@ -260,6 +263,9 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
         if animated:
             show_animated_objects_popup(coll.name, animated)
 
+        part_plan = SharedParts.plan_item(item_to_export)
+        item_to_export.part_plan = part_plan
+
         with muted_transform_animation(animated):
             # move collection to 0,0,0
             offset = _move_collection_to(objs)
@@ -267,8 +273,9 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
 
             scaled_items: list[ExportedItem] = []
             try:
-                # export .fbx
-                _export_item_FBX(item_to_export)
+                # export .fbx (shared part instances as plain empties: the parts are their own files)
+                with SharedParts.item_fbx_view(item_to_export, part_plan):
+                    _export_item_FBX(item_to_export)
 
                 # generate icon
                 if not plan_only:
@@ -297,7 +304,27 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
             ))
             continue
 
+        if part_plan is not None:
+            part_error = None
+            for scaled in scaled_items:
+                try:
+                    part_error = SharedParts.build_item_parts(scaled, part_plan, shared_parts)
+                except (OSError, RuntimeError, ValueError) as e:
+                    part_error = f"shared parts: {e}"
+                if part_error:
+                    break
+            if part_error:
+                deselect_all_objects()
+                show_report_popup("Shared part failed", (
+                    f"<{coll.name}> skipped: {part_error.splitlines()[0]}",
+                    *(f"  {line}" for line in part_error.splitlines()[1:8]),
+                ), icon="ERROR")
+                continue
+
         items_to_export += scaled_items
+
+    if shared_warnings := shared_parts.finish():
+        show_report_popup("Shared parts", tuple(f"  - {w}" for w in shared_warnings))
 
     for obj in current_selection:
         try: select_obj(obj)

@@ -434,7 +434,7 @@ class TM_OT_Items_EditGroupLightmap(Operator):
 class TM_OT_Items_ShowGroupLightmap(Operator):
     bl_idname = "view3d.tm_showgrouplightmap"
     bl_options = {"UNDO"}
-    bl_description = "Select only the nodes of this planned groupslightmap uv map"
+    bl_description = "Show the lightmap uv map of this group: selects only its nodes"
     bl_label = "Show group lightmap"
 
     group_index: bpy.props.IntProperty()
