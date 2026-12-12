@@ -123,12 +123,35 @@ def _part_node_object(original: str, shared_part) -> str:
     return original
 
 
+def _split_dupli_name(name: str) -> tuple[str, str] | None:
+    """fbx node of a collection instance: '<instance>|<object>|Dupli|<id>' -> (instance, object), else None.
+    Nested instances are flattened by the fbx exporter: <instance> is always the empty in the item."""
+    parts = name.split("|")
+    if len(parts) >= 3 and parts[2] == "Dupli":
+        return parts[0], parts[1]
+    return None
+
+
+def _item_object_lookup(collection: bpy.types.Collection) -> dict[str, bpy.types.Object]:
+    """name -> object for the item's objects and the objects inside collections it instances (nested included).
+    Preferred over bpy.data.objects.get: names repeat across libraries (linked collections, phase copies)."""
+    from ..utils.FunctionsV2 import get_instanced_collections
+    objs = list(collection.all_objects)
+    lookup = {o.name: o for o in objs}
+    for col in get_instanced_collections(objs):
+        for o in col.all_objects:
+            lookup.setdefault(o.name, o)
+    return lookup
+
+
 def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collection, shared_part=None) -> None:
     # FbxGbxPlanReport { Version, Groups: [ { Key, Type, OriginalGroupId, LodDistances, Nodes: [ { Name, LodIndices } ] } ] }
     # shared_part: plan of a part the item uses, appended to the item's groups
+    from ..utils.FunctionsV2 import is_collection_instance
     plan_prop = getattr(collection, CollectionProp.ANALYZED_FBXGBX_PLAN)
     if shared_part is None:
         plan_prop.groups.clear()
+    lookup = _item_object_lookup(collection)
 
 
     for group in _get(plan, "Groups", []):
@@ -154,9 +177,15 @@ def apply_plan(scene, item_name: str, plan: dict, collection: bpy.types.Collecti
         for node in _get(group, "Nodes", []):
             node_prop = group_prop.nodes.add()
             node_prop.name = _get(node, "Name", "")
-            # nodes created from collection instances only exist in the fbx, OriginalNode is the blender object they come from
-            node_prop.original_node = _part_node_object(_get(node, "OriginalNode") or node_prop.name, shared_part)
-            node_prop.obj = bpy.data.objects.get(node_prop.original_node)
+            # nodes created from collection instances only exist in the fbx, OriginalNode is the blender object they
+            # come from (planners without OriginalNode: the object name is part of the fbx dupli name)
+            dupli = _split_dupli_name(node_prop.name)
+            original = _get(node, "OriginalNode") or (dupli[1] if dupli else node_prop.name)
+            node_prop.original_node = _part_node_object(original, shared_part)
+            node_prop.obj = lookup.get(node_prop.original_node) or bpy.data.objects.get(node_prop.original_node)
+            instance = (lookup.get(dupli[0]) or bpy.data.objects.get(dupli[0])) if dupli else None
+            node_prop.instance_obj = instance if instance is not None and is_collection_instance(instance) else None
+            node_prop.uv_shared_count = 0
             lod_distances = _get(node, "LodIndices", [])
             if isinstance(lod_distances, list):
                 node_prop.lod_indices = ", ".join(str(d) for d in lod_distances)
@@ -222,6 +251,7 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
 
         # per-run accumulators
         self._skipped = []
+        self._shared = []
         self._last_overlaps = None
         self._checked = 0
         self._with_overlap = 0
@@ -246,11 +276,14 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
                 continue
             group_prop = plan_prop.groups[gi]
 
-            # instanced nodes of the same group can share one source object
-            objs = list({
-                node.obj.name: node.obj for node in group_prop.nodes
-                if node.obj is not None and node.obj.type == 'MESH'
-            }.values())
+            # nodes of collection instances point to the object inside the instanced collection: each object is
+            # checked once, an object used by several nodes of one group (instanced more than once into the same
+            # lightmap group) has the same lightmap uvs in every copy, a full overlap of its own
+            uses: dict[str, list] = {}   # object name -> [object, number of nodes]
+            for node in group_prop.nodes:
+                if node.obj is not None and node.obj.type == 'MESH':
+                    uses.setdefault(node.obj.name, [node.obj, 0])[1] += 1
+            objs = [o for o, _ in uses.values()]
 
             overlaps, skipped = yield from sub_progress(
                 find_uv_overlaps_steps(objs, layer_name=UV_LAYER_NAME_LIGHTMAP),
@@ -258,27 +291,42 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
                 prefix=f"Group {gi + 1}/{total}: ",
             )
             self._skipped.extend(skipped)
-            overlap_count = len(overlaps)
+
+            shared = {name: (o, count) for name, (o, count) in uses.items() if count > 1 and name not in skipped}
+            shared_faces = sum(len(o.data.polygons) * (count - 1) for o, count in shared.values())
+            overlap_count = len(overlaps) + shared_faces
 
             group_prop.has_uv_overlap = overlap_count > 0
             group_prop.num_uv_overlap_faces = overlap_count
+            group_prop.uv_shared_sources = ", ".join(f"{name} x{count}" for name, (_, count) in shared.items())
+            for name, (_, count) in shared.items():
+                self._shared.append(f"Group {gi + 1}: <{name}> is instanced {count} times in the same lightmap group "
+                                    "(the copies share its lightmap uvs)")
 
             overlapping_objects = {
                 obj_name
                 for overlap in overlaps
                 for obj_name, face_idx in overlap
-            }
+            } | set(shared)
             for node in group_prop.nodes:
                 node.has_uv_overlap = (
                     node.obj is not None and node.obj.name in overlapping_objects
                 )
+                node.uv_shared_count = shared[node.obj.name][1] if node.obj is not None and node.obj.name in shared else 0
 
             self._checked += 1
             if overlap_count > 0:
                 self._with_overlap += 1
                 self._total_faces += overlap_count
                 if self.group_index >= 0:
-                    self._last_overlaps = overlaps   # selection happens at the end
+                    # selection happens at the end: faces of overlap pairs + all faces of shared objects
+                    face_map = {}
+                    for (obj_a, face_a), (obj_b, face_b) in overlaps:
+                        face_map.setdefault(obj_a, set()).add(face_a)
+                        face_map.setdefault(obj_b, set()).add(face_b)
+                    for name, (o, _) in shared.items():
+                        face_map.setdefault(name, set()).update(range(len(o.data.polygons)))
+                    self._last_overlaps = face_map
 
         yield 1.0, "Done"
 
@@ -287,6 +335,8 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
         if self._skipped:
             names = sorted(set(self._skipped))
             show_report_popup("UV check", [f"No UVs on: {', '.join(names)}"], "ERROR")
+        if self._shared:
+            show_report_popup("Shared lightmap UVs", self._shared, "ERROR")
 
         if self._last_overlaps:
             self.select_overlapping_faces(context, self._last_overlaps)
@@ -300,13 +350,8 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
                 f"({self._total_faces} faces)",
             )
 
-    # ---------- unchanged from your version ----------
-    def select_overlapping_faces(self, context, overlaps):
-        face_map = {}
-        for (obj_a, face_a), (obj_b, face_b) in overlaps:
-            face_map.setdefault(obj_a, set()).add(face_a)
-            face_map.setdefault(obj_b, set()).add(face_b)
-
+    def select_overlapping_faces(self, context, face_map):
+        """face_map: object name -> face indices to select"""
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
 
@@ -316,6 +361,9 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
         for obj_name, indices in face_map.items():
             obj = bpy.data.objects.get(obj_name)
             if not obj or obj.type != 'MESH':
+                continue
+            # objects of instanced collections often live in an excluded collection: not selectable
+            if obj.name not in context.view_layer.objects or not obj.visible_get():
                 continue
             obj.select_set(True)
             selected_objects.append(obj)
@@ -346,13 +394,19 @@ class TM_OT_select_all_uvs(bpy.types.Operator):
         if target is None or target.type != 'MESH':
             self.report({'ERROR'}, "Node is not a mesh")
             return {'CANCELLED'}
+        if target.name not in context.view_layer.objects or not target.visible_get():
+            # e.g. the object of a collection instance, its collection excluded from the view layer
+            self.report({'WARNING'}, f"<{target.name}> is hidden or not in the view layer: "
+                                     "enable its collection to edit its lightmap uvs")
+            return {'CANCELLED'}
 
         # objects in the edit session: target + the ones that should stay visible
         names = [n.strip() for n in self.keep_visible.split(",") if n.strip()]
         objs = [target]
         for n in names:
             o = bpy.data.objects.get(n)
-            if o is not None and o.type == 'MESH' and o not in objs and o.visible_get():
+            if (o is not None and o.type == 'MESH' and o not in objs and o.name in context.view_layer.objects
+                    and o.visible_get()):
                 objs.append(o)
 
         # 1) leave whatever mode we are in, so selection can change cleanly
