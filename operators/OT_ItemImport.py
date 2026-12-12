@@ -58,13 +58,15 @@ class TM_OT_ImportItemFiles(Operator):
                 output_dir=props.output_dir,
             ),
         )
+        from ..utils.MaterialAssetsLibrary import library_batch
         session = ImportSession(options)
         wm = context.window_manager
         wm.progress_begin(0, len(paths))
         try:
-            for i, path in enumerate(paths):
-                session.import_file(path)
-                wm.progress_update(i + 1)
+            with library_batch():          # library materials appended once for all files
+                for i, path in enumerate(paths):
+                    session.import_file(path)
+                    wm.progress_update(i + 1)
         finally:
             wm.progress_end()
 

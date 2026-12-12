@@ -97,8 +97,8 @@ def _existing_identities(ctx) -> list:
         placeholders = set(ctx.placeholder_materials.values())
         cache = []
         for mat in bpy.data.materials:
-            if mat in placeholders or mat.is_grease_pencil:
-                continue
+            if mat in placeholders or mat.is_grease_pencil or "tm_library_template" in mat:
+                continue   # library_batch templates are removed when the batch ends
             props = getattr(mat, "tm_asset_properties", None)
             if props is not None and props.is_asset and props.asset_type in ("IMAGE", "BITMAP"):
                 continue   # texture assets, not surface materials

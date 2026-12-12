@@ -8,7 +8,8 @@ Sources:
 - ITEM_FILE   *.Item.Gbx in the Items folder that no blend item exports: placed as a placeholder proxy (proxies.py)
 - (VANILLA    later: game items, also as proxies)
 
-Cache: Items/_BlenderAssets/MapItemCache/ (blends/*.json indexes, items.json item file info, icons/*.webp)
+Cache: Items/_BlenderAssets/MapItemCache/ (blends/*.json indexes, items.json item file info, icons/*.webp,
+maps/<map>/Items/... embedded files of imported maps)
 """
 from __future__ import annotations
 
@@ -72,6 +73,17 @@ def cache_root() -> str | None:
     if not items or not os.path.isdir(items):
         return None
     return fix_slash(items + CACHE_FOLDER + "/")
+
+
+def map_embed_cache(map_path: str) -> str | None:
+    """folder (relative to Items, trailing slash) the map importer extracts the embedded files of a map to, one per
+    map file; the files keep their zip paths below it (Items/...)"""
+    if cache_root() is None:
+        return None
+    stem = os.path.basename(map_path)
+    stem = stem[:-len(".Map.Gbx")] if stem.lower().endswith(".map.gbx") else os.path.splitext(stem)[0]
+    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in stem).strip()[:40] or "map"
+    return f"{CACHE_FOLDER}/maps/{safe}_{_hash(_norm(map_path))}/"
 
 
 def _norm(path: str) -> str:

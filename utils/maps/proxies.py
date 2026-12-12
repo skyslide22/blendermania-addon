@@ -3,6 +3,8 @@
 A proxy is a collection in "Map Proxies" (flagged ignore, excluded from the view layer, never exported) holding a placeholder
 model; collection instances of it are placements like any other. The proxy carries the item path in the same
 property an exported item collection does (tm_item_gbx_path, origin 0,0,0), so the map export needs no special case.
+An item that exists only embedded in a map is read from its extracted copy (tm_map_proxy_source, map importer); its
+tm_item_gbx_path stays the path in the map.
 
 Placeholder models come from PLACEHOLDER_STYLES (only a box sized to the item bounds for now).
 """
@@ -75,8 +77,10 @@ def find_proxy(gbx_path: str) -> bpy.types.Collection | None:
     return None
 
 
-def ensure_proxy(scene: bpy.types.Scene, kind: str, gbx_path: str, info: dict | None) -> bpy.types.Collection:
-    """proxy collection of an item (created or rebuilt with the current item info)"""
+def ensure_proxy(scene: bpy.types.Scene, kind: str, gbx_path: str, info: dict | None,
+                 source: str | None = None) -> bpy.types.Collection:
+    """proxy collection of an item (created or rebuilt with the current item info).
+    source: file to read the item from (rel. to Items) when not gbx_path ("" = gbx_path, None = keep)"""
     col = find_proxy(gbx_path)
     root = proxy_root(scene)
     if col is None:
@@ -86,19 +90,26 @@ def ensure_proxy(scene: bpy.types.Scene, kind: str, gbx_path: str, info: dict | 
         root.children.link(col)
     setattr(col, CollectionProp.MAP_PROXY, kind)
     setattr(col, CollectionProp.ITEM_GBX_PATH, gbx_path)
+    if source is not None:
+        setattr(col, CollectionProp.MAP_PROXY_SOURCE, source)
     setattr(col, CollectionProp.ITEM_ORIGIN, (0.0, 0.0, 0.0))
     col.instance_offset = (0.0, 0.0, 0.0)
     build_placeholder(col, info or {})
     return col
 
 
+def proxy_source(col: bpy.types.Collection) -> str:
+    """Item.Gbx (rel. to Items) a proxy reads its info and real mesh from: the extracted copy of an item only embedded
+    in a map, else its item path"""
+    return getattr(col, CollectionProp.MAP_PROXY_SOURCE, "") or getattr(col, CollectionProp.ITEM_GBX_PATH, "")
+
+
 def proxy_info(col: bpy.types.Collection) -> dict:
     """item info a proxy is built from (cached read-item-info for item files, the name for vanilla items)"""
     from .sources import load_item_info
-    path = getattr(col, CollectionProp.ITEM_GBX_PATH, "")
     if proxy_kind(col) == PROXY_VANILLA:
-        return {"Name": path}
-    return load_item_info().get(path.lower(), {})
+        return {"Name": getattr(col, CollectionProp.ITEM_GBX_PATH, "")}
+    return load_item_info().get(proxy_source(col).lower(), {})
 
 
 def auto_style(info: dict) -> str:
@@ -255,6 +266,32 @@ def real_mesh_collection(col: bpy.types.Collection) -> bpy.types.Collection | No
     return next((c for c in col.children if getattr(c, CollectionProp.MAP_ROLE, "") == ROLE_REAL_MESH), None)
 
 
+_real_mesh_session = None     # ImportSession shared by the real meshes of one action (real_mesh_batch)
+
+
+class real_mesh_batch:
+    """with real_mesh_batch(): ... - real meshes imported inside share one ImportSession (materials created once,
+    library materials appended once)"""
+
+    def __enter__(self):
+        global _real_mesh_session
+        from ...importer.session import ImportSession
+        from ..MaterialAssetsLibrary import library_batch
+        self.outer = _real_mesh_session
+        self.library = library_batch()
+        self.library.__enter__()
+        if self.outer is None:
+            _real_mesh_session = ImportSession()
+        return _real_mesh_session
+
+    def __exit__(self, *exc):
+        global _real_mesh_session
+        if self.outer is None:
+            _real_mesh_session = None
+        self.library.__exit__(*exc)
+        return False
+
+
 def set_real_mesh(col: bpy.types.Collection, show: bool) -> list[str]:
     """show the imported item (importer, Item.Gbx -> Blender) instead of the placeholder; imported once, kept"""
     from ..Functions import get_game_doc_path_items
@@ -263,7 +300,7 @@ def set_real_mesh(col: bpy.types.Collection, show: bool) -> list[str]:
     if show and real is None:
         if proxy_kind(col) != PROXY_ITEM_FILE:
             return ["Real meshes are only available for item files"]
-        path = get_game_doc_path_items() + getattr(col, CollectionProp.ITEM_GBX_PATH, "")
+        path = get_game_doc_path_items() + proxy_source(col)
         if not os.path.isfile(path):
             return [f"{path} not found"]
         real, warnings = _import_real_mesh(col, path)
@@ -278,7 +315,6 @@ def set_real_mesh(col: bpy.types.Collection, show: bool) -> list[str]:
 
 
 def _import_real_mesh(col: bpy.types.Collection, path: str):
-    from ...importer.session import ImportOptions, ImportSession
     scene = bpy.context.scene
     root = proxy_root(scene)
     layer = bpy.context.view_layer.layer_collection.children.get(root.name)
@@ -286,7 +322,9 @@ def _import_real_mesh(col: bpy.types.Collection, path: str):
     if layer is not None:
         layer.exclude = False                         # the glTF import needs a visible target
     try:
-        result = ImportSession(ImportOptions(parent_collection=col)).import_file(path)
+        with real_mesh_batch() as session:
+            session.options.parent_collection = col
+            result = session.import_file(path)
     finally:
         if layer is not None:
             layer.exclude = was_excluded
