@@ -39,6 +39,7 @@ AUTHOR_VANILLA = "Nadeo"
 BACKUP_DIR = ".blendermania_backups"
 BACKUPS_KEPT = 5
 SCALE_EPSILON = 1e-4
+EMBEDITEMS_URL = "https://github.com/AchimBunke/EmbedItems"
 
 
 @dataclass
@@ -48,6 +49,7 @@ class MapExportResult:
     warnings: list[str] = field(default_factory=list)
     report: dict = field(default_factory=dict)
     output_path: str = ""
+    needs_embeditems: dict[str, list[str]] = field(default_factory=dict)   # item (Items-relative) -> reasons
 
     def summary(self) -> str:
         r = self.report
@@ -142,6 +144,7 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     result.output_path = output
     result.success = True
     settings.last_report = result.summary()
+    settings.last_embeditems = "|".join(os.path.basename(i) for i in result.needs_embeditems)
     return result
 
 
@@ -368,6 +371,14 @@ def _build_embed_list(map_col, content: MapContent, one_time: dict[str, _OneTime
         files += collect_referenced_files([item_path])
         if cfg:
             files += list(custom_material_texture_sizes(cfg, item_path, {}).keys())
+        outside, missing = _check_item_refs(item_path, items_dir)
+        if outside:
+            result.needs_embeditems[_items_rel(item_path, items_dir)] = outside
+        if missing:
+            more = f" (+{len(missing) - 1} more)" if len(missing) > 1 else ""
+            result.warnings.append(f"{_items_rel(item_path, items_dir)}: {len(missing)} file(s) it uses are not on "
+                                   f"disk, not embedded (missing textures show black): {missing[0]}{more}")
+    _warn_needs_embeditems(result)
 
     embed, seen = [], set()
     for path in files:
@@ -385,6 +396,59 @@ def _build_embed_list(map_col, content: MapContent, one_time: dict[str, _OneTime
         seen.add(name.lower())
         embed.append({"Path": real, "Name": name})
     return embed
+
+
+def _items_rel(path: str, items_dir: str) -> str:
+    real, items = os.path.realpath(path), os.path.realpath(items_dir)
+    try:
+        rel = os.path.relpath(real, items)
+    except ValueError:
+        return fix_slash(real)
+    return fix_slash(real) if rel.startswith("..") else fix_slash(rel)
+
+
+def _check_item_refs(item_path: str, items_dir: str) -> tuple[list[str], list[str]]:
+    """(references outside the referencing file's own folder, references to missing files in the Items folder) of the
+    item and everything it uses, recursively.
+    The game only loads an embedded file's dependencies from below that file's folder in the map, and the map export
+    copies files unchanged at their own path: a reference above it finds nothing in game for players without the file
+    (shared parts in Items/_Shared, textures/materials of a library folder, ...). EmbedItems moves and rewrites them."""
+    from ..EmbedSize import read_gbx_references
+    items_real = os.path.normcase(os.path.realpath(items_dir)).rstrip("\\/") + os.sep
+    outside: list[str] = []
+    missing: list[str] = []
+    seen = {os.path.normcase(os.path.realpath(item_path))}
+    stack = [os.path.realpath(item_path)]
+    while stack:
+        current = stack.pop()
+        if not current.lower().endswith(".gbx"):
+            continue
+        folder = os.path.normcase(os.path.dirname(current)) + os.sep
+        for ref in read_gbx_references(current):
+            ref = os.path.realpath(ref)
+            key = os.path.normcase(ref)
+            line = f"{os.path.basename(current)} uses Items/{_items_rel(ref, items_dir)}"
+            if not os.path.isfile(ref):
+                if key.startswith(items_real) and line not in missing:
+                    missing.append(line)
+                continue
+            if not key.startswith(folder):
+                outside.append(line)
+            if key not in seen:
+                seen.add(key)
+                stack.append(ref)
+    return outside, missing
+
+
+def _warn_needs_embeditems(result: MapExportResult) -> None:
+    items = result.needs_embeditems
+    if not items:
+        return
+    result.warnings.append(f"{len(items)} item(s) use files outside their own folder, which the game doesn't load "
+                           f"from a map: embed the exported map with EmbedItems ({EMBEDITEMS_URL})")
+    for item, reasons in list(items.items())[:8]:
+        more = f" (+{len(reasons) - 2} more)" if len(reasons) > 2 else ""
+        result.warnings.append(f"  {item}: {'; '.join(reasons[:2])}{more}")
 
 
 # -----------------------------

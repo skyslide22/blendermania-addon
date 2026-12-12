@@ -124,6 +124,12 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         subtype="TRANSLATION",
     )
     last_report: StringProperty(name="Last Export", default="")
+    last_embeditems: StringProperty(
+        name="Needs EmbedItems",
+        description="Items of the last export whose files the map export can't embed so that they load in game "
+                    "(file names, separated by '|')",
+        default="",
+    )
     show_stadium: BoolProperty(
         name="Stadium Mock-up",
         description="Show a rough model of the Stadium (48 x 48 block ground with its grid, stands) around the map. "
