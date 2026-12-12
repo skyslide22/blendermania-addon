@@ -56,6 +56,7 @@ class CollectionProp(StrEnum):
     MAP_ROLE = "tm_map_role"            # helper collections of a map: REFERENCE, BLOCKS, MEDIATRACKER, CLIP, REAL_MESH
     MAP_CLIP = "tm_map_clip"            # MediaTracker clip name of a CLIP collection (trigger cells)
     MAP_PROXY = "tm_map_proxy"          # placeholder proxy of an item without collection (utils/maps/proxies.py): source kind
+    MAP_PROXY_SOURCE = "tm_map_proxy_source"  # file a proxy is read from (rel. to Items) when not its tm_item_gbx_path: embedded only, extracted from the map
     
     LODS = "tm_lods"
     SELECTED_LODS = "tm_selected_lods"

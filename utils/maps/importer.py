@@ -8,7 +8,9 @@
   REFERENCE  locked, in a "Map Reference" collection flagged ignore: shown, never exported, the game item stays
   SKIP       not imported
 - models: an item collection of this file or of another .blend (index) with the same Item.Gbx path -> instance;
-  else an Item.Gbx in Items -> placeholder proxy; game items -> vanilla proxy (default box until vanilla support)
+  else an Item.Gbx in Items -> placeholder proxy; an item only embedded in the map -> placeholder proxy read from its
+  extracted copy (read-map extracts the embedded files with their shared parts to sources.map_embed_cache), placed by
+  its path in the map; game items -> vanilla proxy (default box until vanilla support)
 - each placement keeps the exact map values (src_*): unmoved, the export writes them back bit for bit (pivot too)
 """
 from __future__ import annotations
@@ -27,7 +29,7 @@ from ..Functions import fix_slash, get_game_doc_path_items
 from .params import params_from_payload
 from .placing import item_origin_offset as _origin_of, linked_collection, new_placement
 from .proxies import PROXY_ITEM_FILE, PROXY_VANILLA, ensure_proxy
-from .sources import blend_sources, ensure_item_info, this_file_item_collections
+from .sources import blend_sources, ensure_item_info, map_embed_cache, this_file_item_collections
 from .transforms import pivot_origin, placement_to_matrix
 
 GAME_ITEMS_OWN = "OWN"
@@ -85,10 +87,14 @@ def clean_map_name(name: str) -> str:
 class ModelResolver:
     """map item model id -> collection to instance (cached per id)"""
 
-    def __init__(self, scene: bpy.types.Scene, embedded: list[str]):
+    def __init__(self, scene: bpy.types.Scene, embedded: list[str], extracted: list[str] | None = None,
+                 extract_rel: str = ""):
         self.scene = scene
         self.items_dir = get_game_doc_path_items()
         self.embedded = {e.lower() for e in embedded}
+        # zip path (lower) -> extracted copy relative to Items
+        self.extracted = {e.lower(): extract_rel + fix_slash(e) for e in (extracted or ())
+                          if extract_rel and os.path.isfile(self.items_dir + extract_rel + fix_slash(e))}
         self.cache: dict[str, bpy.types.Collection] = {}
         self.warnings: list[str] = []
         self.own = {getattr(c, CollectionProp.ITEM_GBX_PATH, "").lower(): c
@@ -106,13 +112,21 @@ class ModelResolver:
             found.append(rel[6:])
         return found
 
+    def _on_disk(self, model_id: str) -> str | None:
+        return next((r for r in self._candidates(model_id) if os.path.isfile(self.items_dir + r)), None)
+
+    def _extracted_copy(self, model_id: str) -> str | None:
+        """extracted copy (rel. to Items) of an item that is embedded in the map"""
+        return next((self.extracted[f"items/{r.lower()}"] for r in self._candidates(model_id)
+                     if f"items/{r.lower()}" in self.extracted), None)
+
     def item_files(self, models: list[dict]) -> list[str]:
-        """Item.Gbx files on disk the proxies of these models need (read in one batch)"""
+        """Item.Gbx files (on disk, else extracted from the map) the proxies of these models need (read in one batch)"""
         files = []
         for m in models:
             if self.is_vanilla(m) or self._blend_match(m["Id"]) is not None:
                 continue
-            rel = next((r for r in self._candidates(m["Id"]) if os.path.isfile(self.items_dir + r)), None)
+            rel = self._on_disk(m["Id"]) or self._extracted_copy(m["Id"])
             if rel:
                 files.append(rel)
         return files
@@ -141,23 +155,26 @@ class ModelResolver:
                 if col is None:
                     self.warnings.append(f"{match.collection_name} not found in {match.blend_path}, placeholder used")
             if col is None:
-                cands = self._candidates(model["Id"])
-                rel = next((r for r in cands if os.path.isfile(self.items_dir + r)), None)
+                rel, source = self._on_disk(model["Id"]), ""
                 if rel is None:
-                    rel = cands[0]
-                    where = "only embedded in the map" if f"items/{rel.lower()}" in self.embedded else "not found"
-                    self.warnings.append(f"Items/{rel}: {where}, placeholder used (the export places it by path)")
-                col = ensure_proxy(self.scene, PROXY_ITEM_FILE, rel, info.get(rel.lower()))
+                    rel = self._candidates(model["Id"])[0]
+                    source = self._extracted_copy(model["Id"]) or ""
+                    if not source:
+                        where = ("only embedded in the map, not extracted" if f"items/{rel.lower()}" in self.embedded
+                                 else "not found")
+                        self.warnings.append(f"Items/{rel}: {where}, placeholder used (the export places it by path)")
+                col = ensure_proxy(self.scene, PROXY_ITEM_FILE, rel, info.get((source or rel).lower()), source)
         self.cache[key] = col
         return col
 
 
 # ---------------------------------------------------------------- import
 
-def read_map(map_path: str, blocks: bool = False) -> tuple[dict | None, str]:
+def read_map(map_path: str, blocks: bool = False, extract_to: str = "") -> tuple[dict | None, str]:
+    """read-map json; extract_to: absolute folder for the embedded files ("" = not extracted)"""
     import json
     from ..Dotnet import run_read_map
-    res = run_read_map(map_path, blocks)
+    res = run_read_map(map_path, blocks, extract_to)
     if not res.success:
         return None, res.message
     try:
@@ -191,10 +208,12 @@ def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types
     if not os.path.isfile(map_path):
         result.errors.append(f"Map not found: {map_path}")
         return result
-    data, err = read_map(map_path, blocks)
+    extract_rel = map_embed_cache(map_path) or ""
+    data, err = read_map(map_path, blocks, get_game_doc_path_items() + extract_rel if extract_rel else "")
     if data is None:
         result.errors.append(f"Reading the map failed: {err}")
         return result
+    result.warnings += [f"Embedded file not extracted: {e}" for e in (data.get("ExtractErrors") or [])[:10]]
 
     stem = re.sub(r"\.map\.gbx$", "", os.path.basename(map_path), flags=re.IGNORECASE)
     map_col = bpy.data.collections.new(clean_map_name(data.get("MapName", "")) or stem)
@@ -208,7 +227,7 @@ def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types
     reference_col = None
     uids = manifest_uids(data.get("Manifest"))
     items = data.get("Items") or []
-    resolver = ModelResolver(scene, data.get("Embedded") or [])
+    resolver = ModelResolver(scene, data.get("Embedded") or [], data.get("Extracted"), extract_rel)
     unique = list({it["Model"]["Id"].lower(): it["Model"] for it in items}.values())
     info, errors = ensure_item_info(resolver.item_files(unique))
     result.warnings += errors[:10]

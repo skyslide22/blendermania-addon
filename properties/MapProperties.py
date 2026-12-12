@@ -184,6 +184,7 @@ def register_map_properties() -> None:
     setattr(bpy.types.Collection, CollectionProp.MAP_PLACEMENT, PointerProperty(type=MapPlacementProperties))
     setattr(bpy.types.Object, ObjectProp.MAP_PLACEMENT, PointerProperty(type=MapPlacementProperties))
     setattr(bpy.types.Collection, CollectionProp.MAP_PROXY, StringProperty(default=""))
+    setattr(bpy.types.Collection, CollectionProp.MAP_PROXY_SOURCE, StringProperty(default=""))
     setattr(bpy.types.Collection, CollectionProp.MAP_PROXY_STYLE, EnumProperty(
         name="Placeholder", description="Placeholder model of this item (all its placements)",
         items=_proxy_style_items, update=_proxy_style_update))
@@ -204,6 +205,7 @@ def unregister_map_properties() -> None:
     for owner, prop in ((bpy.types.Collection, CollectionProp.MAP_SETTINGS),
                         (bpy.types.Collection, CollectionProp.MAP_PLACEMENT),
                         (bpy.types.Collection, CollectionProp.MAP_PROXY),
+                        (bpy.types.Collection, CollectionProp.MAP_PROXY_SOURCE),
                         (bpy.types.Collection, CollectionProp.MAP_PROXY_STYLE),
                         (bpy.types.Collection, CollectionProp.MAP_PROXY_REAL),
                         (bpy.types.Collection, CollectionProp.MAP_ROLE),

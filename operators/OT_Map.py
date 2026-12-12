@@ -573,12 +573,13 @@ class TM_OT_MapRealMeshes(bpy.types.Operator):
         return _has_map(context)
 
     def execute(self, context):
-        from ..utils.maps.proxies import PROXY_ITEM_FILE, proxy_kind
+        from ..utils.maps.proxies import PROXY_ITEM_FILE, proxy_kind, real_mesh_batch
         from ..utils.maps.walk import collect_map
         proxies = {p.collection for p in collect_map(_map_collection()).placements
                    if proxy_kind(p.collection) == PROXY_ITEM_FILE}
-        for col in proxies:
-            setattr(col, CollectionProp.MAP_PROXY_REAL, self.show)     # imports on first use (update callback)
+        with real_mesh_batch():                                         # one import session for all of them
+            for col in proxies:
+                setattr(col, CollectionProp.MAP_PROXY_REAL, self.show)     # imports on first use (update callback)
         self.report({"INFO"}, f"{len(proxies)} item files")
         return {"FINISHED"}
 

@@ -235,11 +235,54 @@ def find_library_material(link: str, collection: str = "") -> str | None:
 # -----------------------------
 # material instances
 # -----------------------------
+LIBRARY_TEMPLATE_PROP = "tm_library_template"   # custom prop: appended library material kept for copies (library_batch)
+_batch = {"depth": 0, "templates": {}}             # library material name -> appended template, while a batch is open
+
+
+class library_batch:
+    """with library_batch(): ... - each library material is appended once (opening its .blend once) and copied for
+    every further use; the appended templates are removed when the outermost batch ends. Reentrant."""
+
+    def __enter__(self):
+        _batch["depth"] += 1
+        return self
+
+    def __exit__(self, *exc):
+        _batch["depth"] -= 1
+        if _batch["depth"] == 0:
+            templates, _batch["templates"] = _batch["templates"], {}
+            for mat in templates.values():
+                try:
+                    if mat.name in bpy.data.materials:
+                        bpy.data.materials.remove(mat)
+                except ReferenceError:
+                    pass
+        return False
+
+
+def _batch_template(name: str) -> bpy.types.Material | None:
+    mat = _batch["templates"].get(name)
+    if mat is None:
+        return None
+    try:
+        if mat.name in bpy.data.materials:
+            return mat
+    except ReferenceError:
+        pass
+    del _batch["templates"][name]
+    return None
+
+
 def _append_library_material(name: str) -> bpy.types.Material | None:
     """
     returns a NEW local copy of the library material (images and node groups are reused if already appended).
     The appended original is removed again, so the asset library material can be appended any number of times.
+    Inside library_batch() the original is kept until the batch ends and copied for later uses (no new append).
     """
+    template = _batch_template(name) if _batch["depth"] else None
+    if template is not None:
+        return _local_copy(template, name)
+
     path = get_installed_library_path()
     if path is not None:
         blend = str(path / MATERIAL_ASSETS_LIB_BLEND)
@@ -280,9 +323,21 @@ def _append_library_material(name: str) -> bpy.types.Material | None:
     if template is None:
         return None
 
-    mat = template.copy()
+    if _batch["depth"] and appended:
+        template[LIBRARY_TEMPLATE_PROP] = True
+        template.use_fake_user = False
+        _batch["templates"][name] = template
+        return _local_copy(template, name)
+    mat = _local_copy(template, name)
     if appended:
         bpy.data.materials.remove(template)
+    return mat
+
+
+def _local_copy(template: bpy.types.Material, name: str) -> bpy.types.Material:
+    mat = template.copy()
+    if LIBRARY_TEMPLATE_PROP in mat:
+        del mat[LIBRARY_TEMPLATE_PROP]
 
     try:
         mat.asset_clear()
@@ -698,7 +753,25 @@ def get_online_library_index() -> dict | None:
     return _online_index_cache["index"]
 
 
+_sha256_memo: dict = {}   # str(path) -> ((size, mtime_ns), hash): bundles are 20-100 MB, hashed once per change
+
+
 def _sha256_of(path: Path) -> str:
+    try:
+        st = path.stat()
+        stamp = (st.st_size, st.st_mtime_ns)
+    except OSError:
+        stamp = None
+    memo = _sha256_memo.get(str(path))
+    if stamp is not None and memo is not None and memo[0] == stamp:
+        return memo[1]
+    digest = _sha256_file(path)
+    if stamp is not None:
+        _sha256_memo[str(path)] = (stamp, digest)
+    return digest
+
+
+def _sha256_file(path: Path) -> str:
     import hashlib
     h = hashlib.sha256()
     with open(path, "rb") as f:

@@ -11,6 +11,9 @@ public class ReadMapPayload
     public string OutputPath { get; set; } = "";
     /// <summary>Also list the blocks (can be many).</summary>
     public bool Blocks { get; set; }
+    /// <summary>Folder the embedded files are extracted to (zip paths kept: &lt;folder&gt;/Items/...), empty: not extracted.
+    /// Unchanged files are not rewritten (their mtime stays, so cached item info stays valid).</summary>
+    public string ExtractEmbeddedTo { get; set; } = "";
 }
 
 /// <summary>Map content for Blendermania (map import, export checks): info, items, manifest, embedded files.</summary>
@@ -31,10 +34,14 @@ public class ReadMap : ICommand
 
         var map = Gbx.ParseNode<CGameCtnChallenge>(input.MapPath);
         var embedded = new List<string>();
+        var extracted = new List<string>();
+        var extractErrors = new List<string>();
         if (map.EmbeddedZipData is { Length: > 0 })
         {
             using var zip = map.OpenReadEmbeddedZipData();
             embedded.AddRange(zip.Entries.Select(e => e.FullName));
+            if (!string.IsNullOrEmpty(input.ExtractEmbeddedTo))
+                ExtractEmbedded(zip, input.ExtractEmbeddedTo, extracted, extractErrors);
         }
 
         var result = new
@@ -83,6 +90,9 @@ public class ReadMap : ICommand
             }).ToList(),
             Manifest = map.ScriptMetadata?.GetText(MapManifest.TraitName),
             Embedded = embedded,
+            // zip paths of the files now in ExtractEmbeddedTo (Item.Gbx and the shared parts they reference)
+            Extracted = extracted,
+            ExtractErrors = extractErrors,
         };
         var text = JsonSerializer.Serialize(result);
         if (string.IsNullOrEmpty(input.OutputPath))
@@ -90,5 +100,42 @@ public class ReadMap : ICommand
         else
             File.WriteAllText(input.OutputPath, text);
         return Task.FromResult((int)ExitCodes.Success);
+    }
+
+    /// <summary>embedded zip -> folder, zip paths kept (items reference their shared parts relatively)</summary>
+    static void ExtractEmbedded(System.IO.Compression.ZipArchive zip, string folder, List<string> extracted,
+        List<string> errors)
+    {
+        var root = Path.GetFullPath(folder);
+        var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var entry in zip.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+                continue;                                    // folder entry
+            var target = Path.GetFullPath(Path.Combine(root, entry.FullName));
+            if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add($"{entry.FullName}: path outside the folder, skipped");
+                continue;
+            }
+            try
+            {
+                using var ms = new MemoryStream();
+                using (var s = entry.Open())
+                    s.CopyTo(ms);
+                var bytes = ms.ToArray();
+                var info = new FileInfo(target);
+                if (!info.Exists || info.Length != bytes.Length || !File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.WriteAllBytes(target, bytes);
+                }
+                extracted.Add(entry.FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                errors.Add($"{entry.FullName}: {ex.Message}");
+            }
+        }
     }
 }

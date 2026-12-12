@@ -85,14 +85,13 @@ def selected_placements(context, map_col: bpy.types.Collection) -> list[bpy.type
 def refresh_proxies(scene: bpy.types.Scene, map_col: bpy.types.Collection) -> list[str]:
     """rebuild the proxies used by the map with the current item info (item files changed on disk)"""
     from .walk import collect_map
-    from .proxies import is_proxy
+    from .proxies import PROXY_VANILLA, is_proxy, proxy_kind, proxy_source
     from ...properties.PropertyIdentifiers import CollectionProp
     proxies = {p.collection for p in collect_map(map_col).placements if is_proxy(p.collection)}
-    paths = [getattr(c, CollectionProp.ITEM_GBX_PATH) for c in proxies]
-    info, errors = ensure_item_info(paths)
+    info, errors = ensure_item_info([proxy_source(c) for c in proxies if proxy_kind(c) != PROXY_VANILLA])
     for col in proxies:
         path = getattr(col, CollectionProp.ITEM_GBX_PATH)
-        ensure_proxy(scene, getattr(col, CollectionProp.MAP_PROXY), path, info.get(path.lower()))
+        ensure_proxy(scene, getattr(col, CollectionProp.MAP_PROXY), path, info.get(proxy_source(col).lower()))
     return errors
 
 

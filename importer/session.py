@@ -57,9 +57,11 @@ class ImportSession:
         if cached is not None and cached.collection is not None and cached.collection.name in bpy.data.collections:
             return ImportResult(Path(path), cached.collection, reused=True)
 
+        from ..utils.MaterialAssetsLibrary import library_batch
         try:
             bundle = sources.resolve(path, self.options.source)
-            result = self.import_bundle(bundle)
+            with library_batch():                     # each library material appended once (also across the files
+                result = self.import_bundle(bundle)   # of an outer batch: multi import, map real meshes)
         except sources.SourceError as e:
             result = ImportResult(Path(path), error=str(e))
         except Exception as e:
