@@ -360,11 +360,55 @@ def restore_rest():
 # ---------- evaluation ----------
 def current_time_ms(scene):
     """shared preview clock (moving parts, particle fx, tree propagation): own clock in ms,
-    or the timeline (frame_start = 0 ms) when 'Sync with timeline' is on"""
+    or the timeline (frame_start = 0 ms, scaled by the preview speed) when 'Sync with timeline' is on"""
     if scene.tm_preview_use_timeline:
-        fps = scene.render.fps / scene.render.fps_base
-        return (scene.frame_current + scene.frame_subframe - scene.frame_start) / fps * 1000.0
+        return (scene.frame_current + scene.frame_subframe - scene.frame_start) / scene_fps(scene) * 1000.0 \
+            * scene.tm_preview_speed
     return scene.tm_preview_time
+
+
+def scene_fps(scene) -> float:
+    return scene.render.fps / scene.render.fps_base
+
+
+def channel_cycle_ms(col, kind) -> float:
+    """loop length of one channel: eval_channel plays the segments one after another and wraps at their sum
+    (a 'reverse' segment plays max->min once, it is not a ping-pong); a phase offset only shifts the start"""
+    if not channel_enabled(col, kind):
+        return 0.0
+    prop = CollectionProp.KINEMATIC_TRANS_ANIMS if kind == "TRANS" else CollectionProp.KINEMATIC_ROT_ANIMS
+    return float(sum(d[0] for d in read_defs(getattr(col, prop))))
+
+
+_cycle_cache = [None, 0.0, (0.0, None)]
+
+def longest_cycle(scene, max_age=0.5):
+    """(cycle ms, collection) of the longest looping channel among the moving groups in the preview scope;
+    cached for max_age seconds (drawn in panels)"""
+    scope = scope_collection(scene)
+    key = (scene.as_pointer(), scope.as_pointer() if scope is not None else None)
+    now = time.monotonic()
+    if _cycle_cache[0] != key or now - _cycle_cache[1] > max_age:
+        best = (0.0, None)
+        for col in _scoped_moving_collections(scene):
+            ms = max(channel_cycle_ms(col, "TRANS"), channel_cycle_ms(col, "ROT"))
+            if ms > best[0]:
+                best = (ms, col)
+        _cycle_cache[:] = [key, now, best]
+    return _cycle_cache[2]
+
+
+def timeline_ms(scene) -> float:
+    """preview time covered by the scene frame range (frame_end included) at the current speed"""
+    frames = scene.frame_end - scene.frame_start + 1
+    return frames / scene_fps(scene) * 1000.0 * scene.tm_preview_speed
+
+
+def fit_timeline_end(scene, cycle_ms) -> int:
+    """frame_end for frame_start = 0 so the range plays cycle_ms once: the frame after frame_end would show
+    cycle_ms = 0 ms again, so the loop has no doubled frame"""
+    speed = scene.tm_preview_speed if scene.tm_preview_speed > 0 else 1.0
+    return max(1, math.ceil(cycle_ms / (1000.0 * speed) * scene_fps(scene) - 1e-6) - 1)
 
 
 def any_preview_active(scene) -> bool:
@@ -542,6 +586,12 @@ def _u_mode(self, ctx):
     apply_uv_anims(self)
     redraw_viewports()
 
+def _u_speed(self, ctx):
+    if self.tm_preview_use_timeline:      # the timeline time is scaled: the pose at this frame changes
+        apply_preview(self)
+        apply_uv_anims(self)
+        redraw_viewports()
+
 def _u_playing(self, ctx):
     if self.tm_preview_playing and not self.tm_preview_use_timeline:
         _start_tick()
@@ -593,7 +643,10 @@ def register_animation_preview():
                                                          "instead of the own clock. Beware of Auto Keying when moving "
                                                          "objects while scrubbing")
     S.tm_preview_time = FloatProperty(name="Time (ms)", default=0.0, min=0.0, step=1000, update=_u_time)
-    S.tm_preview_speed = FloatProperty(name="Speed", default=1.0, min=0.0, soft_max=4.0)
+    S.tm_preview_speed = FloatProperty(name="Speed", default=1.0, min=0.0, soft_max=4.0, update=_u_speed,
+                                       description="Preview speed, also with 'Sync with Timeline' (time = frames "
+                                                   "since frame start / fps x speed). Below 1 = slow motion. "
+                                                   "Blender's frame rate (fps) changes the smoothness, not the speed")
     S.tm_preview_playing = BoolProperty(name="Play", default=False, update=_u_playing)
     S.tm_preview_show_range = BoolProperty(name="Show Range", default=False)
     S.tm_preview_uv_anims = BoolProperty(name="UV Anims", default=False, update=_u_uv_anims,

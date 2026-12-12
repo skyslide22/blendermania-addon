@@ -11,14 +11,38 @@ PLAY_SHORTCUT = "Shift Alt Space"
 class MY_OT_reset_value(Operator):
     bl_idname = "tm.reset_animation_time"
     bl_label = "Reset"
-    bl_description = "Set the preview time back to 0"
+    bl_description = "Pause the preview and set its time back to 0 (timeline: stop playback, go to the start frame)"
 
     def execute(self, context):
         scene = context.scene
         if scene.tm_preview_use_timeline:
+            screen = context.screen
+            if screen is not None and screen.is_animation_playing:
+                bpy.ops.screen.animation_cancel(restore_frame=False)
             scene.frame_set(scene.frame_start)
         else:
+            scene.tm_preview_playing = False
             scene.tm_preview_time = 0
+        return {'FINISHED'}
+
+
+class TM_OT_PreviewFitTimeline(Operator):
+    bl_idname = "tm.preview_fit_timeline"
+    bl_label = "Fit Timeline"
+    bl_description = ("Set the frame range to 0 .. the longest animation cycle of the previewed moving groups "
+                      "(at the current fps and preview speed), so the timeline loops one full cycle")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        from ..utils.Animations import longest_cycle, fit_timeline_end
+        scene = context.scene
+        cycle_ms, _col = longest_cycle(scene, max_age=0.0)
+        if cycle_ms <= 0:
+            self.report({'WARNING'}, "No animated moving group in the preview scope")
+            return {'CANCELLED'}
+        scene.frame_start = 0
+        scene.frame_end = fit_timeline_end(scene, cycle_ms)
+        self.report({'INFO'}, f"Timeline 0 - {scene.frame_end} ({cycle_ms / 1000:.2f} s cycle)")
         return {'FINISHED'}
 
 
@@ -65,6 +89,20 @@ def _is_playing(scene, context) -> bool:
     return scene.tm_preview_playing
 
 
+def draw_cycle_info(layout, scene):
+    """timeline mode: hint when the longest moving group cycle does not fit into the frame range"""
+    from ..utils.Animations import longest_cycle, timeline_ms
+    cycle_ms, col = longest_cycle(scene)
+    if cycle_ms <= 0 or scene.tm_preview_speed <= 0 or cycle_ms <= timeline_ms(scene) + 1e-3:
+        return
+    box = layout.box()
+    c = box.column(align=True)
+    c.label(text=f"Cycle {cycle_ms / 1000:.2f} s > timeline {timeline_ms(scene) / 1000:.2f} s", icon='INFO')
+    if col is not None:
+        c.label(text=f"Longest: {col.name}", icon='OUTLINER_COLLECTION')
+    c.operator(TM_OT_PreviewFitTimeline.bl_idname, icon='PREVIEW_RANGE')
+
+
 def draw_preview(l, ctx):
     """full preview controls, used by the sidebar panel and the viewport header popover"""
     s = ctx.scene
@@ -90,8 +128,9 @@ def draw_preview(l, ctx):
     else:
         r.prop(s, "tm_preview_time")
     r.operator("tm.reset_animation_time", text="", icon='LOOP_BACK')
-    if not s.tm_preview_use_timeline:
-        col.prop(s, "tm_preview_speed")
+    col.prop(s, "tm_preview_speed")
+    if s.tm_preview_use_timeline:
+        draw_cycle_info(l, s)
     if hasattr(s, "tm_preview_active_collection_only"):
         from ..utils.Animations import scope_collection
         r = l.row(align=True)
@@ -137,6 +176,7 @@ class TM_PT_Animation_Preview(ViewPanelMixin, Panel):
             "",
             "The own clock never changes the Blender frame, so no keyframes are evaluated",
             "-> 'Sync with Timeline' uses the Blender timeline instead (Space plays)",
+            "Speed also scales the timeline time (slow motion); fps only changes the smoothness",
             "Trackmania ignores Blender keyframes: keep Auto Keying off",
         ))
 
@@ -180,6 +220,8 @@ def draw_header_controls(self, context):
         sub = row.row(align=True)
         sub.ui_units_x = 4.5
         sub.prop(s, "tm_preview_time", text="")
+    if s.tm_preview_use_timeline or active:
+        row.operator(MY_OT_reset_value.bl_idname, text="", icon='LOOP_BACK')
     row.popover(panel=TM_PT_Preview_Header.bl_idname, text="" if active else "Preview")
 
 
@@ -188,6 +230,7 @@ _keymaps = []
 
 def register_preview_header():
     bpy.utils.register_class(TM_OT_PreviewTogglePlay)
+    bpy.utils.register_class(TM_OT_PreviewFitTimeline)
     bpy.types.VIEW3D_HT_header.append(draw_header_controls)
     kc = bpy.context.window_manager.keyconfigs.addon
     if kc:
@@ -201,4 +244,5 @@ def unregister_preview_header():
         km.keymap_items.remove(kmi)
     _keymaps.clear()
     bpy.types.VIEW3D_HT_header.remove(draw_header_controls)
+    bpy.utils.unregister_class(TM_OT_PreviewFitTimeline)
     bpy.utils.unregister_class(TM_OT_PreviewTogglePlay)
