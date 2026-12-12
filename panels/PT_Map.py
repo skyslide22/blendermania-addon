@@ -170,6 +170,26 @@ class TM_PT_MapExport(bpy.types.Panel):
         row.operator("tm.map_export", icon="EXPORT").collection_name = map_col.name
         if settings.last_report:
             layout.label(text=settings.last_report, icon="INFO")
+        if settings.last_embeditems:
+            _draw_needs_embeditems(layout, settings.last_embeditems.split("|"))
+
+
+def _draw_needs_embeditems(layout, items: list[str]) -> None:
+    """items of the last export that won't load from the map as embedded by us (utils/maps/export.py)"""
+    from ..utils.maps.export import EMBEDITEMS_URL
+    box = layout.box()
+    col = box.column(align=True)
+    col.alert = True
+    col.label(text=f"{len(items)} item(s) need EmbedItems", icon="ERROR")
+    col.alert = False
+    col.label(text="They use files outside their own folder")
+    col.label(text="(shared parts, library textures, ...),")
+    col.label(text="which the game doesn't load from a map.")
+    for name in items[:6]:
+        col.label(text=name, icon="DOT")
+    if len(items) > 6:
+        col.label(text=f"... and {len(items) - 6} more")
+    box.operator("wm.url_open", text="Get EmbedItems", icon="URL").url = EMBEDITEMS_URL
 
 
 def item_of_owner(owner):
