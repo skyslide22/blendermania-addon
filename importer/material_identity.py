@@ -53,8 +53,8 @@ def asset_file_path(asset: dict) -> str:
     """absolute file of an ImgFile/Bitmap asset; converter paths may be relative to the Trackmania user folder"""
     path = (asset.get("Path") or "").replace("/", os.sep).replace("\\", os.sep)
     if path and not os.path.isabs(path):
-        from ..utils.Functions import get_game_doc_path
-        root = get_game_doc_path() or ""
+        from ..utils.Functions import get_game_doc_path_or_empty
+        root = get_game_doc_path_or_empty()
         if root:
             path = os.path.join(root, path)
     return os.path.realpath(path) if path else ""

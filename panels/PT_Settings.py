@@ -109,12 +109,16 @@ class TM_PT_Settings(Panel):
         row.operator("view3d.tm_open_url", text="Open Wiki").url = URL_DOCUMENTATION  # wiki Home (workflow chooser)
         
         col = box.column(align=True)
-        row = col.row(align=True)
-        row.operator("view3d.tm_open_folder", text="Work",   icon=ICON_FOLDER).folder = get_game_doc_path_work_items()
-        row.operator("view3d.tm_open_folder", text="Items",  icon=ICON_FOLDER).folder = get_game_doc_path_items()
-        row = col.row(align=True)
-        row.operator("view3d.tm_open_folder", text="Assets", icon=ICON_FOLDER).folder = get_game_doc_path_items_assets()
-        row.operator("view3d.tm_open_folder", text="Maps",   icon=ICON_FOLDER).folder = get_game_doc_path_maps()
+        from ..utils.Functions import is_game_doc_path_known
+        if not is_game_doc_path_known():
+            col.label(text="Game user folder unknown: select the game", icon='ERROR')
+        else:
+            row = col.row(align=True)
+            row.operator("view3d.tm_open_folder", text="Work",   icon=ICON_FOLDER).folder = get_game_doc_path_work_items()
+            row.operator("view3d.tm_open_folder", text="Items",  icon=ICON_FOLDER).folder = get_game_doc_path_items()
+            row = col.row(align=True)
+            row.operator("view3d.tm_open_folder", text="Assets", icon=ICON_FOLDER).folder = get_game_doc_path_items_assets()
+            row.operator("view3d.tm_open_folder", text="Maps",   icon=ICON_FOLDER).folder = get_game_doc_path_maps()
 
 
         col = layout.column(align=True)

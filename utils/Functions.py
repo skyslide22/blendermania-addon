@@ -892,8 +892,32 @@ def save_blend_file_as(filepath: str) -> bool:
     return bpy.data.is_saved
 
 
+GAME_FOLDER_UNKNOWN_MSG = "Trackmania user folder unknown: select the game (Nadeo.ini) in the Blendermania settings"
+
+
+class GameFolderUnknown(RuntimeError):
+    """the game's user folder (Nadeo.ini UserDir) is not known: every Items/Work/Skins/Maps path would end up
+    at the drive root (e.g. C:/Items), so nothing may be built on it"""
+    def __init__(self, msg: str = GAME_FOLDER_UNKNOWN_MSG):
+        super().__init__(msg)
+
+
+def get_game_doc_path_or_empty() -> str:
+    """game user folder, "" when unknown: only for showing or comparing paths, never to build a path to write to"""
+    root = get_nadeo_init_data(setting="UserDir") or ""
+    return root if os.path.isabs(root) else ""
+
+
+def is_game_doc_path_known() -> bool:
+    return bool(get_game_doc_path_or_empty())
+
+
 def get_game_doc_path() -> str:
-    return get_nadeo_init_data(setting="UserDir")
+    """game user folder; raises GameFolderUnknown instead of returning "" (which would turn paths into C:/Items/...)"""
+    root = get_game_doc_path_or_empty()
+    if not root:
+        raise GameFolderUnknown()
+    return root
 
 
 

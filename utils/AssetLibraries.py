@@ -426,6 +426,24 @@ def _on_save_post(_dummy):
         write_marker(bpy.data.filepath, declared, _local_asset_index() if declared else None)
 
 
+_ensure_retry = {"left": 12}
+
+
+def _ensure_libraries_registered():
+    """re-register installed libraries whose preference entries are missing; retried for ~1 min (timer) while the
+    Items folder isn't known yet (Nadeo.ini / settings read later)"""
+    from . import InternalGameAssets, MaterialAssetsLibrary
+    for module in (InternalGameAssets, MaterialAssetsLibrary):
+        try:
+            module.ensure_registered()
+        except Exception as e:
+            print(f"Blendermania: re-registering the {module.__name__} asset library failed: {e}")
+    if InternalGameAssets.get_internal_assets_root() is None and _ensure_retry["left"] > 0:
+        _ensure_retry["left"] -= 1
+        return 5.0      # timer: run again in 5 s
+    return None
+
+
 def _deferred_migration():
     try:
         migrate_addon_assets_library()
@@ -436,6 +454,10 @@ def _deferred_migration():
         migrate_legacy_install()
     except Exception as e:
         print(f"Blendermania: migrating the internal game assets failed: {e}")
+    # entries missing from the preferences while the files are installed (prefs not saved, other user config, ...);
+    # before the online library question, which only asks while no material library is registered
+    if _ensure_libraries_registered() and not bpy.app.timers.is_registered(_ensure_libraries_registered):
+        bpy.app.timers.register(_ensure_libraries_registered, first_interval=5.0)
     try:
         from .MaterialAssetsLibrary import ask_online_library_once
         ask_online_library_once()
@@ -457,8 +479,9 @@ def register():
 
 
 def unregister():
-    if bpy.app.timers.is_registered(_deferred_migration):
-        bpy.app.timers.unregister(_deferred_migration)
+    for timer in (_deferred_migration, _ensure_libraries_registered):
+        if bpy.app.timers.is_registered(timer):
+            bpy.app.timers.unregister(timer)
     for handlers, fn in ((bpy.app.handlers.load_post, _on_load_post), (bpy.app.handlers.save_post, _on_save_post)):
         if fn in handlers:
             handlers.remove(fn)

@@ -498,6 +498,9 @@ def start_batch_convert(items: list[ExportedItem]):
 
     bpy.app.timers.register(_process_convert_queue, first_interval=0.5)
 
+    from .HeaderMenus import track_export_progress
+    track_export_progress()
+
 def plan_item(item: ExportedItem) -> dict | None:
     """save config next to the (already exported) fbx and run the dotnet planner, no gbx is generated"""
     item.game = GAMETYPE_TRACKMANIA2020 if is_game_trackmania2020() else GAMETYPE_MANIAPLANET

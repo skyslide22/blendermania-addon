@@ -1,0 +1,34 @@
+{
+  "SizeGroup": "1x4",
+  "CompatibleGroupsIds": [
+    "BorderOpen",
+    "BorderOpenCurve1",
+    "BorderRallyRoadDirt",
+    "BorderPlatform"
+  ],
+  "AlwaysUp": false,
+  "AlignToInterior": true,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 0.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    }
+  ],
+  "GroupCurPatchLayouts": []
+}

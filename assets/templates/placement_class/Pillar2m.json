@@ -27,23 +27,19 @@
   "WorldDir": "0 0 1",
   "PatchLayouts": [
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 1,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 1,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.25,
       "OnlyOnGroups": [
         "Road",
@@ -64,15 +60,13 @@
         "RoadWater",
         "RoadNarrowRight"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 1,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.75,
       "OnlyOnGroups": [
         "Road",
@@ -91,89 +85,71 @@
         "RoadOpenTilt",
         "RoadOpenWarp",
         "RoadWater",
-        "RoadNarrowRight"
+        "RoadNarrowLeft"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Begin",
-      "FillDir": "V",
       "ItemCount": 1,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 1.0,
-      "FillOffsetU" : 0.0
+      "FillOffsetV": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
       "FillAlign": "End",
-      "FillDir": "V",
-      "ItemCount": 1,
-      "ItemSpacing": 8,
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 1.0,
-      "FillOffsetU" : 0.0
+      "FillOffsetV": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 2,
-      "ItemSpacing": 12,
+      "ItemSpacing": 12.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.25,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 2,
-      "ItemSpacing": 12,
+      "ItemSpacing": 12.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 2,
-      "ItemSpacing": 12,
+      "ItemSpacing": 12.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.75,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
+      "ItemCount": 2,
+      "ItemSpacing": 8.0,
       "FillDir": "U",
-      "ItemCount": 2,
-      "ItemSpacing": 8,
+      "FillAlign": "Center",
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 3,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.25,
       "OnlyOnGroups": [
         "Road",
@@ -194,27 +170,22 @@
         "RoadWater",
         "RoadNarrowRight"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 3,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.5,
-      "OnlyOnGroups": [
-      ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Center",
-      "FillDir": "V",
       "ItemCount": 3,
-      "ItemSpacing": 8,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.75,
       "OnlyOnGroups": [
         "Road",
@@ -233,17 +204,15 @@
         "RoadOpenTilt",
         "RoadOpenWarp",
         "RoadWater",
-        "RoadNarrowRight"
+        "RoadNarrowLeft"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
+      "ItemCount": 3,
+      "ItemSpacing": 0.0,
+      "FillDir": "U",
       "FillAlign": "Begin",
-      "FillDir": "U",
-      "ItemCount": 3,
-      "ItemSpacing": 0,
       "NormedPos": 0.5,
       "OnlyOnGroups": [
         "Road",
@@ -264,15 +233,13 @@
         "RoadWater",
         "RoadNarrowRight"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
+      "ItemCount": 3,
+      "ItemSpacing": 0.0,
+      "FillDir": "U",
       "FillAlign": "End",
-      "FillDir": "U",
-      "ItemCount": 3,
-      "ItemSpacing": 0,
       "NormedPos": 0.5,
       "OnlyOnGroups": [
         "Road",
@@ -291,17 +258,15 @@
         "RoadOpenTilt",
         "RoadOpenWarp",
         "RoadWater",
-        "RoadNarrowRight"
+        "RoadNarrowLeft"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "Begin",
-      "FillDir": "U",
       "ItemCount": 6,
-      "ItemSpacing": 0,
+      "ItemSpacing": 0.0,
+      "FillDir": "U",
+      "FillAlign": "Begin",
       "NormedPos": 0.5,
       "OnlyOnGroups": [
         "Road",
@@ -309,28 +274,26 @@
         "RoadSlopeHard",
         "RoadBump",
         "RoadTilt",
-        "RoadWarp",
         "RoadDirt",
         "RoadDirtTilt",
         "RoadDirtWarp",
         "RoadIce",
-        "RoadIceWarp",
         "RoadIceTilt",
+        "RoadIceWarp",
         "RoadOpen",
         "RoadOpenTilt",
         "RoadOpenWarp",
+        "RoadWarp",
         "RoadWater",
         "RoadNarrowRight"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     },
     {
-      "Altitude": 0.0,
-      "FillAlign": "End",
-      "FillDir": "U",
       "ItemCount": 6,
-      "ItemSpacing": 0,
+      "ItemSpacing": 0.0,
+      "FillDir": "U",
+      "FillAlign": "End",
       "NormedPos": 0.5,
       "OnlyOnGroups": [
         "Road",
@@ -343,16 +306,15 @@
         "RoadDirtTilt",
         "RoadDirtWarp",
         "RoadIce",
-        "RoadIceWarp",
         "RoadIceTilt",
+        "RoadIceWarp",
         "RoadOpen",
         "RoadOpenTilt",
         "RoadOpenWarp",
         "RoadWater",
-        "RoadNarrowRight"
+        "RoadNarrowLeft"
       ],
-      "FillOffsetV" : 0.0,
-      "FillOffsetU" : 0.0
+      "Altitude": 0.0
     }
   ],
   "GroupCurPatchLayouts": []

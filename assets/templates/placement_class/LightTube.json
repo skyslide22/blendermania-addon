@@ -20,8 +20,8 @@
     {
       "ItemCount": 0,
       "ItemSpacing": 12.0,
-      "FillAlign": "Center",
       "FillDir": "V",
+      "FillAlign": "Center",
       "NormedPos": 0.5,
       "OnlyOnGroups": [
         "Border",
@@ -78,7 +78,7 @@
     {
       "ItemCount": 0,
       "ItemSpacing": 12.0,
-        
+      "FillDir": "V",
       "FillAlign": "Center",
       "NormedPos": 0.915,
       "OnlyOnGroups": [

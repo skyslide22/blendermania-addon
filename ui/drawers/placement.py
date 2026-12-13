@@ -8,7 +8,7 @@ from ...ui.widgets.lists import *
 from ...ui.widgets.foldouts import *
 from ...utils.ItemsExportV2Models import find_placement_template, TEMPLATE_SOURCE_BLEND, TEMPLATE_SOURCE_LOCAL
 from ...utils import TemplateLibrary as TL
-from ...ui.widgets.template_picker import draw_template_buttons
+from ...ui.widgets.template_picker import draw_template_buttons, TM_OT_TemplateManageLocal as TemplateManageLocal
 
 
 # callbacks for list items
@@ -99,7 +99,9 @@ def draw_item_placement_editor(layout, context, placement, section):
 
     row = layout.row(align=True)
     row.context_pointer_set("tm_placement", placement)
-    draw_template_buttons(row, TL.KIND_PLACEMENT, text="Insert from Template...", save=False)
+    tpl_row = draw_template_buttons(row, TL.KIND_PLACEMENT, text="Insert from Template...", save=False, manage=False)
+    tpl_row.operator("view3d.tm_save_item_config_placement_template", text="", icon=ICON_SAVE)
+    tpl_row.operator(TemplateManageLocal.bl_idname, text="", icon="PRESET").kind = TL.KIND_PLACEMENT
 
     row = layout.row(align=True)
     row.prop(placement, "LI_simpleOrAdvanced", expand=True)
@@ -280,10 +282,6 @@ def draw_item_placement_editor(layout, context, placement, section):
                             rows = 5,
                             show_move=True, show_clipboard=True,
                             copy_on_add=WIDGET_NEW_ENTRY_MODE_SELECTED)
-
-    row = layout.row()
-    row.context_pointer_set("tm_placement", placement)
-    op = row.operator("view3d.tm_save_item_config_placement_template", text="Save as Template", icon=ICON_SAVE)
 
 def draw_item_placement_template_selection(layout, context, placement_ref, section):
     """template assigned BY NAME (stored in the blend); the template itself comes from the blend file, or from the

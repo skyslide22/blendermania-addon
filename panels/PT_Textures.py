@@ -93,7 +93,11 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
         col = row.column(align=True)
         col.scale_x = 0.85
         col.enabled = modwork_enabled
-        col.operator("view3d.tm_open_folder",    text="Open", icon=ICON_FOLDER).folder = get_game_doc_path_skins_envi()
+        from ..utils.Functions import is_game_doc_path_known
+        if is_game_doc_path_known():
+            col.operator("view3d.tm_open_folder",    text="Open", icon=ICON_FOLDER).folder = get_game_doc_path_skins_envi()
+        else:
+            col.label(text="", icon='ERROR')
 
         return modwork_enabled
     

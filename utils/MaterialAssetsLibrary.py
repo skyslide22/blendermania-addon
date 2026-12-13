@@ -48,8 +48,11 @@ LIBRARY_DEFAULT_COLOR = "tm_library_default_color"  # custom prop: original cus_
 def get_default_install_root() -> Path | None:
     """Items/_BlenderAssets/MaterialAssetsLibrary, next to the addon's other downloads (None if the game folder is unknown).
     Inside Items, so its textures can also be referenced by custom assets (bitmaps/texture sets) without copies."""
-    from .Functions import get_game_doc_path_items_assets
-    path = Path(get_game_doc_path_items_assets())
+    from .Functions import get_game_doc_path_items_assets, GameFolderUnknown
+    try:
+        path = Path(get_game_doc_path_items_assets())
+    except GameFolderUnknown:
+        return None
     if not path.is_absolute() or not path.parent.is_dir():  # Items folder must exist
         return None
     return path / "MaterialAssetsLibrary"
@@ -95,10 +98,70 @@ def register_asset_library(path: Path) -> None:
         lib = libs.new(name=MATERIAL_ASSETS_LIB_NAME, directory=str(path))
     else:
         lib.path = str(path)
+    # editable copies, shared images/node groups are reused; Blender 5.3 refuses APPEND_REUSE (only LINK/APPEND/PACK):
+    # APPEND then, never the default PACK (read-only materials, see add_online_library)
+    for method in ("APPEND_REUSE", "APPEND"):
+        try:
+            lib.import_method = method
+            break
+        except (AttributeError, TypeError):
+            pass
+
+
+def _find_installed_copy() -> Path | None:
+    """installed library folder (<root>/<edition>/<version>) without relying on the preferences entry: the folder of
+    the selected Material Lib if it is one, else the newest version of the selected edition (then of any edition)"""
+    root = get_default_install_root()
+    if root is None or not root.is_dir():
+        return None
     try:
-        lib.import_method = "APPEND_REUSE"  # editable copies, shared images/node groups are reused
-    except (AttributeError, TypeError):
-        pass
+        current = get_global_props().ST_materialLibPath or ""
+    except Exception:
+        current = ""
+    if current:
+        folder = Path(bpy.path.abspath(current)).parent
+        try:
+            inside = folder.resolve().is_relative_to(root.resolve())
+        except OSError:
+            inside = False
+        if inside and folder.name == "online":   # the online library is used: don't bring back an offline copy
+            return None
+        if inside and _is_library_folder(folder):
+            return folder
+    try:
+        edition = get_global_props().LI_DL_MaterialAssetsEdition
+    except Exception:
+        edition = None
+    found = []
+    try:
+        for ed in root.iterdir():
+            if not ed.is_dir() or ed.name in ("Downloads", "online"):
+                continue
+            for ver in ed.iterdir():
+                if ver.is_dir() and _is_library_folder(ver):
+                    found.append((ed.name == edition, version_key(ver.name), ver))
+    except OSError:
+        return None
+    return max(found, key=lambda t: (t[0], t[1]))[2] if found else None
+
+
+def ensure_registered() -> str | None:
+    """startup: the library entry lives only in the user preferences (lost when they weren't saved, with another
+    BLENDER_USER_CONFIG, a new Blender version or factory settings) while the installed copy stays in Items.
+    Re-registers it when no valid entry exists and the online library isn't used instead; only marks the
+    preferences dirty, never saves them."""
+    if get_installed_library_path() is not None or get_online_library_entry() is not None:
+        return None
+    folder = _find_installed_copy()
+    if folder is None:
+        return None
+    register_asset_library(folder)
+    reset_library_index()
+    from .AssetLibraries import _save_userpref
+    _save_userpref()
+    msg = f"Blendermania: re-registered asset library '{MATERIAL_ASSETS_LIB_NAME}' ({folder})"
+    print(msg)
+    return msg
 
 
 # -----------------------------

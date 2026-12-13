@@ -10,9 +10,9 @@ from ..utils.ItemsExportV2Models import *
     
 class TM_OT_Items_ItemConfig_SaveItemPlacementTemplate(Operator):
     bl_idname = "view3d.tm_save_item_config_placement_template"
-    bl_description = "Execute Order 66"
+    bl_description = "Save these placement parameters as a template"
     bl_icon = 'ADD'
-    bl_label = "Add Item Config Template"
+    bl_label = "Save as Template"
 
     template_name: bpy.props.StringProperty("")
     overwrite: bpy.props.BoolProperty(name="Overwrite existing", default=False)

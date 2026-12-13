@@ -1,0 +1,87 @@
+{
+  "SizeGroup": "1x1",
+  "CompatibleGroupsIds": [
+    "BorderOpen",
+    "BorderOpenCurve1",
+    "BorderWater",
+    "Border",
+    "BorderWaterSmall",
+    "StructureSupport",
+    "BorderInGround",
+    "BorderRallyRoadDirt"
+  ],
+  "AlwaysUp": true,
+  "AlignToInterior": false,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 12.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "BorderOpen",
+        "BorderWater",
+        "Border",
+        "BorderWaterSmall",
+        "StructureSupport",
+        "BorderInGround"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "BorderOpen",
+        "BorderWater",
+        "Border",
+        "BorderWaterSmall",
+        "StructureSupport",
+        "BorderInGround"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 4.0,
+      "FillDir": "U",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "BorderOpen",
+        "BorderOpenCurve1",
+        "BorderWater"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 12.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.4375,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.4375,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    }
+  ],
+  "GroupCurPatchLayouts": []
+}

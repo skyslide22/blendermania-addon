@@ -134,8 +134,11 @@ def migrate_legacy_install() -> str | None:
 # paths / registration (main Blender)
 # -----------------------------
 def get_internal_assets_root() -> Path | None:
-    from .Functions import get_game_doc_path_items_assets
-    path = Path(get_game_doc_path_items_assets())
+    from .Functions import get_game_doc_path_items_assets, GameFolderUnknown
+    try:
+        path = Path(get_game_doc_path_items_assets())
+    except GameFolderUnknown:
+        return None
     if not path.is_absolute() or not path.parent.is_dir():  # Items folder must exist
         return None
     return path / INTERNAL_ASSETS_FOLDER
@@ -167,6 +170,23 @@ def register_internal_assets_library(path: Path) -> None:
         lib.import_method = "LINK"
     except (AttributeError, TypeError):
         pass
+
+
+def ensure_registered() -> str | None:
+    """startup: the library entry lives only in the user preferences (lost when they weren't saved, with another
+    BLENDER_USER_CONFIG, a new Blender version or factory settings) while the installed files stay in Items.
+    Re-registers an installed library that has no valid entry; only marks the preferences dirty, never saves them."""
+    if get_built_internal_assets() is not None:
+        return None
+    root = get_internal_assets_root()
+    if root is None or not (root / INTERNAL_ASSETS_BLEND).is_file():
+        return None
+    register_internal_assets_library(root)
+    from .AssetLibraries import _save_userpref
+    _save_userpref()
+    msg = f"Blendermania: re-registered asset library '{INTERNAL_ASSETS_LIB_NAME}' ({root})"
+    print(msg)
+    return msg
 
 
 # -----------------------------
