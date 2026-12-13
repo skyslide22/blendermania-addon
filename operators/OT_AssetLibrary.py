@@ -356,12 +356,12 @@ class TM_OT_BuildInternalAssets(_InternalAssetsJob, Operator):
     bl_idname = "tm.build_internal_assets"
     bl_label = "Build Internal Game Assets"
     bl_description = ("Build the internal game asset library (all game bitmaps, images and tree texture sets) from the pak extract "
-                      "into Items/_BlenderAssets/InternalGameAssets and register it as asset library 'TM2020 Internal Game Assets'")
+                      "into Items/_Blendermania/Assets/InternalGameAssets and register it as asset library 'TM2020 Internal Game Assets'")
     task_title = "Building internal game assets"
 
     def invoke(self, context, event):
         return context.window_manager.invoke_confirm(self, event, title="Build internal game assets?",
-                                                     message="Takes about 3 minutes and ~4.5 GB in Items/_BlenderAssets/InternalGameAssets",
+                                                     message="Takes about 3 minutes and ~4.5 GB in Items/_Blendermania/Assets/InternalGameAssets",
                                                      confirm_text="Build")
 
     def start_job(self, context):
@@ -372,12 +372,12 @@ class TM_OT_BuildInternalAssets(_InternalAssetsJob, Operator):
 class TM_OT_InstallInternalAssets(_InternalAssetsJob, Operator):
     bl_idname = "tm.install_internal_assets"
     bl_label = "Install Internal Game Assets"
-    bl_description = "Download the newest internal game assets release and install it into Items/_BlenderAssets/InternalGameAssets"
+    bl_description = "Download the newest internal game assets release and install it into Items/_Blendermania/Assets/InternalGameAssets"
     task_title = "Installing internal game assets"
 
     def invoke(self, context, event):
         return context.window_manager.invoke_confirm(self, event, title="Install internal game assets?",
-                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces Items/_BlenderAssets/InternalGameAssets",
+                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces Items/_Blendermania/Assets/InternalGameAssets",
                                                      confirm_text="Install")
 
     def start_job(self, context):
@@ -436,12 +436,16 @@ class TM_OT_CheckAssetUpdates(Operator):
     bl_label = "Check for Updates"
     bl_description = "Compare the installed asset libraries with their newest GitHub releases"
 
-    library: EnumProperty(items=[("ALL", "All", ""), ("material", "Material library", ""), ("default", "Internal game assets", "")],
+    library: EnumProperty(items=[("ALL", "All", ""), ("material", "Material library (offline)", ""),
+                                 ("online", "Material library (online)", ""), ("materiallib", "MaterialLib.txt", ""),
+                                 ("default", "Internal game assets", "")],
                           default="ALL", options={"SKIP_SAVE"})
 
     def execute(self, context):
         from ..utils import MaterialAssetsLibrary, InternalGameAssets
-        checks = {"material": MaterialAssetsLibrary.check_for_update, "default": InternalGameAssets.check_for_update}
+        checks = {"material": MaterialAssetsLibrary.check_for_update, "online": MaterialAssetsLibrary.check_online_update,
+                  "materiallib": MaterialAssetsLibrary.check_materiallib_update,
+                  "default": InternalGameAssets.check_for_update}
         for key, check in checks.items():
             if self.library not in ("ALL", key):
                 continue
@@ -461,6 +465,12 @@ def draw_update_check(layout, key):
         return
     if "error" in result:
         layout.label(text=f"Update check failed: {result['error']}", icon="ERROR")
+    elif result.get("file"):       # a single file compared by checksum, no version numbers
+        if result.get("update"):
+            layout.label(text="Newer version available" if result.get("installed") else "Not downloaded yet",
+                         icon="IMPORT")
+        else:
+            layout.label(text="Up to date", icon="CHECKMARK")
     elif result.get("update"):
         layout.label(text=f"Update available: {result['latest']} (installed {result.get('installed') or '-'})", icon="IMPORT")
     elif result.get("latest"):
@@ -470,6 +480,23 @@ def draw_update_check(layout, key):
 
 
 from ..ui.widgets.asset_picker import TM_OT_PickAsset, TM_OT_AssignSelectedAsset, TM_OT_ClearAssetField
+
+
+class TM_OT_UpdateOnlineMaterialLibrary(Operator):
+    bl_idname = "tm.update_online_material_library"
+    bl_label = "Update Online Library"
+    bl_description = "Blender 5.3+: install the newest version of the online material library extension"
+
+    def execute(self, context):
+        from ..utils import MaterialAssetsLibrary as MAL
+        try:
+            message = MAL.update_online_library()
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        _update_check_results.pop("online", None)
+        self.report({"INFO"}, message)
+        return {"FINISHED"}
 
 
 class TM_OT_AddOnlineMaterialLibrary(Operator):
@@ -607,6 +634,7 @@ class TM_OT_DownloadOnlineMaterialLib(Operator):
         except Exception as e:
             self.report({"ERROR"}, f"MaterialLib.txt download failed: {e}")
             return {"CANCELLED"}
+        _update_check_results.pop("materiallib", None)
         self.report({"INFO"}, f"MaterialLib.txt saved and selected: {path}")
         return {"FINISHED"}
 
@@ -615,6 +643,7 @@ classes = (
     TM_OT_AssignSelectedAsset,
     TM_OT_ClearAssetField,
     TM_OT_AddOnlineMaterialLibrary,
+    TM_OT_UpdateOnlineMaterialLibrary,
     TM_OT_AskOnlineMaterialLibrary,
     TM_OT_BigthirstyExtra,
     TM_OT_DownloadOnlineMaterialLib,

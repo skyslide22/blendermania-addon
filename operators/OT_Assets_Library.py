@@ -1,3 +1,4 @@
+import os
 
 import bpy
 import uuid
@@ -83,7 +84,7 @@ def generate2020Assets(lib_root: str) -> None:
             ):
                 image_path = mat.node_tree.nodes["tex_D"].image.filepath
 
-            if image_path and get_game_doc_path_items_assets() not in fix_slash(image_path):
+            if image_path and not os.path.isabs(bpy.path.abspath(image_path)):     # absolute: default textures (new or old folder)
                 image_path = fix_slash(get_game_doc_path_items_assets() + fix_slash(image_path))
 
             with bpy.context.temp_override(id=mat):

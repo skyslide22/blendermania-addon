@@ -673,7 +673,7 @@ class TM_PT_ItemCollection_Advanced(Panel):
             col.scale_y = 0.8
             col.label(text="Collection instances (also nested ones) and meshes used by", icon="INFO")
             col.label(text="several objects or linked from a library are exported once")
-            col.label(text="to Items/_Shared and referenced, other items reuse them.")
+            col.label(text="to Items/_Blendermania/GbxAssets/ItemParts and referenced, other items reuse them.")
             col.label(text="Maps using this item need it embedded (map export does this).")
             col.label(text="Parts: meshes + collision only, not scaled per instance.")
             col.label(text="Mesh objects with modifiers, scale or flags stay in the item.")
@@ -801,7 +801,7 @@ class TM_PT_ItemCollection_Lightmap(Panel):
                 part_row.alignment = 'LEFT'
                 part_row.separator(factor=2)
                 part_row.operator("view3d.tm_info_tip", text=f"Shared: {g.shared_part}", icon='LINKED', emboss=False).tip = (
-                    f"'{g.shared_part}' is a shared part: its own file in Items/_Shared, referenced by this item "
+                    f"'{g.shared_part}' is a shared part: its own file in Items/_Blendermania/GbxAssets/ItemParts, referenced by this item "
                     "instead of embedded. Other items using the same collection / mesh use the same file")
 
             # actions always visible; move into the expanded part if you prefer

@@ -1,7 +1,9 @@
 """
 Shared parts (Plans/SharedParts_Plan.md): items with the collection flag "Shared Parts" (CollectionProp.SHARED_PARTS)
 don't copy reused content into their Item.Gbx. Each source is exported once as a part: its own fbx + config, converted
-by the dotnet command `convert-part` into files under Items/_Shared/<source blend>/ (the converter decides which files,
+by the dotnet command `convert-part` into files under Items/_Blendermania/GbxAssets/ItemParts/<source blend>/
+(older versions: Items/_Shared/<source blend>/, still referenced by items exported then; index entries there are
+converted again into the new folder) (the converter decides which files,
 e.g. .Mesh.Gbx + .Shape.Gbx). The item config places the part (InstanceConfig -> InstanceCollectionConfig with
 PartFiles) and the converter references the files.
 
@@ -478,7 +480,8 @@ def identity_key(source: PartSource, scale: float) -> str:
 
 
 def shared_items_dir() -> str:
-    return fix_slash(get_game_doc_path_items() + "/_Shared/")
+    from .Folders import GBX_ASSETS, ITEM_PARTS, ROOT
+    return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{GBX_ASSETS}/{ITEM_PARTS}/")
 
 
 def shared_work_dir() -> str:

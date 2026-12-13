@@ -46,16 +46,11 @@ LIBRARY_DEFAULT_COLOR = "tm_library_default_color"  # custom prop: original cus_
 # paths / installed state
 # -----------------------------
 def get_default_install_root() -> Path | None:
-    """Items/_BlenderAssets/MaterialAssetsLibrary, next to the addon's other downloads (None if the game folder is unknown).
+    """Items/_Blendermania/Assets/MaterialAssetsLibrary, next to the addon's other downloads (None if the game folder is
+    unknown); an install of an older version in Items/_BlenderAssets/MaterialAssetsLibrary is used there.
     Inside Items, so its textures can also be referenced by custom assets (bitmaps/texture sets) without copies."""
-    from .Functions import get_game_doc_path_items_assets, GameFolderUnknown
-    try:
-        path = Path(get_game_doc_path_items_assets())
-    except GameFolderUnknown:
-        return None
-    if not path.is_absolute() or not path.parent.is_dir():  # Items folder must exist
-        return None
-    return path / "MaterialAssetsLibrary"
+    from .Folders import MATERIAL_ASSETS_LIBRARY, install_dir
+    return install_dir(MATERIAL_ASSETS_LIBRARY)
 
 
 def _is_library_folder(path: Path) -> bool:
@@ -1015,7 +1010,7 @@ def add_online_library() -> str:
 
 
 def download_online_materiallib() -> Path:
-    """MaterialLib.txt of the online library (checksum verified) into Items/_BlenderAssets/MaterialAssetsLibrary/online;
+    """MaterialLib.txt of the online library (checksum verified) into <install root>/online (Items/_Blendermania/Assets/MaterialAssetsLibrary);
     the Material Lib setting is pointed at it"""
     import hashlib
     from .Constants import MATERIAL_ONLINE_LIB_MATERIALLIB_URL, MATERIAL_ONLINE_LIB_MATERIALLIB_SHA
@@ -1047,3 +1042,66 @@ def download_online_materiallib() -> Path:
         debug(f"saving settings after MaterialLib.txt download failed: {e}")
     return target
 
+
+
+# --- versions / updates of the online library and its MaterialLib.txt (Asset Library panel) ---
+def get_online_library_version() -> str | None:
+    """version of the installed library extension (its blender_manifest.toml), None if not installed"""
+    import tomllib
+    from .Constants import MATERIAL_ONLINE_LIB_PKG_ID
+    _index, repo = _online_repo()
+    if repo is None:
+        return None
+    try:
+        with open(os.path.join(repo.directory, MATERIAL_ONLINE_LIB_PKG_ID, "blender_manifest.toml"), "rb") as f:
+            return tomllib.load(f).get("version")
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def check_online_update() -> dict:
+    """{"installed", "latest", "update"} of the library extension; raises when the repository can't be read"""
+    from .Constants import MATERIAL_ONLINE_LIB_REPO_URL, MATERIAL_ONLINE_LIB_PKG_ID
+    data = get_json(MATERIAL_ONLINE_LIB_REPO_URL)
+    latest = next((p.get("version") for p in data.get("data", []) if p.get("id") == MATERIAL_ONLINE_LIB_PKG_ID), None)
+    installed = get_online_library_version()
+    return {"installed": installed, "latest": latest,
+            "update": bool(latest and installed and version_key(latest) > version_key(installed))}
+
+
+def update_online_library() -> str:
+    """newest version of the library extension (Blender's own sync + install). Raises RuntimeError."""
+    from .Constants import MATERIAL_ONLINE_LIB_PKG_ID
+    if not getattr(bpy.app, "online_access", False):
+        raise RuntimeError("enable Allow Online Access first (Preferences > System)")
+    index, repo = _online_repo()
+    if repo is None:
+        raise RuntimeError("the online library is not added")
+    try:
+        bpy.ops.extensions.repo_sync(repo_index=index)
+        bpy.ops.extensions.package_install(repo_index=index, pkg_id=MATERIAL_ONLINE_LIB_PKG_ID)
+    except (RuntimeError, AttributeError, TypeError) as e:
+        raise RuntimeError(f"update failed ({e}): update it in Preferences > Get Extensions") from e
+    reset_library_index()
+    return f"Online material library: {get_online_library_version() or '?'}"
+
+
+def get_online_materiallib_file() -> Path | None:
+    """the downloaded MaterialLib.txt of the online library (None if not downloaded)"""
+    root = get_default_install_root()
+    path = root / "online" / "MaterialLib.txt" if root is not None else None
+    return path if path is not None and path.is_file() else None
+
+
+def check_materiallib_update() -> dict:
+    """{"installed", "latest", "update", "file": True}: the downloaded MaterialLib.txt against the published checksum"""
+    from .Constants import MATERIAL_ONLINE_LIB_MATERIALLIB_SHA
+    req = urllib.request.Request(MATERIAL_ONLINE_LIB_MATERIALLIB_SHA, headers={"User-Agent": "blendermania-addon"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        m = re.search(r"[0-9a-fA-F]{64}", r.read().decode("utf-8", "ignore"))
+    if m is None:
+        raise RuntimeError("no checksum published")
+    latest = m.group(0).lower()
+    path = get_online_materiallib_file()
+    installed = _sha256_of(path) if path is not None else None
+    return {"installed": installed and installed[:8], "latest": latest[:8], "update": installed != latest, "file": True}

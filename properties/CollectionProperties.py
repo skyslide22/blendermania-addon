@@ -450,7 +450,7 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.SHARED_PARTS, BoolProperty(
         name="Shared Parts", default=False,
         description="Keep reused content in separate files: every collection instance of this item is exported once as a "
-                    "shared part (Items/_Shared) and referenced instead of copied into the item. Other items with this "
+                    "shared part (Items/_Blendermania/GbxAssets/ItemParts) and referenced instead of copied into the item. Other items with this "
                     "option reuse the same files. Maps using the item need its files embedded (map export does this)"))
     setattr(bpy.types.Collection, CollectionProp.SHARED_PART_FILES, StringProperty(
         name="Shared Part Files", default="", options={"HIDDEN"},

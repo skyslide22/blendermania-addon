@@ -462,7 +462,7 @@ def register_asset_properties():
     bpy.types.Scene.tm_asset_copy_images = BoolProperty(
         name="Copy Images", default=False,
         description="Copy imported images into this library's image store, so they can be changed without touching "
-                    "the original (e.g. internal game assets in Items/_BlenderAssets). Off: images inside the game Items "
+                    "the original (e.g. internal game assets in Items/_Blendermania/Assets). Off: images inside the game Items "
                     "folder are referenced in place (no duplicate), other images are copied anyway")
 
     register_active_sync()

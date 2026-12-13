@@ -95,7 +95,7 @@ class TM_OT_EditAssetLibrary(Operator):
 class TM_OT_CreateAssetLibrary(Operator):
     bl_idname = "tm.create_asset_library"
     bl_label = "Create New Custom Asset Library"
-    bl_description = ("New empty .blend in Items/_BlenderAssets/<Name>/<Name>.blend, declared as asset library "
+    bl_description = ("New empty .blend in Items/_Blendermania/Assets/<Name>/<Name>.blend, declared as asset library "
                       "and added to the preferences. The current file stays open (use Edit to open the new one)")
 
     name: StringProperty(name="Name", default="", options={"SKIP_SAVE"})
@@ -113,7 +113,7 @@ class TM_OT_CreateAssetLibrary(Operator):
             col.alert = True
             col.label(text=error, icon="ERROR")
         elif self.name:
-            col.label(text=f"_BlenderAssets/{self.name.strip()}/{self.name.strip()}.blend", icon="FILE_BLEND")
+            col.label(text=f"_Blendermania/Assets/{self.name.strip()}/{self.name.strip()}.blend", icon="FILE_BLEND")
 
     def execute(self, context):
         error = AL.validate_new_name(self.name)
@@ -163,7 +163,7 @@ class TM_OT_ToggleEmbedItemsHint(Operator):
 class TM_OT_RefreshAssetLibraries(Operator):
     bl_idname = "tm.refresh_asset_libraries"
     bl_label = "Refresh"
-    bl_description = "Search Items/_BlenderAssets again for asset libraries"
+    bl_description = "Search Items/_Blendermania/Assets (and the old Items/_BlenderAssets) again for asset libraries"
     bl_options = {"INTERNAL"}
 
     def execute(self, context):

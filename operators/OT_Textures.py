@@ -33,6 +33,10 @@ def update_texture_folder(tex_src:str = ""):
     tex_src_new = tex_src # DEFAULT
     tex_src_type= tm_props.LI_TextureSources
 
+    if tex_src_type != "MOD":
+        from ..utils.TextureMods import restore_original_textures
+        restore_original_textures()      # images a mod changed get their own file back first
+
     if tex_src_type == "CUSTOM":
         tex_src_new = tm_props.ST_TextureSource
         if tex_src_new == "": 
@@ -59,7 +63,7 @@ def update_texture_folder(tex_src:str = ""):
             return
         lines = [f"{found} textures in {os.path.basename(mod.rstrip('/'))}", f"{swapped} images now use the mod"]
         if linked:
-            lines.append(f"{linked} matching images are linked from a library (read-only, unchanged)")
+            lines.append(f"{linked} of them belong to linked library materials: shown until the file is reopened")
         show_report_popup("Mod textures", lines, "INFO" if found else "ERROR")
         return
 

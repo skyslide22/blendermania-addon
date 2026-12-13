@@ -45,15 +45,18 @@ def _local_items() -> str | None:
 
 
 def rebase_on_local_items(path: str) -> str | None:
-    """existing file at the same place inside this machine's Items folder (tries every '/Items/' of the path)"""
+    """existing file at the same place inside this machine's Items folder (tries every '/Items/' of the path), also
+    in the other folder layout (old Items/_BlenderAssets, Items/_Shared <-> Items/_Blendermania, utils/Folders.py)"""
     items = _local_items()
     if not items:
         return None
+    from .Folders import layout_alternatives
     norm = _norm(path)
     for m in re.finditer(r"/items/", norm, flags=re.IGNORECASE):
-        candidate = items + "/" + norm[m.end():]
-        if _exists(candidate):
-            return candidate
+        rel = norm[m.end():]
+        for candidate in [items + "/" + rel] + [items + "/" + alt for alt in layout_alternatives(rel)]:
+            if _exists(candidate):
+                return candidate
     return None
 
 
@@ -130,7 +133,7 @@ def _find_library(lib) -> str | None:
 def _find_image(img) -> str | None:
     old = _abspath(img, img.filepath)
     found = _rebase_material_library(old) or rebase_on_local_items(old)
-    if found is None and re.search(r"/(_BlenderAssets|MaterialAssetsLibrary)/", old, flags=re.IGNORECASE):
+    if found is None and re.search(r"/(_BlenderAssets|_Blendermania|MaterialAssetsLibrary)/", old, flags=re.IGNORECASE):
         found = _addon_texture(os.path.basename(old))
     return found
 
@@ -196,7 +199,13 @@ def _hints(result: dict) -> list:
         if not installed:
             hints.append("Material Library textures: install it in Blendermania > Asset Library")
     items = _local_items()
-    if any("/_blenderassets/textures/" in p for p in paths) and not (items and os.path.isdir(items + "/_BlenderAssets/Textures")):
+    from .Functions import get_game_doc_path_items_assets_textures
+    try:
+        textures_installed = bool(items) and os.path.isdir(get_game_doc_path_items_assets_textures())
+    except Exception:
+        textures_installed = False
+    if (any("/_blenderassets/textures/" in p or "/_blendermania/assets/defaulttextures/" in p for p in paths)
+            and not textures_installed):
         hints.append("Addon textures: Texture Mods > Install & Update")
     return hints
 

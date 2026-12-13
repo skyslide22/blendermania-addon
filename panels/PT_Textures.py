@@ -47,7 +47,7 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
             "-> This is optional and can be kept empty (defaults will be used)",
             "-> Select a source folder to load all textures from",
             "----> You can also re-link all used textures, or reset to default",
-            "----> Default textures are located in Items/_BlenderAssets/Textures/",
+            "----> Default textures are located in Items/_Blendermania/Assets/DefaultTextures/",
             "",
             "Install & Update",
             "-> You can install the game textures from a CDN",

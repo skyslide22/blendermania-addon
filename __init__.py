@@ -122,7 +122,7 @@ from .panels.PT_EditorTrails            import *
 from .panels.PT_Items_Placement         import *
 from .panels.PT_Animation               import *
 from .panels.PT_AssetLibrary             import register as register_asset_library_panels, unregister as unregister_asset_library_panels
-from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries   # view panel, registered with the views
+from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries, ASSET_LIBRARY_SUBPANELS   # view panel, registered with the views
 from .operators                         import OT_AssetLibraries
 from .operators                         import OT_MovingTexture
 from .utils                             import AtlasUvOverlay
@@ -210,6 +210,8 @@ classes = (
     TM_OT_Settings_UpdateAddonCheckForNewRelease,
     TM_OT_Settings_OpenUrl,
     TM_OT_Settings_OpenFolder,
+    TM_OT_Settings_OpenBlendermaniaFolder,
+    TM_OT_Settings_ClearCache,
     TM_OT_Settings_DebugAll,
     TM_OT_Settings_OpenConvertReport,
     TM_PT_Settings_Experimentals,
@@ -368,6 +370,7 @@ classes = (
     # textures
     #TM_PT_Textures,
     TM_PT_Textures_Install,
+    *ASSET_LIBRARY_SUBPANELS,     # subpanels of TM_PT_AssetLibraries (registered before, with the views)
     TM_OT_Textures_ToggleModwork,
     TM_OT_Textures_UpdateTextureSource,
     *TEXTURE_MOD_CLASSES,
@@ -467,6 +470,8 @@ def register():
     bpy.types.Scene.tm_props_cfg_placement_template_ui  = EnumProperty(items=get_item_config_template_names_enum)
     # local templates (settings.json), runtime only: not saved into the blend file
     bpy.types.WindowManager.tm_local_placement_templates = CollectionProperty(type=ItemPlacementTemplate)
+    bpy.types.WindowManager.tm_show_addon_folders = BoolProperty(name="Addon folders", default=False,
+        description="Show the folders Blendermania writes into Items (Items/_Blendermania)")
     bpy.types.DATA_PT_EEVEE_light.append(draw_nightonly_option)
 
     bpy.types.VIEW3D_MT_add.prepend(OT_MediaTrackerClipTriggerTemplates.add_menu_item)
@@ -594,6 +599,7 @@ def unregister():
     del bpy.types.Scene.tm_props_cfg_placement_templates
     del bpy.types.Scene.tm_props_cfg_placement_template_ui
     del bpy.types.WindowManager.tm_local_placement_templates
+    del bpy.types.WindowManager.tm_show_addon_folders
     # del bpy.types.Scene.tm_props_itemxml_templates
     del bpy.types.Object.location_before 
 

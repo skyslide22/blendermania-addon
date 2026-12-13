@@ -58,7 +58,7 @@ class TM_PT_AssetLibrary_Main(GBXPanelBase, Panel):
             "",
             "IMPORTANT: assets are referenced by items via their exported files,",
             "-> the .blend with your assets must be saved INSIDE the Trackmania Items folder",
-            "----> e.g. Items/_BlenderAssets/MyAssets/MyAssets.blend",
+            "----> e.g. Items/_Blendermania/Assets/MyAssets/MyAssets.blend",
             "-> export them (Export > Export All) before exporting items that use them",
             "-> link (don't append) them into your item .blend files via the Asset Browser",
             "-> maps using such items need EmbedItems (github.com/AchimBunke/EmbedItems),",
@@ -129,7 +129,7 @@ def draw_common(layout, mat):
     row.enabled = False
     img = getattr(props, "image", None)
     if img:
-        if is_reference_record(img):  # shared original (e.g. _BlenderAssets), not a copy in this library
+        if is_reference_record(img):  # shared original (e.g. internal game assets), not a copy in this library
             row.label(text=f"{img.name} (shared, not copied)", icon="LINKED")
         else:
             row.label(text=img.name, icon="IMAGE_DATA")

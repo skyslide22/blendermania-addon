@@ -8,7 +8,7 @@ Sources:
 - ITEM_FILE   *.Item.Gbx in the Items folder that no blend item exports: placed as a placeholder proxy (proxies.py)
 - (VANILLA    later: game items, also as proxies)
 
-Cache: Items/_BlenderAssets/MapItemCache/ (blends/*.json indexes, items.json item file info, icons/*.webp,
+Cache: Items/_Blendermania/Cache/MapItemCache/ (utils/Folders.py; blends/*.json indexes, items.json item file info, icons/*.webp,
 maps/<map>/Items/... embedded files of imported maps)
 """
 from __future__ import annotations
@@ -39,8 +39,8 @@ KIND_LABELS = {
     KIND_ITEM_FILE: "Item Files",
 }
 
-CACHE_FOLDER = "_BlenderAssets/MapItemCache"
-SKIPPED_ITEM_FOLDERS = {"_blenderassets"}
+CACHE_FOLDER = "_Blendermania/Cache/MapItemCache"     # relative to Items (Folders.ROOT/CACHE/MAP_ITEM_CACHE)
+SKIPPED_ITEM_FOLDERS = {"_blenderassets", "_blendermania", "_shared"}   # addon folders (utils/Folders.py), no items
 ITEM_SCAN_TTL = 30.0          # seconds the Items folder scan is reused
 
 

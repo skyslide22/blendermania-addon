@@ -3,7 +3,9 @@
 - A .blend is declared an asset library by `Scene.tm_is_asset_library` (any scene). Only then the TM Asset tab
   is shown. The installed internal game assets blend counts as declared without the flag (releases predate it), and a
   file that already has own TM assets is declared once on load (files from before the flag existed).
-- A declared, saved .blend inside Items/_BlenderAssets writes a marker file (MARKER_FILE) into its folder, so the
+- Libraries live in Items/_Blendermania/Assets (utils/Folders.py); libraries in the old Items/_BlenderAssets are still
+  found and used, new ones are created in the new folder.
+- A declared, saved .blend inside one of these roots writes a marker file (MARKER_FILE) into its folder, so the
   Asset Library panel can list libraries without opening .blend files. Library = that folder (Blender asset
   libraries are folders), registered in the preferences with its folder name and import method Link.
 - The original addon asset library (download "Install Complete Asset Library") lives in its own folder
@@ -27,7 +29,8 @@ MARKER_FILE = "blendermania_asset_library.json"
 MARKER_FORMAT = 1
 ADDON_ASSETS_LIB_FOLDER = "AddonAssetsLibrary"
 # folders below _BlenderAssets that are no custom libraries (own install boxes / plain texture stores)
-MANAGED_FOLDERS = {"internalgameassets", "defaultassets", "materialassetslibrary", ADDON_ASSETS_LIB_FOLDER.lower(), "textures"}
+MANAGED_FOLDERS = {"internalgameassets", "defaultassets", "materialassetslibrary", ADDON_ASSETS_LIB_FOLDER.lower(), "textures",
+                   "defaulttextures", "mapitemcache", "modcache", "lightanims"}
 SCAN_DEPTH = 2          # _BlenderAssets/<Name>/ and _BlenderAssets/<Group>/<Name>/
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-.]*$")
 
@@ -40,27 +43,32 @@ def _norm(path) -> str:
 
 
 def assets_root() -> Path | None:
-    """Items/_BlenderAssets (None if the game Items folder is unknown)"""
-    from .Functions import get_game_doc_path_items_assets
-    try:
-        path = Path(get_game_doc_path_items_assets())
-    except Exception:
-        return None
-    if not path.is_absolute() or not path.parent.is_dir():
-        return None
-    return path
+    """Items/_Blendermania/Assets: where new libraries go (None if the game Items folder is unknown)"""
+    from .Folders import assets_dir
+    return assets_dir()
+
+
+def assets_roots() -> list[Path]:
+    """all folders with libraries: Items/_Blendermania/Assets, then the old Items/_BlenderAssets"""
+    from .Folders import asset_roots
+    return asset_roots()
+
+
+def old_assets_root() -> Path | None:
+    from .Folders import old_assets_dir
+    return old_assets_dir()
 
 
 def addon_assets_library_root() -> Path | None:
-    root = assets_root()
-    return root / ADDON_ASSETS_LIB_FOLDER if root else None
+    """the addon asset library: an existing install in _BlenderAssets stays there, new installs go to Assets"""
+    from .Folders import ADDON_ASSETS_LIBRARY, install_dir
+    return install_dir(ADDON_ASSETS_LIBRARY)
 
 
 def is_inside_assets_root(filepath: str) -> bool:
-    root = assets_root()
-    if not root or not filepath:
+    if not filepath:
         return False
-    return _norm(filepath).startswith(_norm(root) + os.sep)
+    return any(_norm(filepath).startswith(_norm(root) + os.sep) for root in assets_roots())
 
 
 # -----------------------------
@@ -153,13 +161,14 @@ _scan_cache = {"time": 0.0, "root": None, "result": []}
 
 
 def scan_libraries(force: bool = False) -> list[dict]:
-    """declared libraries below _BlenderAssets: [{name, path, blends}] (cached 3 s, panels call this every redraw)"""
-    root = assets_root()
+    """declared libraries below _Blendermania/Assets and the old _BlenderAssets: [{name, path, blends}]
+    (cached 3 s, panels call this every redraw)"""
+    roots = assets_roots()
     now = time.monotonic()
-    if not force and _scan_cache["root"] == str(root) and now - _scan_cache["time"] < 3.0:
+    if not force and _scan_cache["root"] == str(roots) and now - _scan_cache["time"] < 3.0:
         return _scan_cache["result"]
     result = []
-    if root and root.is_dir():
+    for root in (r for r in roots if r.is_dir()):
         def walk(folder: Path, depth: int):
             try:
                 entries = sorted((e for e in os.scandir(folder) if e.is_dir()), key=lambda e: e.name.lower())
@@ -175,7 +184,7 @@ def scan_libraries(force: bool = False) -> list[dict]:
                 elif depth < SCAN_DEPTH:
                     walk(sub, depth + 1)
         walk(root, 1)
-    _scan_cache.update(time=now, root=str(root), result=result)
+    _scan_cache.update(time=now, root=str(roots), result=result)
     return result
 
 
@@ -256,8 +265,9 @@ def validate_new_name(name: str) -> str | None:
         return "Use letters, digits, space, _ - . (starting with a letter or digit)"
     if name.lower() in MANAGED_FOLDERS:
         return f"'{name}' is reserved"
-    if (root / name).exists():
-        return f"_BlenderAssets/{name} already exists"
+    for r in assets_roots():
+        if (r / name).exists():
+            return f"{r.parent.name}/{r.name}/{name} already exists" if r == root else f"_BlenderAssets/{name} already exists"
     return None
 
 
@@ -365,7 +375,7 @@ def repoint_registered_root(root: Path, target: Path) -> None:
 
 
 def needs_migration() -> bool:
-    root = assets_root()
+    root = old_assets_root()       # very old installs were unzipped straight into _BlenderAssets
     return bool(root and root.is_dir() and (_old_library_files(root) or find_registered(root) is not None))
 
 
@@ -376,7 +386,9 @@ def migrate_addon_assets_library(blocking: bool = False) -> None:
     """old install -> ADDON_ASSETS_LIB_FOLDER. Files are moved right away, the image path fix runs in a thread."""
     if _migration["running"] or not needs_migration():
         return
-    root, target = assets_root(), addon_assets_library_root()
+    # stays inside _BlenderAssets: the moved blend's images point at '//../Textures/' (_BlenderAssets/Textures)
+    root = old_assets_root()
+    target = root / ADDON_ASSETS_LIB_FOLDER
     moved = move_old_install(root, target)
     repoint_registered_root(root, target)
     if moved:
@@ -445,6 +457,12 @@ def _ensure_libraries_registered():
 
 
 def _deferred_migration():
+    try:
+        from .Folders import write_readme, root
+        if root() is not None and root().is_dir():      # only once the addon wrote something there
+            write_readme()
+    except Exception as e:
+        print(f"Blendermania: writing Items/_Blendermania/README.txt failed: {e}")
     try:
         migrate_addon_assets_library()
     except Exception as e:

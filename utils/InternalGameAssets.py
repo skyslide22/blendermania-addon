@@ -2,7 +2,7 @@
 Internal game asset library: Image / Bitmap / TextureSet assets for the game's own textures, built from a pak extract.
 
 Layout (inside the game Items folder, so exported items can reference the files):
-    Items/_BlenderAssets/InternalGameAssets/
+    Items/_Blendermania/Assets/InternalGameAssets/   (installs of older versions: Items/_BlenderAssets/InternalGameAssets/, used there)
         TM2020_InternalGameAssets.blend      the assets (registered as asset library "TM2020 Internal Game Assets", LINK)
         blender_assets.cats.txt         Internal Game Assets/<Environment>/Bitmaps|Images|TextureSets
         <Env>/Media/Texture/...         re-exported Texture.Gbx (mirrors the game path) + copied images
@@ -71,7 +71,9 @@ def migrate_legacy_install() -> str | None:
     done = []
     old_lib = next((l for l in libs if l.name == LEGACY_LIB_NAME), None)
     new_root = get_internal_assets_root()
-    old_root = new_root.with_name(LEGACY_FOLDER) if new_root else None
+    from .Folders import old_assets_dir
+    old_assets = old_assets_dir()           # pre-rename installs were only ever in _BlenderAssets (renamed in place)
+    old_root = old_assets / LEGACY_FOLDER if old_assets else None
     if old_lib is not None and old_lib.path:
         old_root = Path(bpy.path.abspath(old_lib.path))
     if old_root is not None and old_root.is_dir() and old_root.name.lower() == LEGACY_FOLDER.lower():
@@ -134,14 +136,10 @@ def migrate_legacy_install() -> str | None:
 # paths / registration (main Blender)
 # -----------------------------
 def get_internal_assets_root() -> Path | None:
-    from .Functions import get_game_doc_path_items_assets, GameFolderUnknown
-    try:
-        path = Path(get_game_doc_path_items_assets())
-    except GameFolderUnknown:
-        return None
-    if not path.is_absolute() or not path.parent.is_dir():  # Items folder must exist
-        return None
-    return path / INTERNAL_ASSETS_FOLDER
+    """Items/_Blendermania/Assets/InternalGameAssets; an existing install in the old _BlenderAssets is used there
+    (utils/Folders.py). None if the game Items folder is unknown."""
+    from .Folders import INTERNAL_GAME_ASSETS, install_dir
+    return install_dir(INTERNAL_GAME_ASSETS)
 
 
 def get_built_internal_assets() -> Path | None:

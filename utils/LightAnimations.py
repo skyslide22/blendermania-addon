@@ -191,11 +191,11 @@ def strip_path(mat) -> Path:
     return blend_dir(mat) / strip_rel_path(mat)
 
 
-SHARED_DIR = "_BlenderAssets/LightAnims"
+SHARED_DIR = "_Blendermania/GbxAssets/LightAnims"     # relative to Items (Folders.ROOT/GBX_ASSETS/LIGHT_ANIMS)
 
 
 def shared_strip_dir(items: Path, blend_path: str) -> Path:
-    """one folder per .blend outside Items: Items/_BlenderAssets/LightAnims/<blend name>_<path hash>
+    """one folder per .blend outside Items: Items/_Blendermania/GbxAssets/LightAnims/<blend name>_<path hash>
     (the hash keeps two files with the same name apart)"""
     import hashlib
     real = os.path.normcase(os.path.realpath(blend_path))
@@ -208,7 +208,7 @@ def bake_strip(mat, item_dir: str | Path | None = None) -> Path:
     message for the user (outside the game's Items folder, no ramp).
     Where it goes (every item that uses the animation references this one file):
     - .blend inside Items: next to the .blend holding the animation (library animations: the library folder)
-    - local animation in a saved .blend outside Items: Items/_BlenderAssets/LightAnims/<blend>_<hash>/
+    - local animation in a saved .blend outside Items: Items/_Blendermania/GbxAssets/LightAnims/<blend>_<hash>/
     - unsaved .blend: next to the exported item (item_dir)"""
     from .AssetLibraryFunctions import _game_items_dir, _relative_inside
     items = _game_items_dir()

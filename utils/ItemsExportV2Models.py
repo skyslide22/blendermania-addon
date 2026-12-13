@@ -216,7 +216,7 @@ class AssetType(str, Enum):
     ImgFile = "ImgFile"
     Bitmap = "Bitmap"
     GameTexture = "GameTexture"   # path inside the game data (custom materials), nothing is shipped
-    Part = "Part"                 # shared part file (Items/_Shared/...), see utils/SharedParts.py
+    Part = "Part"                 # shared part file (Items/_Blendermania/GbxAssets/ItemParts/...), see utils/SharedParts.py
 
 class MaterialConfigType(str, Enum):
     Link = "Link"

@@ -1,5 +1,7 @@
-"""Blendermania tab > Asset Library: this file's declaration, libraries in Items/_BlenderAssets, create a new one,
-and the install boxes of the downloadable libraries (moved here from Settings)."""
+"""Blendermania tab > Asset Library, one subpanel per library:
+Material Library (online library, MaterialLib.txt, Offline foldout), Internal Game Assets, Helpful Plugins,
+Custom Asset Libraries (this file's declaration, libraries in Items/_Blendermania/Assets (+ old Items/_BlenderAssets),
+create a new one) and Legacy Textures."""
 
 from pathlib import Path
 
@@ -17,21 +19,20 @@ ASSET_LIBRARY_INFO = (
     "",
     "This file",
     "-> 'Declare as Asset Library' shows the TM Asset tab (create/export Bitmap, Image",
-    "----> and Texture Set assets). Save the file inside Items/_BlenderAssets/<Name>/",
+    "----> and Texture Set assets). Save the file inside Items/_Blendermania/Assets/<Name>/",
     "----> so items can reference the exported files and it appears in the list below",
     "",
-    "Libraries in _BlenderAssets",
-    "-> all declared libraries found in Items/_BlenderAssets",
+    "Asset libraries",
+    "-> all declared libraries found in Items/_Blendermania/Assets (and the old Items/_BlenderAssets)",
     "-> Import: adds it to the Blender preferences (Asset Browser), import method Link",
     "-> Remove: removes it from the preferences, the files stay",
     "-> Edit: opens its .blend",
     "",
     "Create New Custom Asset Library",
-    "-> new empty .blend in Items/_BlenderAssets/<Name>/, declared and imported",
+    "-> new empty .blend in Items/_Blendermania/Assets/<Name>/, declared and imported",
     "----> the current file stays open, use Edit to open the new library",
     "",
-    "Downloads",
-    "-> addon textures / asset library, Material Library, Internal Game Assets",
+    "Libraries to download: Material Library, Internal Game Assets, Helpful Plugins, Legacy Textures",
 )
 
 
@@ -57,43 +58,153 @@ class TM_PT_AssetLibraries(ViewPanelMixin, Panel):
         draw_info_button(self.layout, "Asset Library", ASSET_LIBRARY_INFO)
 
     def draw(self, context):
+        # shared .blend files: relink libraries/textures to this PC's install, list what is missing
+        self.layout.operator("tm.check_external_data", icon="LIBRARY_DATA_BROKEN")
+
+
+class _AssetLibrariesSub(Panel):
+    """subpanel of the Asset Library panel"""
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Blendermania"
+    bl_parent_id = "TM_PT_AssetLibraries"
+    bl_options = set()
+    icon = "NONE"
+    info: tuple = ()
+
+    def draw_header(self, context):
+        self.layout.label(icon=self.icon)
+
+    def draw_header_preset(self, context):
+        if self.info:
+            from .LibraryInstallUI import draw_info_button
+            draw_info_button(self.layout, self.bl_label, self.info)
+
+
+class _TM2020Sub(_AssetLibrariesSub):
+    @classmethod
+    def poll(cls, context):
+        return is_game_trackmania2020()
+
+
+class TM_PT_AssetLibraries_Material(_TM2020Sub):
+    """1. BigthirstyTM material library: online library (append mode, version), MaterialLib.txt, offline foldout"""
+    bl_label = "Material Library"
+    bl_idname = "TM_PT_AssetLibraries_Material"
+    bl_order = 0
+    icon = ICON_MATERIAL
+
+    def draw_header_preset(self, context):
+        from .LibraryInstallUI import draw_info_button, MATERIAL_LIBRARY_INFO
+        row = self.layout.row(align=True)
+        row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
+        draw_info_button(row, "Material Library", MATERIAL_LIBRARY_INFO)
+
+    def draw(self, context):
+        from .LibraryInstallUI import draw_material_library_online, draw_materiallib
+        tm_props = get_global_props()
+        draw_material_library_online(self.layout, tm_props)
+        draw_materiallib(self.layout, tm_props)
+
+
+class TM_PT_AssetLibraries_MaterialOffline(_TM2020Sub):
+    """Material Library > Offline: zip install for older Blender versions (rarely used)"""
+    bl_label = "Offline"
+    bl_idname = "TM_PT_AssetLibraries_MaterialOffline"
+    bl_parent_id = "TM_PT_AssetLibraries_Material"
+    bl_options = {"DEFAULT_CLOSED"}
+    icon = "PACKAGE"
+
+    def draw(self, context):
+        from .LibraryInstallUI import draw_material_library_offline
+        draw_material_library_offline(self.layout, get_global_props())
+
+
+class TM_PT_AssetLibraries_Internal(_TM2020Sub):
+    """2. Internal Game Assets: installed version + update check, open the library .blend, install"""
+    bl_label = "Internal Game Assets"
+    bl_idname = "TM_PT_AssetLibraries_Internal"
+    bl_order = 1
+    icon = ICON_TEXTURE
+
+    def draw_header_preset(self, context):
+        from .LibraryInstallUI import draw_info_button, INTERNAL_ASSETS_INFO
+        draw_info_button(self.layout, "Internal Game Assets", INTERNAL_ASSETS_INFO)
+
+    def draw(self, context):
+        from .LibraryInstallUI import draw_internal_assets
+        draw_internal_assets(self.layout, context.scene, show_build=SHOW_INTERNAL_ASSETS_BUILD)
+
+
+class TM_PT_AssetLibraries_Plugins(_TM2020Sub):
+    """3. optional BigthirstyTM extensions (Studio Lights, Materials Toolbox), each with its installed state"""
+    bl_label = "Helpful Plugins"
+    bl_idname = "TM_PT_AssetLibraries_Plugins"
+    bl_order = 2
+    bl_options = {"DEFAULT_CLOSED"}
+    icon = "PLUGIN"
+
+    def draw_header_preset(self, context):
+        self.layout.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
+
+    def draw(self, context):
+        from .LibraryInstallUI import draw_bigthirsty_extras
+        draw_bigthirsty_extras(self.layout)
+
+
+class TM_PT_AssetLibraries_Custom(_AssetLibrariesSub):
+    """4. own asset libraries: declare this file, all libraries in Items/_Blendermania/Assets, create one"""
+    bl_label = "Custom Asset Libraries"
+    bl_idname = "TM_PT_AssetLibraries_Custom"
+    bl_order = 3
+    icon = "ASSET_MANAGER"
+    info = ASSET_LIBRARY_INFO
+
+    def draw(self, context):
         layout = self.layout
         self.draw_this_file(layout)
         layout.separator()
         self.draw_library_list(layout)
-        layout.separator()
-        self.draw_downloads(layout, context)
 
     # --- this file ------------------------------------------------------------------------------
     def draw_this_file(self, layout) -> None:
+        from .LibraryInstallUI import is_blend_in_items_folder
         box = layout.box()
         col = box.column(align=True)
         col.label(text="This File", icon="FILE_BLEND")
         declared = AL.is_declared()
+        # assets are referenced by their exported files: only a saved .blend inside Items can provide them
+        if not bpy.data.filepath:
+            warn = col.column(align=True)
+            warn.alert = declared
+            warn.label(text="Not saved yet", icon=ICON_ERROR if declared else ICON_INFO)
+            warn.label(text="-> save it inside Trackmania/Items first")
+        elif not is_blend_in_items_folder():
+            warn = col.column(align=True)
+            warn.alert = True
+            warn.label(text="Not inside the Trackmania Items folder", icon=ICON_ERROR)
+            warn.label(text="-> items can't use its exported assets")
+        elif not AL.is_inside_assets_root(bpy.data.filepath):
+            sub = col.column(align=True)
+            sub.scale_y = 0.8
+            sub.label(text="Not in Items/_Blendermania/Assets:", icon=ICON_INFO)
+            sub.label(text="works, but isn't listed below")
         if declared:
             col.label(text="Asset library (TM Asset tab shown)", icon=ICON_CHECKED)
-            if not bpy.data.filepath:
-                warn = col.column(align=True)
-                warn.alert = True
-                warn.label(text="Not saved yet", icon=ICON_ERROR)
-            elif not AL.is_inside_assets_root(bpy.data.filepath):
-                warn = col.column(align=True)
-                warn.alert = True
-                warn.label(text="Not inside Items/_BlenderAssets", icon=ICON_ERROR)
-                warn.label(text="-> items can't use its exported assets")
             col.separator()
             col.operator("tm.declare_asset_library", text="Undeclare", icon="X").declare = False
         else:
+            col.separator()
             row = col.row(align=True)
             row.scale_y = 1.3
             row.operator("tm.declare_asset_library", text="Declare as Asset Library", icon=ICON_ASSETS).declare = True
 
-    # --- libraries in _BlenderAssets --------------------------------------------------------------
+    # --- libraries in Items/_Blendermania/Assets (+ old _BlenderAssets) ------------------------------------------
     def draw_library_list(self, layout) -> None:
         box = layout.box()
         col = box.column(align=True)
         row = col.row(align=True)
-        row.label(text="Libraries in _BlenderAssets", icon="ASSET_MANAGER")
+        row.label(text="Asset libraries", icon="ASSET_MANAGER")
         row.operator("tm.refresh_asset_libraries", text="", icon="FILE_REFRESH")
         root = AL.assets_root()
         if root is not None:
@@ -139,20 +250,30 @@ class TM_PT_AssetLibraries(ViewPanelMixin, Panel):
         row.scale_y = 1.3
         row.operator("tm.create_asset_library", text="Create New Custom Asset Library", icon="ADD")
 
-    # --- downloads (moved from Settings > Asset Libraries) ---------------------------------------
-    def draw_downloads(self, layout, context) -> None:
-        from .LibraryInstallUI import (draw_addon_textures, draw_material_library, draw_internal_assets,
-                                       draw_bigthirsty_extras)
-        tm_props = get_global_props()
-        col = layout.column(align=True)
-        col.label(text="Downloads", icon="IMPORT")
-        if is_game_trackmania2020():
-            draw_material_library(layout, tm_props)
-            draw_bigthirsty_extras(layout)
-            draw_internal_assets(layout, context.scene, show_build=SHOW_INTERNAL_ASSETS_BUILD)
-            draw_addon_textures(layout, tm_props)          # legacy downloads last
-        else:
-            draw_addon_textures(layout, tm_props)
-        layout.separator()
-        # shared .blend files: relink libraries/textures to this PC's install, list what is missing
-        layout.operator("tm.check_external_data", icon="LIBRARY_DATA_BROKEN")
+
+class TM_PT_AssetLibraries_Legacy(_AssetLibrariesSub):
+    """5. original addon downloads (textures for the addon shaders + pre-made materials)"""
+    bl_label = "Legacy Textures"
+    bl_idname = "TM_PT_AssetLibraries_Legacy"
+    bl_order = 4
+    bl_options = {"DEFAULT_CLOSED"}
+    icon = ICON_TEXTURE
+
+    def draw_header_preset(self, context):
+        from .LibraryInstallUI import draw_info_button, ADDON_TEXTURES_INFO
+        draw_info_button(self.layout, "Legacy addon textures", ADDON_TEXTURES_INFO)
+
+    def draw(self, context):
+        from .LibraryInstallUI import draw_addon_textures
+        draw_addon_textures(self.layout, get_global_props(), header=False)
+
+
+# registered after TM_PT_AssetLibraries (a view panel, registered with the views); parents before children
+ASSET_LIBRARY_SUBPANELS = (
+    TM_PT_AssetLibraries_Material,
+    TM_PT_AssetLibraries_MaterialOffline,
+    TM_PT_AssetLibraries_Internal,
+    TM_PT_AssetLibraries_Plugins,
+    TM_PT_AssetLibraries_Custom,
+    TM_PT_AssetLibraries_Legacy,
+)

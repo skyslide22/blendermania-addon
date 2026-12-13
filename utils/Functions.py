@@ -943,11 +943,20 @@ def get_game_doc_path_maps() -> str:
 
 
 def get_game_doc_path_items_assets() -> str:
-    return fix_slash(get_game_doc_path_items() + "/_BlenderAssets/")
+    """Items/_Blendermania/Assets/ (utils/Folders.py; libraries in the old Items/_BlenderAssets are still used)"""
+    from .Folders import ASSETS, ROOT
+    return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{ASSETS}/")
 
 
 def get_game_doc_path_items_assets_textures() -> str:
-    return fix_slash(get_game_doc_path_items_assets() + "/Textures/")
+    """the addon's default (viewport) textures: Items/_Blendermania/Assets/DefaultTextures/, or the old
+    Items/_BlenderAssets/Textures/ if only that exists"""
+    from .Folders import DEFAULT_TEXTURES, install_dir
+    path = install_dir(DEFAULT_TEXTURES)
+    if path is None:
+        from .Folders import ASSETS, ROOT
+        return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{ASSETS}/{DEFAULT_TEXTURES}/")
+    return fix_slash(str(path) + "/")
 
 
 def get_nadeo_importer_path() -> str:

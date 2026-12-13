@@ -73,6 +73,68 @@ class TM_OT_Settings_OpenFolder(Operator):
         return {"FINISHED"}
 
 
+class TM_OT_Settings_OpenBlendermaniaFolder(Operator):
+    """Open a folder of Items/_Blendermania (created if missing, with its README)"""
+    bl_idname = "view3d.tm_open_blendermania_folder"
+    bl_label = "Open Blendermania folder"
+    bl_description = "Open the folder in the file explorer (Items/_Blendermania, see its README.txt)"
+
+    folder: EnumProperty(items=[
+        ("ROOT", "Blendermania", "Items/_Blendermania: everything the addon writes into Items, README.txt says what is safe to delete"),
+        ("ASSETS", "Assets", "Asset libraries: installs (can be installed again) and your own libraries"),
+        ("CACHE", "Cache", "Safe to delete: rebuilt when needed"),
+        ("GBX_ASSETS", "GbxAssets", "Files exported items reference (light animations, shared parts): NOT safe to delete"),
+    ], default="ROOT")
+
+    @classmethod
+    def description(cls, context, props):
+        return next(i[2] for i in cls.__annotations__["folder"].keywords["items"] if i[0] == props.folder)
+
+    def execute(self, context):
+        from ..utils import Folders
+        path = {"ROOT": Folders.root, "ASSETS": Folders.assets_dir, "CACHE": Folders.cache_dir,
+                "GBX_ASSETS": Folders.gbx_assets_dir}[self.folder]()
+        if path is None:
+            self.report({"ERROR"}, "Game Items folder unknown: select the game / Nadeo.ini first")
+            return {"CANCELLED"}
+        Folders.write_readme()
+        path.mkdir(parents=True, exist_ok=True)
+        open_folder(str(path))
+        return {"FINISHED"}
+
+
+class TM_OT_Settings_ClearCache(Operator):
+    bl_idname = "view3d.tm_clear_cache"
+    bl_label = "Clear Cache"
+    bl_description = ("Delete Items/_Blendermania/Cache (map item list, item icons, items extracted from imported maps, "
+                      "unpacked texture mods). Everything is rebuilt when needed")
+    bl_options = {"REGISTER"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        import shutil
+        from ..utils import Folders
+        path = Folders.cache_dir()
+        if path is None or not path.is_dir():
+            self.report({"INFO"}, "Cache is empty")
+            return {"FINISHED"}
+        size = Folders.folder_size(path)
+        errors = []
+        for entry in path.iterdir():
+            try:
+                shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+            except OSError as e:
+                errors.append(f"{entry.name}: {e}")
+        Folders.invalidate_size_cache()
+        if errors:
+            self.report({"WARNING"}, f"Some files are in use and were kept: {errors[0]}")
+        else:
+            self.report({"INFO"}, f"Cache cleared ({size / 1048576:.1f} MB)")
+        return {"FINISHED"}
+
+
 class TM_OT_Settings_DebugAll(Operator):
     bl_idname = "view3d.tm_debug_all"
     bl_description = "Execute help"

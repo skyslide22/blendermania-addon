@@ -117,8 +117,9 @@ class TM_PT_Settings(Panel):
             row.operator("view3d.tm_open_folder", text="Work",   icon=ICON_FOLDER).folder = get_game_doc_path_work_items()
             row.operator("view3d.tm_open_folder", text="Items",  icon=ICON_FOLDER).folder = get_game_doc_path_items()
             row = col.row(align=True)
-            row.operator("view3d.tm_open_folder", text="Assets", icon=ICON_FOLDER).folder = get_game_doc_path_items_assets()
+            row.operator("view3d.tm_open_blendermania_folder", text="Blendermania", icon=ICON_FOLDER).folder = "ROOT"
             row.operator("view3d.tm_open_folder", text="Maps",   icon=ICON_FOLDER).folder = get_game_doc_path_maps()
+            _draw_addon_folders(box)
 
 
         col = layout.column(align=True)
@@ -392,3 +393,30 @@ class TM_PT_Settings_Views(Panel):
         n = len(prefs.hidden_views)
         if n:
             layout.label(text=f"{n} view(s) hidden", icon='INFO')
+
+
+def _draw_addon_folders(layout) -> None:
+    """Items/_Blendermania: Assets / Cache / GbxAssets (+ cache size, Clear Cache); collapsed by default"""
+    from ..utils import Folders
+    wm = bpy.context.window_manager
+    col = layout.column(align=True)
+    row = col.row(align=True)
+    shown = getattr(wm, "tm_show_addon_folders", False)
+    row.prop(wm, "tm_show_addon_folders", text="Addon folders (Items/_Blendermania)", emboss=False,
+             icon="DISCLOSURE_TRI_DOWN" if shown else "DISCLOSURE_TRI_RIGHT")
+    if not shown:
+        return
+    row = col.row(align=True)
+    row.operator("view3d.tm_open_blendermania_folder", text="Assets", icon=ICON_FOLDER).folder = "ASSETS"
+    row.operator("view3d.tm_open_blendermania_folder", text="Cache", icon=ICON_FOLDER).folder = "CACHE"
+    row.operator("view3d.tm_open_blendermania_folder", text="GbxAssets", icon=ICON_FOLDER).folder = "GBX_ASSETS"
+    row = col.row(align=True)
+    row.label(text=f"Cache: {Folders.cache_size() / 1048576:.1f} MB (safe to delete)")
+    row.operator("view3d.tm_clear_cache", text="Clear Cache", icon="TRASH")
+    sub = col.column(align=True)
+    sub.scale_y = 0.8
+    sub.label(text="GbxAssets: used by exported items, don't delete")
+    if (old := Folders.old_assets_dir()) is not None and old.is_dir() or (
+            (old_shared := Folders.old_shared_dir()) is not None and old_shared.is_dir()):
+        sub.label(text="Old _BlenderAssets / _Shared are still used where needed", icon="INFO")
+

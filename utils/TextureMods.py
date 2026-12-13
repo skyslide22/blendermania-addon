@@ -3,7 +3,7 @@
 - map_mod(map_path): the map's ModPackDesc (file name + locator url) via dotnet read-map, cached per map file
 - background download (thread + bpy timer) into the Mod folder: progress, cancel, .part file until complete
 - select_mod(path): texture source "MOD" + the mod path; update_textures_from_mod() swaps the image files of
-  Blender images whose names match a texture of the mod (zips are extracted to Items/_BlenderAssets/ModCache/)
+  Blender images whose names match a texture of the mod (zips are extracted to Items/_Blendermania/Cache/ModCache/)
 
 The operators always ask before a download (operators/OT_TextureMods.py); nothing here starts one on its own.
 """
@@ -246,7 +246,11 @@ def select_mod(path: str) -> None:
 def _cache_folder(zip_path: str) -> str:
     name = os.path.splitext(os.path.basename(zip_path))[0]
     _game_doc_path()
-    return fix_slash(os.path.realpath(get_game_doc_path_items_assets() + "/ModCache/" + name)) + "/"
+    from .Folders import MOD_CACHE, cache_sub
+    folder = cache_sub(MOD_CACHE)
+    if folder is None:
+        raise RuntimeError("Game Items folder unknown: select the game (Nadeo.ini) in the settings")
+    return fix_slash(os.path.realpath(str(folder / name))) + "/"
 
 
 def mod_texture_files(path: str) -> dict[str, str]:
@@ -285,22 +289,115 @@ def mod_texture_files(path: str) -> dict[str, str]:
     return files
 
 
-def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, int]:
-    """swap the image files of Blender images whose name matches a mod texture.
-    Returns (mod textures, images swapped, matching images skipped because they are linked from a library)."""
-    files = mod_texture_files(path)
-    swapped = linked = 0
-    for image in bpy.data.images:
-        if image.source not in {"FILE", "TILED"}:
-            continue
-        raw = image.name.split(".")[0].lower()
+# How a mod reaches an image (undone by restore_original_textures):
+# - file images: a new filepath. Linked ones (asset library materials, e.g. after a map import) only in memory: the
+#   library stays untouched and reopening the .blend shows the original again. Local ones keep the original path in
+#   "tm_mod_original" (saved with the file).
+# - packed local images (e.g. materials from Blender's online asset library): a new filepath would not show, Blender
+#   draws the packed pixels. A separate "<file> [mod]" image takes over all their users; the packed original stays
+#   (fake user) and the mod image names it in "tm_mod_of".
+_ORIGINAL_PATHS: dict[tuple[str, str], str] = {}
+_ORIGINAL_PROP = "tm_mod_original"
+_MOD_OF_PROP = "tm_mod_of"
+_FAKE_USER_PROP = "tm_mod_fake_user"
+
+
+def _image_key(image) -> tuple[str, str]:
+    return (image.library.filepath if image.library else "", image.name)
+
+
+def _remember_original(image) -> None:
+    if image.library is not None:
+        _ORIGINAL_PATHS.setdefault(_image_key(image), image.filepath)
+    elif _ORIGINAL_PROP not in image:
+        image[_ORIGINAL_PROP] = image.filepath
+
+
+def _original_path(image) -> str | None:
+    if image.library is not None:
+        return _ORIGINAL_PATHS.get(_image_key(image))
+    return image.get(_ORIGINAL_PROP)
+
+
+def _same_file(image, a: str, b: str) -> bool:
+    lib = image.library     # linked images: "//" paths are relative to their library
+    return os.path.normcase(bpy.path.abspath(a, library=lib)) == os.path.normcase(bpy.path.abspath(b, library=lib))
+
+
+def _mod_file_for(image, files: dict[str, str], prefer: str) -> str | None:
+    """by image name (RoadTech_D.dds) or, for images named otherwise (TM COLOR RoadTech_D.dds,
+    GBX_TS_..._Color), by its file name"""
+    raws = [image.name.split(".")[0].lower()]
+    if image.filepath:
+        raws.append(os.path.basename(image.filepath.replace("\\", "/")).split(".")[0].lower())
+    for raw in raws:
         new = files.get(f"{raw}.{prefer.lower()}") or files.get(f"{raw}.dds")
-        if not new or os.path.normcase(bpy.path.abspath(image.filepath)) == os.path.normcase(new):
+        if new:
+            return new
+    return None
+
+
+def _swap_packed(image, new: str) -> None:
+    mod = bpy.data.images.load(new, check_existing=False)
+    mod.name = f"{os.path.basename(new)} [mod]"
+    mod.colorspace_settings.name = image.colorspace_settings.name
+    mod.alpha_mode = image.alpha_mode
+    mod[_MOD_OF_PROP] = image.name
+    image[_FAKE_USER_PROP] = image.use_fake_user
+    image.user_remap(mod)
+    image.use_fake_user = True          # keep the packed original for restore_original_textures
+
+
+def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, int]:
+    """show the textures of a mod on Blender images whose name (or file name) matches a mod texture.
+    An earlier mod is undone first. Returns (mod textures, images swapped, of those linked from a library =
+    only until the file is reopened)."""
+    files = mod_texture_files(path)
+    restore_original_textures()
+    swapped = linked = 0
+    for image in list(bpy.data.images):
+        if image.source not in {"FILE", "TILED"} or _MOD_OF_PROP in image:
             continue
-        if image.library is not None:      # linked library images are read-only
-            linked += 1
+        new = _mod_file_for(image, files, prefer)
+        if not new:
             continue
-        image.filepath = new
-        image.reload()
+        if image.packed_file is not None and image.library is None:
+            if not image.users:
+                continue
+            _swap_packed(image, new)
+        else:
+            if _same_file(image, image.filepath, new):
+                continue
+            _remember_original(image)
+            image.filepath = new
+            image.reload()
         swapped += 1
+        linked += image.library is not None
     return len(files), swapped, linked
+
+
+def restore_original_textures() -> int:
+    """undo update_textures_from_mod (other mod, texture source back to Default/other): returns images restored"""
+    restored = 0
+    for mod in [i for i in bpy.data.images if _MOD_OF_PROP in i and i.library is None]:
+        name = mod[_MOD_OF_PROP]
+        original = next((i for i in bpy.data.images if i.name == name and i.library is None), None)
+        if original is not None:
+            mod.user_remap(original)
+            original.use_fake_user = bool(original.get(_FAKE_USER_PROP, False))
+            original.pop(_FAKE_USER_PROP, None)
+            restored += 1
+        bpy.data.images.remove(mod)
+    for image in bpy.data.images:
+        original = _original_path(image)
+        if original is None:
+            continue
+        if image.library is not None:
+            _ORIGINAL_PATHS.pop(_image_key(image), None)
+        else:
+            del image[_ORIGINAL_PROP]
+        if image.filepath != original:
+            image.filepath = original
+            image.reload()
+            restored += 1
+    return restored
