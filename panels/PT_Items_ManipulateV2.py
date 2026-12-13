@@ -292,51 +292,69 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
                 row.prop(light, "use_shadow", emboss=True, text="Cast Shadow", toggle=True, icon=ICON_SHADOW)
                 row.prop(light, LightProp.LIGHT_INVERTED, emboss=True, text="Inverted", toggle=True, icon=ICON_INVERTED)
 
-            if len(bpy.context.selected_objects) == 1 or True:
+            row = col.row(align=True)
+            row.label(text="Color", icon=ICON_LIGHT_COLOR)
+            row.prop(light, "color",  text="")
+
+            row = col.row(align=True)
+            row.label(text="Power", icon=ICON_LIGHT_POWER)
+            row.prop(light, "energy", text="")
+
+            row = col.row(align=True)
+            row.label(text="Radius", icon=ICON_LIGHT_RADIUS)
+            row.row().prop(light, "shadow_soft_size", text="")
+
+            if is_spotlight is True:
                 row = col.row(align=True)
-                row.label(text="Color", icon=ICON_LIGHT_COLOR)
-                row.prop(light, "color",  text="") 
-                
-                row = col.row(align=True)
-                row.label(text="Power", icon=ICON_LIGHT_POWER)
-                row.prop(light, "energy", text="") 
-                
-                row = col.row(align=True)
-                row.label(text="Radius", icon=ICON_LIGHT_RADIUS)
-                row.row().prop(light, "shadow_soft_size", text="") 
-
-
-                if is_spotlight is True:
-                    row = col.row(align=True)
-                    row.label(text="Outer angle", icon=ICON_LIGHT_RADIUS_OUT)
-                    row.row().prop(light, "spot_size", text="") 
-
-                    row = col.row(align=True)
-                    row.label(text="Inner angle", icon=ICON_LIGHT_RADIUS_IN)
-                    row.row().prop(light, "spot_blend", text="", slider=True) 
-
+                row.label(text="Outer angle", icon=ICON_LIGHT_RADIUS_OUT)
+                row.row().prop(light, "spot_size", text="")
 
                 row = col.row(align=True)
-                row.label(text="Area Emitting Radius")
-                row.row().prop(light, LightProp.LIGHT_EMITTING_RADIUS, text="")        
+                row.label(text="Inner angle", icon=ICON_LIGHT_RADIUS_IN)
+                row.row().prop(light, "spot_blend", text="", slider=True)
 
+            row = col.row(align=True)
+            row.label(text="Area Emitting Radius")
+            row.row().prop(light, LightProp.LIGHT_EMITTING_RADIUS, text="")
+            row = col.row(align=True)
+            row.label(text="Area Emitting Length")
+            row.row().prop(light, LightProp.LIGHT_EMITTING_LENGTH, text="")
+
+            if is_spotlight is True and is_advanced:
+                # tested in game: the count splits the cone into spots in a line, the emitting radius spreads them
+                col.separator()
                 row = col.row(align=True)
-                row.label(text="Area Emitting Length")
-                row.row().prop(light, LightProp.LIGHT_EMITTING_LENGTH, text="")
+                row.label(text="Spot Count")
+                row.row().prop(light, LightProp.LIGHT_SPOT_COUNT, text="")
+                if getattr(light, LightProp.LIGHT_SPOT_COUNT) > 1:
+                    col.label(text="Area Emitting Radius spreads the spots", icon="INFO")
 
-                if is_advanced:
-                    row = col.row(align=True)
-                    row.label(text="Attenuation Tension")
-                    row.row().prop(light, LightProp.LIGHT_ATTENUATION_TENSION, text="")
+            if is_advanced:
+                # fall-off of the full game light (CPlugLight); visible in game
+                col = light_box.column(align=True)
+                col.label(text="Attenuation")
+                row = col.row(align=True)
+                row.label(text="Tension")
+                row.row().prop(light, LightProp.LIGHT_ATTENUATION_TENSION, text="")
+                row = col.row(align=True)
+                row.label(text="Derivative At Zero")
+                row.row().prop(light, LightProp.LIGHT_ATTENUATION_DERIVATIVE_AT_ZERO, text="")
+                row = col.row(align=True)
+                row.label(text="HDR Radius Coefficient")
+                row.row().prop(light, LightProp.LIGHT_ATTENUATION_HDR_RADIUS_COEFF, text="")
 
-                    row = col.row(align=True)
-                    row.label(text="Attenuation Derivative At Zero")
-                    row.row().prop(light, LightProp.LIGHT_ATTENUATION_DERIVATIVE_AT_ZERO, text="")
+            if is_advanced:
+                self._draw_light_animation(light_box, light, is_spotlight is True)
+            elif getattr(light, LightProp.LIGHT_ANIM) is not None or \
+                    (is_spotlight is True and getattr(light, LightProp.LIGHT_SPOT_COUNT) > 1):
+                light_box.label(text="Animation / spot count set: only exported in Advanced", icon="INFO")
 
-                    row = col.row(align=True)
-                    row.label(text="Attenuation HDR Radius Coefficient")
-                    row.row().prop(light, LightProp.LIGHT_ATTENUATION_HDR_RADIUS_COEFF, text="")
-  
+            if get_object_moving_group(obj) is not None:
+                box = light_box.box()
+                box.label(text="Lights don't move with moving groups:", icon="ERROR")
+                box.label(text="the game keeps it at its start position")
+
+
         if is_Empty:
             col = layout.column()
             row = col.row(align=True)
@@ -380,6 +398,48 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
             start = item_lods[i - 1].distance if i > 0 else 0.0
             end   = item_lods[i].distance if i < lod_count - 1 else -1
             op.tip = f"{start:g} → {f'{end:g}' if end >= 0 else '∞'}"
+
+
+    def _draw_light_animation(self, layout, light, is_spot):
+        from ..ui.widgets.asset_picker import draw_asset_field
+        from ..utils.LightAnimations import get_ramp_node
+
+        col = layout.column(align=True)
+        col.separator()
+        row = draw_asset_field(col, light, LightProp.LIGHT_ANIM, "LIGHTANIM", text="Animation")
+        row.operator_menu_enum("tm.new_light_animation", "template", text="", icon="ADD")
+
+        anim = getattr(light, LightProp.LIGHT_ANIM)
+        if anim is None:
+            return
+
+        box = layout.box()
+        node = get_ramp_node(anim)
+        if node is None:
+            box.label(text=f"'{anim.name}' has no color ramp", icon="ERROR")
+        else:
+            row = box.row(align=True)
+            users = sum(1 for l in bpy.data.lights if getattr(l, LightProp.LIGHT_ANIM) == anim)
+            row.label(text="One loop, left to right" if users < 2 else f"Shared by {users} lights", icon="TIME")
+            from ..ui.widgets.template_picker import draw_template_buttons
+            from ..utils.TemplateLibrary import KIND_LIGHT_ANIMATION
+            sub = row.row(align=True)
+            sub.enabled = anim.library is None
+            draw_template_buttons(sub, KIND_LIGHT_ANIMATION, text="Template")
+            ramp = box.column()
+            ramp.enabled = anim.library is None
+            ramp.template_color_ramp(node, "color_ramp", expand=True)
+
+        col = box.column(align=True)
+        col.prop(light, LightProp.LIGHT_ANIM_TIMER)
+        col.prop(light, LightProp.LIGHT_ANIM_PERIOD)
+        row = col.row(align=True)
+        row.prop(light, LightProp.LIGHT_ANIM_RANDOM, toggle=True)
+        sub = row.row(align=True)
+        sub.enabled = getattr(light, LightProp.LIGHT_ANIM_RANDOM)
+        sub.prop(light, LightProp.LIGHT_ANIM_PERIOD_MAX, text="Max")
+        if is_spot:
+            box.label(text="Spot animations play in test mode, not in the map editor", icon="INFO")
 
 
     def is_light_of(self, o, kind):

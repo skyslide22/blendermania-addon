@@ -373,12 +373,15 @@ def _sync_image_preview(mat):
         L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
 
+from .LightAnimations import sync_lightanim_preview   # no cycle: LightAnimations imports this module lazily
+
 # asset type -> preview builder(mat). Add new asset types here; unknown types use the image preview.
 PREVIEW_BUILDERS = {
     "BITMAP": _sync_image_preview,
     "IMAGE": _sync_image_preview,
     "TEXTURESET": _sync_textureset_preview,
     "CUSTOMMATERIAL": _sync_custommaterial_preview,
+    "LIGHTANIM": sync_lightanim_preview,
 }
 
 
@@ -654,7 +657,7 @@ def collect_export_data(assets, config_fns, verify=True):
 
     for mat in assets:
         p = mat.tm_asset_properties
-        if p.asset_type in ("TEXTURESET", "CUSTOMMATERIAL"):   # containers only: no image, no files
+        if p.asset_type in ("TEXTURESET", "CUSTOMMATERIAL", "LIGHTANIM"):   # no image (light anims are baked by the item export)
             fn = config_fns.get(p.asset_type)
             out_assets.append({"name": mat.name, "type": p.asset_type, "image_id": "",
                                "gbx_out": "", "gbx_game_path": "",
@@ -731,6 +734,7 @@ CATALOGS = {
     "IMAGE": "Textures/Images",
     "TEXTURESET": "Textures/TextureSets",
     "CUSTOMMATERIAL": "Materials/CustomMaterials",
+    "LIGHTANIM": "Lights/Animations",
 }
 
 HEADER = (

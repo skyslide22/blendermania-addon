@@ -52,6 +52,9 @@ class TM_OT_CreateMaterialAsset(Operator):
         if self.asset_type == "TEXTURESET":
             props.texture_set.veget_material_kind = "BARK"   # explicit: unset ones are migrated by the old rule
         sync_preview(mat)       # after the type is set, so the preview matches it
+        if self.asset_type == "LIGHTANIM":
+            from ..utils.LightAnimations import apply_template, read_template
+            apply_template(mat, read_template("BUILTIN|Blink") or {"Interpolation": "CONSTANT", "Stops": [[0, "ffffff"], [0.5, "000000"]]})
 
         # type-dependent defaults -----------------------------------------
         if self.asset_type == "BITMAP":

@@ -24,10 +24,11 @@ ASSET_TYPES = [
     ("IMAGE", "Image", "Image Asset"),
     ("TEXTURESET", "TextureSet", "Material for Tree Models"),
     ("CUSTOMMATERIAL", "Custom Material", "Own or game textures on a Nadeo shading model"),
+    ("LIGHTANIM", "Light Animation", "Brightness/colour loop for lights (a color ramp, baked to an image at export)"),
 ]
 
 # asset types that only reference other assets: no image, no file, nothing to convert
-CONTAINER_ASSET_TYPES = {"TEXTURESET", "CUSTOMMATERIAL"}
+CONTAINER_ASSET_TYPES = {"TEXTURESET", "CUSTOMMATERIAL", "LIGHTANIM"}   # LIGHTANIM: its strip is baked by the item export
 
 USAGE_NAMES = [
     "Color", "Light", "Height2DuDv", "Render", "Height2DuDvLumi", "Height2NxNyNz",

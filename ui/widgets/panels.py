@@ -47,6 +47,34 @@ def set_hidden(view_id, hidden, context=None):
 
 VIEW_REGISTRY = []   # list of panel classes that can be toggled
 
+
+class ExternalView:
+    """toggle for panels registered elsewhere (e.g. NICE, registered late): their poll checks is_hidden(view_id)"""
+    def __init__(self, view_id, view_label, view_group="Core"):
+        self.view_id, self.view_label, self.view_group = view_id, view_label, view_group
+
+NICE_VIEW_ID = "nice"
+EXTERNAL_VIEWS = [ExternalView(NICE_VIEW_ID, "NICE", "Map & Tools")]
+
+def add_view_poll(panel_cls, view_id):
+    """hide a panel registered outside VIEW_REGISTRY via the Views settings (call before it is registered,
+    Blender only calls a poll that exists at registration); keeps the panel's own poll"""
+    if panel_cls.__dict__.get("_view_poll_id") == view_id:     # already wrapped (addon re-registered)
+        return
+    panel_cls._view_poll_id = view_id
+    own = panel_cls.__dict__.get("poll")
+    own = own.__func__ if isinstance(own, classmethod) else None
+
+    def poll(cls, context):
+        if is_hidden(view_id, context):
+            return False
+        return own(cls, context) if own else True
+    panel_cls.poll = classmethod(poll)
+
+def all_views():
+    """everything the Views settings / presets toggle"""
+    return [*VIEW_REGISTRY, *EXTERNAL_VIEWS]
+
 class ViewPanelMixin:
     view_id = ""          # stable id, never change once released
     view_label = ""       # shown in the Views panel
@@ -94,7 +122,7 @@ class TM_OT_view_preset(bpy.types.Operator):
     preset: StringProperty()   # "ALL", "MINIMAL" or a group name
  
     def execute(self, context):
-        for cls in VIEW_REGISTRY:
+        for cls in all_views():
             if self.preset == "ALL":
                 hide = False
             elif self.preset == "NONE":

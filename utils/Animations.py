@@ -414,14 +414,18 @@ def fit_timeline_end(scene, cycle_ms) -> int:
 def any_preview_active(scene) -> bool:
     fx = getattr(scene, "tm_fx_preview", None)
     return bool(scene.tm_preview_enabled or getattr(scene, "tm_preview_uv_anims", False)
+                or getattr(scene, "tm_preview_light_anims", False)
                 or (fx is not None and (fx.show or fx.show_trees)))
 
 
 def apply_uv_anims(scene) -> None:
-    """custom material UV animations follow the clock (materials, so no rest state like moving parts)"""
+    """custom material UV animations and light animations follow the clock"""
     if getattr(scene, "tm_preview_uv_anims", False):
         from .UvAnimPreview import set_time
         set_time(scene)
+    if getattr(scene, "tm_preview_light_anims", False):
+        from .LightAnimPreview import apply as apply_light_anims
+        apply_light_anims(scene)
 
 
 def redraw_viewports():
@@ -601,6 +605,27 @@ def _u_uv_anims(self, ctx):
     set_time(self)                        # off: time 0 = offset 0
     on_preview_toggled(self)
 
+def _u_light_anims(self, ctx):
+    from .LightAnimPreview import apply as apply_light_anims
+    apply_light_anims(self)               # off: restores the lights' own power/colour
+    on_preview_toggled(self)
+
+
+@persistent
+def tm_light_anims_save_pre(_dummy=None):
+    """never save the preview's power/colour: the user's values go into the file"""
+    from .LightAnimPreview import restore_all
+    restore_all()
+
+
+@persistent
+def tm_light_anims_save_post(_dummy=None):
+    scene = bpy.context.scene
+    if scene is not None and getattr(scene, "tm_preview_light_anims", False):
+        from .LightAnimPreview import apply as apply_light_anims
+        apply_light_anims(scene)
+
+
 def on_preview_toggled(scene):
     """an overlay preview (particles / trees) was switched on: keep a running clock going"""
     if any_preview_active(scene):
@@ -631,7 +656,8 @@ def disable_animation_preview(scene=None):
     except Exception:
         pass
 
-_PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "uv_anims", "active_collection_only")
+_PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "uv_anims", "light_anims",
+          "active_collection_only")
 
 def register_animation_preview():
     S = bpy.types.Scene
@@ -652,6 +678,9 @@ def register_animation_preview():
     S.tm_preview_uv_anims = BoolProperty(name="UV Anims", default=False, update=_u_uv_anims,
                                          description="Preview the UV animations of custom materials (TIAdd glow) "
                                                      "in Material Preview / Rendered shading")
+    S.tm_preview_light_anims = BoolProperty(name="Light Anims", default=False, update=_u_light_anims,
+                                            description="Preview light animations: power and colour of animated "
+                                                        "lights follow the clock (restored when switched off)")
     S.tm_preview_active_collection_only = BoolProperty(
         name="Active Collection Only", default=True, update=_u_scope,
         description="Preview only the item of the selected active object, else of the active collection (moving parts, particles, tree leaves, "
@@ -662,6 +691,8 @@ def register_animation_preview():
     H.undo_post.append(tm_undo_redo)
     H.redo_post.append(tm_undo_redo)
     H.load_post.append(tm_preview_load)
+    H.save_pre.append(tm_light_anims_save_pre)
+    H.save_post.append(tm_light_anims_save_post)
 
 def unregister_animation_preview():
     H = bpy.app.handlers
@@ -669,7 +700,9 @@ def unregister_animation_preview():
                     (H.depsgraph_update_post, tm_detect_edits),
                     (H.undo_post, tm_undo_redo),
                     (H.redo_post, tm_undo_redo),
-                    (H.load_post, tm_preview_load)):
+                    (H.load_post, tm_preview_load),
+                    (H.save_pre, tm_light_anims_save_pre),
+                    (H.save_post, tm_light_anims_save_post)):
         if fn in lst:
             lst.remove(fn)
     for fn in (_tick, _scope_watch):
@@ -677,5 +710,7 @@ def unregister_animation_preview():
             bpy.app.timers.unregister(fn)
     restore_rest()
     _clear_phase_copies()
+    from .LightAnimPreview import restore_all as restore_lights
+    restore_lights()
     for n in _PROPS:
         delattr(bpy.types.Scene, "tm_preview_" + n)

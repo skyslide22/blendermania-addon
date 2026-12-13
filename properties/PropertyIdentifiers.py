@@ -138,6 +138,12 @@ class LightProp(StrEnum):
     LIGHT_ATTENUATION_DERIVATIVE_AT_ZERO = "tm_light_attenuation_derivative_at_zero"
     LIGHT_ATTENUATION_HDR_RADIUS_COEFF = "tm_light_attenuation_hdr_radius_coefficient"
     LIGHT_INVERTED = "tm_light_inverted"
+    LIGHT_SPOT_COUNT = "tm_light_spot_count"
+    LIGHT_ANIM = "tm_light_anim"
+    LIGHT_ANIM_TIMER = "tm_light_anim_timer"
+    LIGHT_ANIM_PERIOD = "tm_light_anim_period"
+    LIGHT_ANIM_RANDOM = "tm_light_anim_random"
+    LIGHT_ANIM_PERIOD_MAX = "tm_light_anim_period_max"
 
 @unique
 class AssetProp(StrEnum):

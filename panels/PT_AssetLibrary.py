@@ -261,6 +261,33 @@ class TM_PT_AssetLibrary_CustomMaterial(AssetLibrary_TypePanel, Panel):
         draw_update_button(self.layout, mat, "CUSTOMMATERIAL")
 
 
+class TM_PT_AssetLibrary_LightAnimation(AssetLibrary_TypePanel, Panel):
+    bl_idname = "TM_PT_AssetLibrary_LightAnimation"
+    bl_label = "Light Animation"
+    asset_type = "LIGHTANIM"
+
+    def draw(self, context):
+        from ..utils.LightAnimations import get_ramp_node, strip_rel_path
+        mat = active_asset(context)
+        col = _draw_container_header(self.layout, mat)
+        node = get_ramp_node(mat)
+        if node is None:
+            col.label(text="No color ramp", icon="ERROR")
+        else:
+            col.label(text="One loop, left to right (the light's period sets its length)", icon="TIME")
+            col.template_color_ramp(node, "color_ramp", expand=True)
+        # baked by every item export that uses it
+        row = self.layout.row(align=True)
+        split = row.split(factor=0.25, align=True)
+        split.label(text="Target")
+        sub = split.row(align=True)
+        sub.enabled = False
+        try:
+            sub.label(text=strip_rel_path(mat), icon="FILE")
+        except ValueError as e:
+            sub.label(text=str(e), icon="ERROR")
+
+
 class TM_PT_AssetLibraryExport(GBXPanelBase, Panel):
     bl_idname = "TM_PT_AssetLibraryExport"
     bl_label = "Export"
@@ -290,6 +317,7 @@ classes = (
     TM_PT_AssetLibrary_Image,
     TM_PT_AssetLibrary_TextureSet,
     TM_PT_AssetLibrary_CustomMaterial,
+    TM_PT_AssetLibrary_LightAnimation,
     TM_PT_AssetLibraryExport,
 )
 

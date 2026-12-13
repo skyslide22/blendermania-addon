@@ -1,0 +1,14 @@
+{
+  "Interpolation": "LINEAR",
+  "Stops": [
+    [
+      0,
+      "ffffff"
+    ],
+    [
+      1,
+      "000000"
+    ]
+  ],
+  "Period": 2.0
+}

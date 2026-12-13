@@ -7,6 +7,21 @@ SIMPLE_OR_ADVANCED_ITEMS = [
     ('ADVANCED', "Advanced", "Advanced Light"),
 ]
 
+# game timers for light animations (CPlugLight.AnimTimerName), behaviour tested in game; other names act like GameTime
+LIGHT_ANIM_TIMER_ITEMS = [
+    ("RaceTime", "Race Time", "Starts with the race: holds during the countdown, restarts on respawn"),
+    ("GameTime", "Game Time", "Always runs, also in the map editor; never resets"),
+    ("TurboRoulette", "Turbo Roulette", "Restarts on respawn"),
+]
+
+
+def _on_anim_period_changed(light, _context):
+    # "random period per copy" picks between period and max: max can't be smaller
+    period = getattr(light, LightProp.LIGHT_ANIM_PERIOD)
+    if getattr(light, LightProp.LIGHT_ANIM_PERIOD_MAX) < period:
+        setattr(light, LightProp.LIGHT_ANIM_PERIOD_MAX, period)
+
+
 def register_light_properties():
         setattr(bpy.types.Light, 
                 LightProp.LIGHT_EMITTING_RADIUS, 
@@ -36,13 +51,42 @@ def register_light_properties():
                 BoolProperty(name="Enable Specular", description="", default=True))
         setattr(bpy.types.Light, 
                 LightProp.LIGHT_ATTENUATION_TENSION, 
-                FloatProperty(name="Attenuation Tension", description="", default=0.3, precision=3,))
+                FloatProperty(name="Attenuation Tension", description="How fast the light fades with distance (tested in game): near 0 = about the same brightness over the whole radius, 0.3 = default, 0.6 = light only close to the light, 1 = so steep that almost nothing is lit", default=0.3, precision=3,))
         setattr(bpy.types.Light, 
                 LightProp.LIGHT_ATTENUATION_DERIVATIVE_AT_ZERO, 
-                FloatProperty(name="Attenuation Derivative At Zero", description="", default=-1.5, precision=3, step=1))
+                FloatProperty(name="Attenuation Derivative At Zero", description="Steepness of the fall-off right at the light (how fast it starts to get darker)", default=-1.5, precision=3, step=1))
         setattr(bpy.types.Light, 
                 LightProp.LIGHT_ATTENUATION_HDR_RADIUS_COEFF, 
-                FloatProperty(name="Attenuation HDR Radius Coeff", description="", default=0.015625, step=0.001, precision=6))
+                FloatProperty(name="Attenuation HDR Radius Coeff", description="HDR part of the fall-off radius (effect not clear yet)", default=0.015625, step=0.001, precision=6))
+
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_SPOT_COUNT,
+                IntProperty(name="Spot Count", min=1, max=4, default=1,
+                            description="Spot only: splits the cone into this many spots side by side, spread by the "
+                                        "emitting radius (0 = all on top of each other, too large = cut off by the cone)"))
+        from ..utils.AssetLibraryFunctions import poll_asset
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_ANIM,
+                PointerProperty(type=bpy.types.Material, name="Animation", poll=poll_asset("LIGHTANIM"),
+                                description="Light animation (color ramp): the game multiplies the light with it, "
+                                            "left to right over one period"))
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_ANIM_TIMER,
+                EnumProperty(name="Timer", items=LIGHT_ANIM_TIMER_ITEMS, default="RaceTime",
+                             description="Game clock that drives the light animation"))
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_ANIM_PERIOD,
+                FloatProperty(name="Period", min=0.01, default=1.0, subtype="TIME_ABSOLUTE", unit="TIME_ABSOLUTE",
+                              description="Seconds for one loop of the animation", update=_on_anim_period_changed))
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_ANIM_RANDOM,
+                BoolProperty(name="Random Period per Copy", default=False,
+                             description="Every placed copy of the item picks its own period between Period and Max, "
+                                         "so copies don't blink in sync"))
+        setattr(bpy.types.Light,
+                LightProp.LIGHT_ANIM_PERIOD_MAX,
+                FloatProperty(name="Max Period", min=0.01, default=1.0, subtype="TIME_ABSOLUTE", unit="TIME_ABSOLUTE",
+                              description="Longest period a copy can pick", update=_on_anim_period_changed))
 
 
 def unregister_light_properties():

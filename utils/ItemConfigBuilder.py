@@ -58,7 +58,8 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     assets: dict[str, AssetConfig] = {}
     cfg.Materials = _get_material_configs(all_objs, assets)
     cfg.VegetTrees = _get_veget_tree_configs(collection, all_objs, assets)
-    cfg.Lights = _get_light_configs(all_objs, variants)
+    item_dir = os.path.dirname(item.item_path) if item.item_path else None
+    cfg.Lights = _get_light_configs(all_objs, variants, assets, item_dir)
     # fx empties of instanced collections are template entries like their meshes/lights, the converter clones them per instance
     fx_objs = list(dict.fromkeys(list(item.objects) + get_instanced_particle_fx(item.objects)))
     cfg.ParticleFx = _get_particle_fx_configs(fx_objs, variants, assets)
@@ -359,7 +360,8 @@ def _add_magnets_to_placement(placement: PlacementConfig, objs: list[bpy.types.O
 # -----------------------------
 # lights
 # -----------------------------
-def _get_light_configs(objs: list[bpy.types.Object], variants: VariantResolver) -> list[LightConfig]:
+def _get_light_configs(objs: list[bpy.types.Object], variants: VariantResolver, assets: dict[str, AssetConfig] | None = None,
+                       item_dir: str | None = None) -> list[LightConfig]:
     light_configs = []
 
     for obj in objs:
@@ -379,9 +381,12 @@ def _get_light_configs(objs: list[bpy.types.Object], variants: VariantResolver) 
         light_cfg.Type = light.type
         light_cfg.Variant = variants.of_object(obj)
 
+        # the user's values, not what a running light animation preview shows right now
+        from .LightAnimPreview import base_values
+        energy, color = base_values(light)
         # light colors can exceed 1.0 in blender (HDR), the config needs exactly 6 hex digits
-        light_cfg.Color = "".join(f"{min(max(int(c * 255), 0), 255):02x}" for c in light.color[:3])
-        light_cfg.Intensity = light.energy
+        light_cfg.Color = "".join(f"{min(max(int(c * 255), 0), 255):02x}" for c in color[:3])
+        light_cfg.Intensity = energy
         light_cfg.NightOnly = getattr(light, LightProp.LIGHT_NIGHT_ONLY, False)
         light_cfg.Distance = light.shadow_soft_size
 
@@ -393,8 +398,14 @@ def _get_light_configs(objs: list[bpy.types.Object], variants: VariantResolver) 
         spot_size_degree = math.degrees(light.spot_size) if light_is_spot else 0.0
         light_cfg.SpotInnerAngle = spot_size_degree * getattr(light, "spot_blend", 0)
         light_cfg.SpotOuterAngle = spot_size_degree
+        # spot count and animation make a full game light (CPlugLight): Advanced only, like its other settings
+        is_advanced = getattr(light, LightProp.LIGHT_CONFIG_TYPE, False) == "ADVANCED"
+        # SubLightCountX: spots in a line inside the cone, spread by SpotEmissionRadius (spot only)
+        light_cfg.SpotLightCount = getattr(light, LightProp.LIGHT_SPOT_COUNT, 1) if light_is_spot and is_advanced else 1
+        if assets is not None and is_advanced:
+            light_cfg.Animation = _get_light_animation(light, assets, item_dir)
 
-        if getattr(light, LightProp.LIGHT_CONFIG_TYPE, False) == "ADVANCED":
+        if is_advanced:
             light_cfg.Advanced = AdvancedLightConfig(
                 LightingEnabled=getattr(light, LightProp.LIGHT_ENABLED, True),
                 SpecularEnabled=getattr(light, LightProp.LIGHT_ENABLE_SPECULAR, True),
@@ -409,6 +420,35 @@ def _get_light_configs(objs: list[bpy.types.Object], variants: VariantResolver) 
         light_configs.append(light_cfg)
 
     return light_configs
+
+
+def _get_light_animation(light: bpy.types.Light, assets: dict[str, AssetConfig],
+                         item_dir: str | None = None) -> LightAnimationConfig | None:
+    """bakes the light's animation (color ramp) to its strip file and registers it as ImgFile asset"""
+    anim = getattr(light, LightProp.LIGHT_ANIM, None)
+    if anim is None:
+        return None
+    if getattr(anim, "is_missing", False):
+        _drop(anim, f"library file missing ({anim.library.filepath if anim.library else '?'})")
+        return None
+    from .LightAnimations import bake_strip, is_light_animation
+    if not is_light_animation(anim):
+        _drop(anim, "is no light animation")
+        return None
+    try:
+        path = bake_strip(anim, item_dir)
+    except (OSError, RuntimeError, ValueError) as e:
+        _drop(anim, str(e))
+        return None
+    assets.setdefault(anim.name, AssetConfig(Id=anim.name, Path=str(path), Type=AssetType.ImgFile))
+    period = getattr(light, LightProp.LIGHT_ANIM_PERIOD, 1.0)
+    random = getattr(light, LightProp.LIGHT_ANIM_RANDOM, False)
+    return LightAnimationConfig(
+        Image=anim.name,
+        Timer=getattr(light, LightProp.LIGHT_ANIM_TIMER, "RaceTime"),
+        PeriodMin=period,
+        PeriodMax=max(period, getattr(light, LightProp.LIGHT_ANIM_PERIOD_MAX, period)) if random else period,
+    )
 
 
 # -----------------------------

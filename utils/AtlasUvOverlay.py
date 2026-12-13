@@ -594,6 +594,8 @@ def _xform_template_with_button(layout, context):
     _orig_xform_template[0](layout, context)
     try:
         draw_header_button(layout, context)
+        from .UvLayerTools import draw_header_warning      # meshes in Edit Mode on different uv layers
+        draw_header_warning(layout, context)
     except Exception as err:          # never break the editor header
         print("Blendermania UV header button:", err)
 

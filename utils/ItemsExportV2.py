@@ -9,7 +9,7 @@ from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
 from ..utils.Functions import strip_ignore_prefix
-from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects
+from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects, get_object_moving_group
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
@@ -178,6 +178,16 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
                 *(f"  - {msg}" for msg in fx_errors),
             ))
             continue
+
+        # the converter puts every light into the static part (AssignLightsToGroups); a light in a moving group's mesh
+        # isn't rendered at all (tested in game), so the light stays at its start position
+        moving_lights = [(o.name, g.name) for o in objs if o.type == EXPORTABLE_OBJECT_LIGHT
+                         and (g := get_object_moving_group(o)) is not None]
+        if moving_lights:
+            show_report_popup("Light warnings", (
+                f"<{coll.name}>: lights don't move with moving groups, they stay at their start position:",
+                *(f"  - {n} (moving group <{g}>)" for n, g in moving_lights[:12]),
+            ))
 
         invalid_mats = get_invalid_materials_props()
 

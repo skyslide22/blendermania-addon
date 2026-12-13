@@ -99,6 +99,7 @@ from .operators.OT_Items_ExportV2           import *
 from .operators.OT_Items_IconV2             import *
 from .operators.OT_Items_AnalyzeGroups import *
 from .operators.OT_AssetLibrary         import register as register_asset_library_operators, unregister as unregister_asset_library_operators
+from .operators.OT_LightAnimations      import register as register_light_animation_operators, unregister as unregister_light_animation_operators
 
 
 from .panels.PT_Map_Manipulate          import *
@@ -125,6 +126,7 @@ from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries   # view pa
 from .operators                         import OT_AssetLibraries
 from .operators                         import OT_MovingTexture
 from .utils                             import AtlasUvOverlay
+from .utils                             import UvLayerTools
 from .utils                             import AssetLibraries
 
 from .utils.Placement import register_placement_templates, unregister_placement_templates
@@ -427,6 +429,18 @@ classes = (
 from collections import Counter
 
 # register classes 
+def _add_nice_view_polls():
+    """NICE is a submodule: its panels get the Views toggle from here (the importer panel only exists with deps)"""
+    from .ui.widgets.panels import add_view_poll, NICE_VIEW_ID
+    from .NICE.nice import TM_PT_NICE_installer
+    add_view_poll(TM_PT_NICE_installer, NICE_VIEW_ID)
+    try:
+        from .NICE.blender.importer import TM_PT_NICE
+        add_view_poll(TM_PT_NICE, NICE_VIEW_ID)
+    except ModuleNotFoundError:
+        pass
+
+
 def register():
 
     register_panel_widgets()
@@ -493,9 +507,11 @@ def register():
     from .utils import AssetEditStaging
     AssetEditStaging.register()
     register_asset_library_operators()
+    register_light_animation_operators()
     AssetLibraries.register()
     OT_AssetLibraries.register()
     OT_MovingTexture.register()
+    UvLayerTools.register()             # before the Atlas panel: first in the UV editor's Blendermania tab
     AtlasUvOverlay.register()
 
     register_asset_library_panels()
@@ -537,6 +553,7 @@ def register():
     from .ui.drawers.gameplay_dir import register_gameplay_dir
     register_gameplay_dir()
     
+    _add_nice_view_polls()
     NICE_register()
     TM_FX.register()
     TM_Importer.register()
@@ -599,6 +616,7 @@ def unregister():
     unregister_placement_templates()
 
     AtlasUvOverlay.unregister()
+    UvLayerTools.unregister()
     OT_MovingTexture.unregister()
     OT_AssetLibraries.unregister()
     AssetLibraries.unregister()
@@ -606,6 +624,7 @@ def unregister():
     AssetEditStaging.unregister()
     unregister_asset_properties()
     unregister_asset_library_panels()
+    unregister_light_animation_operators()
     unregister_asset_library_operators()
 
     bpy.types.DATA_PT_EEVEE_light.remove(draw_nightonly_option)

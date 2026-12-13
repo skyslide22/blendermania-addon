@@ -517,7 +517,16 @@ class LightConfig:
     SpotEmissionRadius: float = 0.0
     SpotEmissionLength: float = 0.0
     Advanced: AdvancedLightConfig | None = None
+    Animation: LightAnimationConfig | None = None   # image strip animation; forces a full game light (CPlugLight)
+    SpotLightCount: int = 1          # spot only: spots side by side in the cone (SubLightCountX), spread = SpotEmissionRadius
     Variant: str | None = None       # variant (ItemConfig.Variants[].Name) it belongs to, None: part of every variant
+
+@dataclass
+class LightAnimationConfig:
+    Image: str = ""                  # asset id of an ImgFile asset (.tga/.png, power-of-two width, no alpha, bottom row)
+    Timer: str = "RaceTime"          # game timer: RaceTime / GameTime / TurboRoulette
+    PeriodMin: float = 1.0           # seconds per pass; each placed copy picks a random period in [min, max]
+    PeriodMax: float = 1.0
 
 @dataclass
 class AdvancedLightConfig:

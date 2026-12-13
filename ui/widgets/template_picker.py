@@ -4,7 +4,7 @@ Shared template picker, save and manage operators for every template kind (utils
 Context pointers (set by the drawing code, only present during invoke):
     tm_placement      PlacementProperties  - placement insert / save, placement class insert / save
     tm_placement_ref  PlacementPropertiesRef - placement assignment by name
-Particle fx use the active particle fx empty.
+Particle fx use the active particle fx empty, light animations the first selected light (as the light panel).
 """
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
@@ -22,6 +22,14 @@ _target: dict = {}             # context pointers of the running pick (only in t
 
 def _owner(context, key):
     return getattr(context, key, None) or _target.get(key)
+
+
+def _light_animation(context):
+    """(light, its light animation) of the first selected object, the one the light panel shows"""
+    from ...properties.PropertyIdentifiers import LightProp
+    obj = context.selected_objects[0] if context.selected_objects else None
+    light = obj.data if obj is not None and obj.type == "LIGHT" else None
+    return light, getattr(light, LightProp.LIGHT_ANIM, None) if light is not None else None
 
 
 def _fx_settings(context):
@@ -69,6 +77,12 @@ def _local_data(kind: str, context):
             return None, "Select a particle fx empty"
         from ...FX import bridge
         return bridge.export_document(s), ""
+    if kind == TL.KIND_LIGHT_ANIMATION:
+        light, anim = _light_animation(context)
+        if anim is None:
+            return None, "Select a light with an animation"
+        from ...utils.LightAnimations import template_from
+        return template_from(anim, light), ""
     return None, f"Unknown template kind {kind}"
 
 
@@ -147,6 +161,14 @@ class TM_OT_TemplatePick(Operator):
             for w in warnings:
                 print("tm template:", w)
             return f"{len(warnings)} warning(s), see console: {warnings[0]}" if warnings else ""
+        if self.kind == TL.KIND_LIGHT_ANIMATION:
+            # only the ramp: period/timer belong to the lights; changes every light using this animation
+            _light, anim = _light_animation(context)
+            if anim is None or anim.library is not None:
+                raise RuntimeError("select a light with an editable (not linked) animation")
+            from ...utils.LightAnimations import apply_template
+            apply_template(anim, data)
+            return ""
         raise RuntimeError(f"unknown kind {self.kind}")
 
 

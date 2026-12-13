@@ -103,6 +103,16 @@ def draw_cycle_info(layout, scene):
     c.operator(TM_OT_PreviewFitTimeline.bl_idname, icon='PREVIEW_RANGE')
 
 
+def _viewport_shows_lights(ctx) -> bool:
+    """any 3D view in Rendered shading, or Material Preview with scene lights (Solid never shows light power/colour)"""
+    for area in ctx.screen.areas if ctx.screen else ():
+        if area.type == "VIEW_3D":
+            shading = area.spaces.active.shading
+            if shading.type == "RENDERED" or (shading.type == "MATERIAL" and shading.use_scene_lights):
+                return True
+    return False
+
+
 def draw_preview(l, ctx):
     """full preview controls, used by the sidebar panel and the viewport header popover"""
     s = ctx.scene
@@ -115,6 +125,10 @@ def draw_preview(l, ctx):
         row.prop(fx, "show_trees", text="Leaves", toggle=True, icon='OUTLINER_OB_FORCE_FIELD')
     if hasattr(s, "tm_preview_uv_anims"):
         row.prop(s, "tm_preview_uv_anims", text="UV", toggle=True, icon='UV')
+    if hasattr(s, "tm_preview_light_anims"):
+        row.prop(s, "tm_preview_light_anims", text="Lights", toggle=True, icon='LIGHT')
+    if getattr(s, "tm_preview_light_anims", False) and not _viewport_shows_lights(ctx):
+        l.label(text="Lights show in Rendered view, or Material Preview with Scene Lights", icon='INFO')
 
     col = l.column(align=True)
     playing = _is_playing(s, ctx)
