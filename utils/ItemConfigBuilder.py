@@ -22,6 +22,7 @@ from .Attachments import get_attachment_configs
 from .AssetLibraryFunctions import blend_dir, gbx_rel_path, resolve_image_file
 from .FunctionsV2 import *
 from .ItemsExportV2Models import *
+from .MovingTexturePreview import grid as flipbook_grid
 from .Variants import VariantResolver, get_variant_configs
 from ..properties.PropertyIdentifiers import CollectionProp, LightProp, ObjectProp
 
@@ -904,10 +905,13 @@ def _get_moving_group_config(col: bpy.types.Collection, group_names=None, export
         movement.AngleMaxDeg = math.degrees(getattr(col, CollectionProp.KINEMATIC_ROT_MAX))
         movement.RotationAnims = _get_sub_anims(getattr(col, CollectionProp.KINEMATIC_ROT_ANIMS))
     if getattr(col, CollectionProp.KINEMATIC_HAS_MOVING_TEXTURE):
+        # SubTextures only clamps ids (id >= SubTextures shows SubTextures - 1) and stands in for a PerColumn of 0
+        # (in-game test 2026-12-15, Items/Claude/FlipbookNumTextures): the grid size never clamps an id that fits
+        per_line, per_column, count = flipbook_grid(col)
         movement.MovingTexture = MovingTextureConfig(
-            SubTextures=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM),
-            SubTexturesPerLine=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE),
-            SubTexturesPerColumn=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN),
+            SubTextures=count,
+            SubTexturesPerLine=per_line,
+            SubTexturesPerColumn=per_column,
             TopToBottom=getattr(col, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM),
             TextureAnims=[
                 TextureAnim(TextureID=int(p.textureIndex), Duration=int(p.duration))

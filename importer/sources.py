@@ -112,19 +112,134 @@ def material_library_path() -> str:
     return path if path and os.path.isfile(path) else get_default_material_lib_path()
 
 
+# Converting is the slow part of importing an Item.Gbx (~1 s per file in its own dotnet process). Without an explicit
+# output folder the result goes to Items/_Blendermania/Cache/GbxImport/<hash of the path>/ with a stamp (file size +
+# time, material library, converter): reused while nothing changed. convert_item_files converts many files at once.
+_STAMP = "stamp.json"
+
+
+def _cache_folder(path: Path) -> Path | None:
+    import hashlib
+    from ..utils import Folders
+    root = Folders.cache_sub(Folders.GBX_IMPORT_CACHE)
+    if root is None:
+        return None
+    key = os.path.normcase(os.path.realpath(str(path)))
+    return root / hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
+
+def _stamp(path: Path, library: str) -> dict:
+    from ..utils.Functions import get_blendermania_dotnet_path
+
+    def file_stamp(p) -> list:
+        try:
+            st = os.stat(p)
+            return [st.st_size, st.st_mtime_ns]
+        except OSError:
+            return []
+    return {"Source": os.path.realpath(str(path)), "File": file_stamp(path), "Library": library,
+            "LibraryFile": file_stamp(library), "Converter": file_stamp(get_blendermania_dotnet_path())}
+
+
+def _read_cache(folder: Path, stamp: dict) -> ImportBundle | None:
+    import json
+    try:
+        with open(folder / _STAMP, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return None
+    glb, cfg = folder / "item.glb", folder / "item.json"
+    if saved.get("Stamp") != json.loads(json.dumps(stamp)) or not glb.is_file():
+        return None
+    return ImportBundle(source=Path(stamp["Source"]), scene=glb, config=cfg if cfg.is_file() else None,
+                        warnings=list(saved.get("Warnings") or []))
+
+
+def _convert(path: Path, glb: Path, cfg: Path, library: str) -> tuple[list[str], str]:
+    """runs the converter (thread safe, no bpy): (warnings, error)"""
+    from ..utils.Dotnet import run_convert_gbx_to_gltf
+    res = run_convert_gbx_to_gltf(str(path), library, str(glb), str(cfg))
+    lines = (res.stdout or "").splitlines()
+    warnings = [f"{path.name}: {l[len('WARNING: '):]}" for l in lines if l.startswith("WARNING: ")]
+    if not res.success or not glb.is_file():
+        return warnings, f"{path.name}: conversion failed\n{res.message}"
+    return warnings, ""
+
+
+def _convert_cached(path: Path, folder: Path, stamp: dict) -> str:
+    """convert into the cache folder, stamp written last (an interrupted conversion is never reused); error or """""
+    import json
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        (folder / _STAMP).unlink()
+    except OSError:
+        pass
+    warnings, error = _convert(path, folder / "item.glb", folder / "item.json", stamp["Library"])
+    if error:
+        return error
+    with open(folder / _STAMP, "w", encoding="utf-8") as f:
+        json.dump({"Stamp": stamp, "Warnings": warnings}, f, ensure_ascii=False)
+    return ""
+
+
+def convert_item_files(paths, workers: int = 0):
+    """generator: converts the Item.Gbx files missing in the cache, several dotnet processes at once.
+    Yields (done, total); returns {path: error} of the failed ones (the import reports them again)."""
+    import concurrent.futures
+    from ..utils.Functions import is_blendermania_dotnet_installed
+    if not is_blendermania_dotnet_installed():
+        return {}
+    library = material_library_path()
+    todo = []
+    for p in dict.fromkeys(Path(p) for p in paths):
+        folder = _cache_folder(p)
+        if folder is not None and p.is_file():
+            stamp = _stamp(p, library)
+            if _read_cache(folder, stamp) is None:
+                todo.append((p, folder, stamp))
+    errors: dict = {}
+    if not todo:
+        return errors
+    workers = workers or max(1, min(8, (os.cpu_count() or 2) - 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_convert_cached, *job): job[0] for job in todo}
+        pending, done = set(futures), 0
+        yield 0, len(todo)
+        while pending:
+            finished, pending = concurrent.futures.wait(pending, timeout=0.1)
+            for fut in finished:
+                done += 1
+                error = fut.result()
+                if error:
+                    errors[futures[fut]] = error
+            yield done, len(todo)
+    return errors
+
+
 @register_source(lambda n: n.endswith(".item.gbx"), "Item.Gbx", "*.Item.Gbx")
 def _resolve_item_gbx(path: Path, options: SourceOptions) -> ImportBundle:
-    from ..utils.Dotnet import run_convert_gbx_to_gltf
     from ..utils.Functions import is_blendermania_dotnet_installed
     if not is_blendermania_dotnet_installed():
         raise SourceError("blendermania-dotnet is not installed (Settings)")
 
+    library = material_library_path()
+    folder = None if options.output_dir.strip() else _cache_folder(path)
+    if folder is not None:
+        stamp = _stamp(path, library)
+        bundle = _read_cache(folder, stamp)
+        if bundle is None:
+            error = _convert_cached(path, folder, stamp)
+            if error:
+                raise SourceError(error)
+            bundle = _read_cache(folder, stamp)
+        if bundle is not None:
+            bundle.source = path
+            return bundle
+
     stem = path.name[: -len(".Item.Gbx")]
     out = _output_dir(options)
     glb, cfg = out / f"{stem}.glb", out / f"{stem}.json"
-    res = run_convert_gbx_to_gltf(str(path), material_library_path(), str(glb), str(cfg))
-    lines = (res.stdout or "").splitlines()
-    warnings = [f"{path.name}: {l[len('WARNING: '):]}" for l in lines if l.startswith("WARNING: ")]
-    if not res.success or not glb.is_file():
-        raise SourceError(f"{path.name}: conversion failed\n{res.message}")
+    warnings, error = _convert(path, glb, cfg, library)
+    if error:
+        raise SourceError(error)
     return ImportBundle(source=path, scene=glb, config=cfg if cfg.is_file() else None, warnings=warnings)

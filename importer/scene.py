@@ -12,43 +12,40 @@ import bpy
 from ..utils.Constants import UV_LAYER_NAME_BASEMATERIAL, UV_LAYER_NAME_LIGHTMAP
 
 
-def _find_layer_collection(layer_collection, collection):
-    if layer_collection.collection == collection:
-        return layer_collection
-    for child in layer_collection.children:
-        found = _find_layer_collection(child, collection)
-        if found is not None:
-            return found
-    return None
+IMPORT_SCENE = "_Blendermania Import"
 
 
 def import_gltf(path: Path, collection: bpy.types.Collection) -> list[bpy.types.Object]:
-    """imports the glTF into ``collection`` (must be linked into the scene), returns the new objects"""
+    """imports the glTF into ``collection``, returns the new objects.
+
+    The glTF operator runs in a temporary scene with a temporary collection: its "deselect all", the depsgraph update
+    after each operator call and finding the new objects then cost the size of this item, not of the file (a map
+    imports hundreds of items into a scene with thousands of objects), the user's selection stays and excluded/hidden
+    targets work. The target collection is not linked into the temporary scene (crashes when it is also below an
+    excluded collection of the real scene)."""
     context = bpy.context
     if context.object is not None and context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
 
-    view_layer = context.view_layer
-    layer_collection = _find_layer_collection(view_layer.layer_collection, collection)
-    previous = view_layer.active_layer_collection
-    if layer_collection is not None:
-        view_layer.active_layer_collection = layer_collection
-
-    before = set(bpy.data.objects)
+    temp = bpy.data.scenes.new(IMPORT_SCENE)
+    temp_col = bpy.data.collections.new(IMPORT_SCENE)
     try:
-        result = bpy.ops.import_scene.gltf(filepath=str(path))
+        temp.collection.children.link(temp_col)
+        view_layer = temp.view_layers[0]
+        view_layer.update()                       # a new scene's layer collections exist only after an update
+        view_layer.active_layer_collection = view_layer.layer_collection.children[0]
+        with context.temp_override(scene=temp, view_layer=view_layer):
+            result = bpy.ops.import_scene.gltf(filepath=str(path))
+        if "FINISHED" not in result:
+            raise RuntimeError(f"glTF import failed: {path}")
+        objects = list(temp_col.all_objects)
     finally:
-        view_layer.active_layer_collection = previous
-    if "FINISHED" not in result:
-        raise RuntimeError(f"glTF import failed: {path}")
-
-    objects = [o for o in bpy.data.objects if o not in before]
-    for obj in objects:
-        if collection not in obj.users_collection:
+        bpy.data.scenes.remove(temp)
+    try:
+        for obj in objects:
             collection.objects.link(obj)
-        for other in list(obj.users_collection):
-            if other != collection:
-                other.objects.unlink(obj)
+    finally:
+        bpy.data.collections.remove(temp_col)
     name_uv_layers(objects)
     return objects
 

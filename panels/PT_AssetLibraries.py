@@ -108,12 +108,17 @@ class TM_PT_AssetLibraries_Material(_TM2020Sub):
 
 
 class TM_PT_AssetLibraries_MaterialOffline(_TM2020Sub):
-    """Material Library > Offline: zip install for older Blender versions (rarely used)"""
+    """Material Library > Offline: shown only while an offline copy is installed (no download any more)"""
     bl_label = "Offline"
     bl_idname = "TM_PT_AssetLibraries_MaterialOffline"
     bl_parent_id = "TM_PT_AssetLibraries_Material"
     bl_options = {"DEFAULT_CLOSED"}
     icon = "PACKAGE"
+
+    @classmethod
+    def poll(cls, context):
+        from ..utils.MaterialAssetsLibrary import get_installed_library_path
+        return super().poll(context) and get_installed_library_path() is not None
 
     def draw(self, context):
         from .LibraryInstallUI import draw_material_library_offline

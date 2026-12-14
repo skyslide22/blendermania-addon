@@ -8,7 +8,34 @@ from ..properties.PropertyFunctions import get_lod_indexes
 from .CollectionTypes import get_collection_type_def, get_collection_type_id, get_type_def, is_collection_of_type
 
 
+_PARENT_CACHE: dict | None = None   # (scene pointer, {collection name: parent or None}) during parent_cache()
+
+
+class parent_cache:
+    """collection -> parent lookups from one map built up front (an item export asks thousands of times and each
+    uncached lookup walks the whole scene tree). Collections made or renamed meanwhile fall back to the scan."""
+
+    def __enter__(self):
+        global _PARENT_CACHE
+        scene = bpy.context.scene
+        parents = {}
+        for c in list(scene.collection.children_recursive) + list(bpy.data.collections):   # same order as the scan
+            for child in c.children:
+                parents.setdefault(child.name, c)
+        for c in bpy.data.collections:
+            parents.setdefault(c.name, None)
+        _PARENT_CACHE = (scene.as_pointer(), parents)
+        return self
+
+    def __exit__(self, *exc):
+        global _PARENT_CACHE
+        _PARENT_CACHE = None
+        return False
+
+
 def get_parent_collection(col, scene):
+    if _PARENT_CACHE is not None and _PARENT_CACHE[0] == scene.as_pointer() and col.name in _PARENT_CACHE[1]:
+        return _PARENT_CACHE[1][col.name]
     for c in scene.collection.children_recursive:
         if col.name in c.children:
             return c
@@ -484,9 +511,15 @@ def is_collection_exportable(coll: bpy.types.Collection)->bool:
     return any(is_object_exportable(obj) for obj in get_item_collection_objects(coll))
 
 
+# collection instances an item export switched to plain empties for the whole run (SharedParts.instancing_batch):
+# pointer -> object. They still count as instances. Mutated in place only (star imports).
+SUSPENDED_INSTANCERS: dict = {}
+
 def is_collection_instance(obj: bpy.types.Object) -> bool:
     """empty which instances a collection (resolved to duplicated hierarchies by the fbx exporter)"""
-    return obj.type == "EMPTY" and obj.instance_type == "COLLECTION" and obj.instance_collection is not None
+    if obj.type != "EMPTY" or obj.instance_collection is None:
+        return False
+    return obj.instance_type == "COLLECTION" or (bool(SUSPENDED_INSTANCERS) and obj.as_pointer() in SUSPENDED_INSTANCERS)
 
 def get_instanced_collections(objs) -> list[bpy.types.Collection]:
     """collections instanced by objs, nested instances included; unique, in discovery order"""

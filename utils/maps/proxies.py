@@ -315,19 +315,9 @@ def set_real_mesh(col: bpy.types.Collection, show: bool) -> list[str]:
 
 
 def _import_real_mesh(col: bpy.types.Collection, path: str):
-    scene = bpy.context.scene
-    root = proxy_root(scene)
-    layer = bpy.context.view_layer.layer_collection.children.get(root.name)
-    was_excluded = bool(layer and layer.exclude)
-    if layer is not None:
-        layer.exclude = False                         # the glTF import needs a visible target
-    try:
-        with real_mesh_batch() as session:
-            session.options.parent_collection = col
-            result = session.import_file(path)
-    finally:
-        if layer is not None:
-            layer.exclude = was_excluded
+    with real_mesh_batch() as session:       # the glTF import runs in its own scene: Map Proxies may stay excluded
+        session.options.parent_collection = col
+        result = session.import_file(path)
     if not result.ok:
         return None, [result.error or f"{os.path.basename(path)}: import failed"]
     real = result.collection

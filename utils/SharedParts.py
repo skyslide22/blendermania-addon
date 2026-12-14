@@ -33,7 +33,7 @@ from mathutils import Matrix
 from .Functions import (debug, fix_slash, safe_name, create_folder_if_necessary, get_game_doc_path_items,
                         get_game_doc_path_work_items, get_blendermania_dotnet_path, get_global_props,
                         is_game_trackmania2020)
-from .FunctionsV2 import (is_collection_instance, fresh_world_matrix, item_gbx_relative_path, get_template_objects,
+from .FunctionsV2 import (SUSPENDED_INSTANCERS, is_collection_instance, fresh_world_matrix, item_gbx_relative_path, get_template_objects,
                           get_object_tree_model, is_helper_collection)
 from .ItemsExportV2Models import ExportedItem
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
@@ -383,6 +383,57 @@ def plan_item(item: ExportedItem) -> PartPlan | None:
     return plan if plan.sources else None
 
 
+# instancing switched off for a whole export run: every switch of instance_type rebuilds the dependency graph of the
+# whole scene (~0.3 s with thousands of objects), once per item made big exports slow
+_BATCH: list | None = None
+
+
+def suspend_instancing(objs) -> bool:
+    """collection instances -> plain empties until resume_instancing; True if anything changed"""
+    changed = False
+    for o in objs:
+        key = o.as_pointer()
+        if key in SUSPENDED_INSTANCERS or o.instance_type != "COLLECTION":
+            continue
+        o.instance_type = "NONE"
+        SUSPENDED_INSTANCERS[key] = o
+        changed = True
+    return changed
+
+
+def resume_instancing(objs=None) -> None:
+    """instancing back on for objs (None: all suspended ones)"""
+    if objs is None:
+        targets = list(SUSPENDED_INSTANCERS.items())
+    else:
+        targets = [(o.as_pointer(), o) for o in objs if o.as_pointer() in SUSPENDED_INSTANCERS]
+    for key, o in targets:
+        try:
+            o.instance_type = "COLLECTION"
+        except ReferenceError:
+            pass
+        SUSPENDED_INSTANCERS.pop(key, None)
+
+
+class instancing_batch:
+    """one item export run: the first item fbx switches the instances of all shared-parts items off together,
+    the end of the run (also on errors) switches them back on"""
+
+    def __init__(self, cols):
+        self.cols = cols
+
+    def __enter__(self):
+        global _BATCH
+        _BATCH = [o for c in self.cols if is_enabled(c) for o in c.all_objects if is_collection_instance(o)]
+        return self
+
+    def __exit__(self, *exc):
+        global _BATCH
+        _BATCH = None
+        resume_instancing()
+        return False
+
+
 class item_fbx_view:
     """while the item fbx is written: collection instances and shared mesh objects are plain empties (name +
     transform), nested part placements are temp empties; no part geometry ends up in the item fbx"""
@@ -398,8 +449,7 @@ class item_fbx_view:
         if self.plan is None:
             return self
         try:
-            for o in self.plan.empty_instancers:
-                o.instance_type = "NONE"
+            suspend_instancing(list(self.plan.empty_instancers) + (_BATCH or []))
             objs = list(self.item.objects)
             for p in self.plan.placements:
                 if p.replaces_mesh:
@@ -447,8 +497,8 @@ class item_fbx_view:
         for orig, empty, name in self.swapped:
             bpy.data.objects.remove(empty)
             orig.name = name
-        for o in self.plan.empty_instancers:
-            o.instance_type = "COLLECTION"
+        if _BATCH is None:      # inside an export run they stay off until its end
+            resume_instancing(self.plan.empty_instancers)
         return False
 
 
@@ -613,6 +663,7 @@ class ExportSession:
         self.users: set[str] = set()
         self.warnings: list[str] = []
         self.changed: dict[str, set[str]] = {}   # part name -> items that used it before it changed
+        self.parts: dict[str, PartResult] = {}   # identity key -> result: checked (hashed / built) once per run
 
     @property
     def index(self) -> dict:
@@ -733,15 +784,25 @@ def build_item_parts(item: ExportedItem, plan: PartPlan, session: ExportSession)
     for config_name, source in plan.sources.items():
         if not source.has_content:
             continue
-        part = build_part(source, item.scale, rel, session.index)
-        session.warnings += part.warnings
-        if part.other_users:
-            session.changed.setdefault(source.name, set()).update(part.other_users)
-        if part.error:
-            return f"shared part '{source.name}': {part.error}"
+        key = identity_key(source, item.scale)
+        part = session.parts.get(key)
+        reused = part is not None
+        if not reused:
+            # Blender data does not change during one export run: hash / build each part once, not once per item
+            part = build_part(source, item.scale, rel, session.index)
+            session.warnings += part.warnings
+            if part.other_users:
+                session.changed.setdefault(source.name, set()).update(part.other_users)
+            if part.error:
+                return f"shared part '{source.name}': {part.error}"
+            session.parts[key] = part
+        else:
+            entry = session.index["parts"].get(key)
+            if entry is not None and rel not in entry.setdefault("used_by", []):
+                entry["used_by"].append(rel)
         item.part_files[config_name] = part.files
         item.part_work[config_name] = (source, part.work_fbx)
-        debug(f"shared part {source.name} (scale {item.scale}): {'built' if part.built else 'up to date'} {part.files}")
+        debug(f"shared part {source.name} (scale {item.scale}): {'reused' if reused else 'built' if part.built else 'up to date'} {part.files}")
     session.users.add(rel)
     _store_part_files(item)
     return None

@@ -450,7 +450,10 @@ def run_sync_map(payload: dict) -> DotnetExecResult:
 def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "") -> DotnetExecResult:
     """map content as json on stdout (items, manifest, embedded files, clips; blocks on request).
     extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)"""
-    payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to}
+    from .Folders import map_manifests_dir
+    manifests = map_manifests_dir()
+    payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to,
+               "ManifestDir": str(manifests) if manifests else ""}
     if not blocks:
         return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
     import tempfile

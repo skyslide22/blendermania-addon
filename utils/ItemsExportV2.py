@@ -96,6 +96,12 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
     
     
 def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
+    from .FunctionsV2 import parent_cache
+    with parent_cache(), SharedParts.instancing_batch(colls):
+        return _export_collections(colls, plan_only)
+
+
+def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
     current_selection       = bpy.context.selected_objects.copy()
     tm_props                = get_global_props()
     
@@ -287,8 +293,10 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False)
                 with SharedParts.item_fbx_view(item_to_export, part_plan):
                     _export_item_FBX(item_to_export)
 
-                # generate icon
+                # generate icon (the render needs the instances: switch this item's back on if one is made)
                 if not plan_only:
+                    if part_plan is not None and tm_props.CB_icon_overwriteIcons:
+                        SharedParts.resume_instancing(part_plan.empty_instancers)
                     generate_collection_icon(coll, item_to_export.icon_path)
             except (PermissionError, OSError, RuntimeError) as e:
                 if isinstance(e, RuntimeError) and "Permission denied" not in str(e) and "Errno 13" not in str(e):

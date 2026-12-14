@@ -408,7 +408,6 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     NU_DL_Progress         : FloatProperty(min=0, max=100,                    default=0, subtype="PERCENTAGE", update=redraw_panels)
     ST_DL_ProgressErrors   : StringProperty(name="Status",                    default="")
     CB_DL_ProgressShow     : BoolProperty(default=False,                      update=redraw_panels)
-    LI_DL_MaterialAssetsEdition : EnumProperty(name="Edition", items=MATERIAL_ASSETS_LIB_EDITIONS, default="materials-only", update=redraw_panels)
     ST_TextureSource            : StringProperty(name="Texture Source", subtype="DIR_PATH", update=_make_texsrc_abspath)
     LI_TextureSources           : EnumProperty(items=get_texture_sources(), update=redraw_panels)
     LI_TextureSourcePreferKind  : EnumProperty(items=get_texture_sources_prefer_kind(), update=redraw_panels)

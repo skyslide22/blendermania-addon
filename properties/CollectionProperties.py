@@ -343,7 +343,7 @@ def register_collection_properties():
 
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_TRANS_ANIMS, CollectionProperty(
         name="Translation Animations",
-        description="Animation settings for the moving texture of the kinematic object",
+        description="Animation settings for the translation of the kinematic object",
         type=TM_SubAnimProperties
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_ROT_ANIMS, CollectionProperty(
@@ -353,16 +353,16 @@ def register_collection_properties():
     ))
 
 
-    # Moving Texture
+    # Flipbook Texture Animation (config/identifiers keep the old name MovingTexture)
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_HAS_MOVING_TEXTURE, BoolProperty(
-        name="Has Moving Texture",
-        description="Indicates if the kinematic object has a moving texture",
+        name="Flipbook Texture Animation",
+        description="The meshes of this moving group show one cell (sub-texture) of an atlas texture at a time and switch cells over time",
         default=False,
         update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM, IntProperty(
         name="Num Textures",
-        description="Number of moving textures for the kinematic object",
+        description="Not used any more (kept for old files): the export writes Textures Per Line x Textures Per Column",
         subtype='UNSIGNED',
         default=8,
         min=0,
@@ -370,29 +370,29 @@ def register_collection_properties():
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE, IntProperty(
         name="Textures Per Line",
-        description="Number of moving textures per line for the kinematic object",
+        description="Number of atlas cells per line (row) of the flipbook texture",
         subtype='UNSIGNED',
         default=1,
-        min=0,
+        min=1,
         update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, IntProperty(
         name="Textures Per Column",
-        description="Number of moving textures per column for the kinematic object",
+        description="Number of atlas cells per column (= rows) of the flipbook texture",
         subtype='UNSIGNED',
         default=8,
-        min=0,
+        min=1,
         update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM, BoolProperty(
         name="Top to Bottom",
-        description="Indicates if the moving texture is arranged top to bottom",
+        description="The flipbook atlas cells are counted from the top row down",
         default=False,
         update=_on_moving_texture_update,
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS, CollectionProperty(
-        name="Moving Texture Animations",
-        description="Animation settings for the moving texture of the kinematic object",
+        name="Flipbook Steps",
+        description="Steps of the flipbook texture animation: atlas cell (Texture Id) and how long it is shown",
         type=TM_TextureAnimProperties
     ))
 

@@ -21,11 +21,13 @@ public class SyncMapPayload
     public string Mode { get; set; } = "Mirror";
     public string? MapName { get; set; }
     public List<MapPlacementIn> Placements { get; set; } = [];
-    /// <summary>MediaTracker in-game clips whose trigger cells are replaced (matched by name; others untouched).
+    /// <summary>MediaTracker clips (InGame / EndRace group) whose trigger cells are replaced (matched by name; others untouched).
     /// null: clips are not touched.</summary>
     public List<MapClipTriggerIn>? Clips { get; set; }
     public List<MapEmbedIn> Embed { get; set; } = [];
     public Dictionary<string, string> Info { get; set; } = new();
+    /// <summary>Folder of the manifest files (MapManifest), Maps/_Blendermania/MapManifests.</summary>
+    public string ManifestDir { get; set; } = "";
 }
 
 public class SyncMapReport
@@ -41,12 +43,14 @@ public class SyncMapReport
     public int Embedded { get; set; }
     public int ClipsUpdated { get; set; }
     public int ItemsInMap { get; set; }
+    /// <summary>where the previous manifest came from (MapManifest.Read status)</summary>
+    public string PreviousManifest { get; set; } = "";
     public string OutputPath { get; set; } = "";
 }
 
 /// <summary>
 /// Mirrors Blender placements into a map. Items written by an earlier export are recognised by the manifest in the
-/// map metadata (exact model + transform), removed and replaced by the current placements; all other items stay.
+/// manifest (MapManifest, exact model + transform), removed and replaced by the current placements; all other items stay.
 /// Prints a SyncMapReport json line.
 /// </summary>
 public class SyncMap : ICommand
@@ -80,7 +84,8 @@ public class SyncMap : ICommand
     static SyncMapReport Run(CGameCtnChallenge map, SyncMapPayload input)
     {
         var report = new SyncMapReport();
-        var previous = MapManifest.Read(map);
+        var previous = MapManifest.Read(map, input.ManifestDir, out var status);
+        report.PreviousManifest = status;
         var removeAll = input.Mode.Equals("RemoveAll", StringComparison.OrdinalIgnoreCase);
 
         // 1. remove the items of the previous export (or all items)
@@ -177,17 +182,20 @@ public class SyncMap : ICommand
         // 4. MediaTracker trigger cells
         if (input.Clips is { Count: > 0 })
         {
-            var clips = map.ClipGroupInGame?.Clips ?? [];
-            var used = new HashSet<int>();
+            var used = new HashSet<(string, int)>();
             foreach (var clip in input.Clips)
             {
-                var index = clips.FindIndex(c => !used.Contains(clips.IndexOf(c)) && (c.Clip?.Name ?? "") == clip.Name);
+                var clips = MapClipGroups.Get(map, clip.Group)?.Clips ?? [];
+                var index = -1;
+                for (var i = 0; i < clips.Count && index < 0; i++)
+                    if (!used.Contains((clip.Group, i)) && (clips[i].Clip?.Name ?? "") == clip.Name)
+                        index = i;
                 if (index < 0)
                 {
-                    Console.WriteLine($"WARNING: MediaTracker clip '{clip.Name}' is not in the map (create clips in the game editor)");
+                    Console.WriteLine($"WARNING: MediaTracker clip '{clip.Name}' ({clip.Group}) is not in the map (create clips in the game editor)");
                     continue;
                 }
-                used.Add(index);
+                used.Add((clip.Group, index));
                 clips[index].Trigger.Coords = clip.Coords.Select(c => new Int3(c[0], c[1], c[2])).Distinct().ToList();
                 report.ClipsUpdated++;
             }
@@ -195,7 +203,7 @@ public class SyncMap : ICommand
 
         if (!string.IsNullOrEmpty(input.MapName))
             map.MapName = input.MapName;
-        manifest.Write(map);
+        manifest.Write(map, input.ManifestDir);
         return report;
     }
 }

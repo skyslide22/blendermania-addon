@@ -109,15 +109,22 @@ def _apply_settings(ctx, col, group: dict) -> None:
     texture = movement.get("MovingTexture")
     setattr(col, CP.KINEMATIC_HAS_MOVING_TEXTURE, bool(texture))
     if texture:
-        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_NUM, int(texture.get("SubTextures", 0)))
-        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_PER_LINE, int(texture.get("SubTexturesPerLine", 0)))
+        # the export writes SubTextures = per line x per column: fold a smaller one into the ids (same look in game)
+        from ...utils.MovingTexturePreview import fold_sub_textures
+        sub_textures = int(texture.get("SubTextures", 0))
+        per_line = max(1, int(texture.get("SubTexturesPerLine", 0)))
         # the python model calls it SubTexturePerColumn, C# SubTexturesPerColumn
-        per_column = texture.get("SubTexturesPerColumn", texture.get("SubTexturePerColumn", 0))
-        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, int(per_column))
+        per_column = int(texture.get("SubTexturesPerColumn", texture.get("SubTexturePerColumn", 0)))
+        steps = texture.get("TextureAnims") or []
+        per_column, ids = fold_sub_textures(sub_textures, per_line, per_column,
+                                            [max(0, int(a.get("TextureID", 0))) for a in steps])
+        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_NUM, per_line * per_column)
+        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_PER_LINE, per_line)
+        setattr(col, CP.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, per_column)
         setattr(col, CP.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM, bool(texture.get("TopToBottom", False)))
         anims = getattr(col, CP.KINEMATIC_MOVING_TEXTURE_ANIMS)
         anims.clear()
-        for anim in texture.get("TextureAnims") or []:
+        for anim, tex_id in zip(steps, ids):
             item = anims.add()
-            item.textureIndex = max(0, int(anim.get("TextureID", 0)))
+            item.textureIndex = tex_id
             item.duration = max(0, int(anim.get("Duration", 0)))

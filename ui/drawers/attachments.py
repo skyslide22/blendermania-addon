@@ -144,10 +144,28 @@ def _get_placeholder_batch(mesh):
         _batch_cache[key] = batch
     return batch
 
+_attachment_cols = [None, 0.0, ()]
+
+
+def _attachment_collections(scene) -> tuple:
+    """attachment collections of the scene, found again every half second: the draw runs on every viewport redraw
+    (each preview frame) and children_recursive + type checks over all collections are slow in big maps"""
+    import time
+    now = time.monotonic()
+    if _attachment_cols[0] != scene.as_pointer() or now - _attachment_cols[1] > 0.5:
+        found = tuple(c for c in scene.collection.children_recursive if is_attachment_collection(c))
+        _attachment_cols[:] = [scene.as_pointer(), now, found]
+    return _attachment_cols[2]
+
+
 def _draw_attachment_placeholders():
     # placeholder kind -> world matrices of the attachment points of all attachments showing it
     by_kind: dict[str, list] = {}
-    for c in bpy.context.scene.collection.children_recursive:
+    for c in _attachment_collections(bpy.context.scene):
+        try:
+            c.name
+        except ReferenceError:          # removed since the list was made
+            continue
         if not is_attachment_collection(c) or c.hide_viewport or is_collection_ignored(c) or c.get("tm_placeholder_hidden"):
             continue
         kind = get_attachment_placeholder_kind(getattr(c, CollectionProp.ATTACHMENT, None))

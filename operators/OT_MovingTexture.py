@@ -8,11 +8,11 @@ from ..utils import MovingTexturePreview as MT
 
 class TM_OT_AddMovingTextureUV(Operator):
     bl_idname = "tm.add_moving_texture_uv"
-    bl_label = "Moving Texture UV"
-    bl_description = ("Add the TM Moving Texture UV node group: moving groups with a moving texture pick the atlas "
+    bl_label = "Flipbook Texture UV"
+    bl_description = ("Add the TM Moving Texture UV node group: moving groups with a flipbook texture animation pick the atlas "
                       "cell in the Moving Parts preview. With an Image Texture node active it is inserted in front of it "
                       "(Own UV = its current UV, Mesh UV = UV map BaseMaterial) and the material is marked as "
-                      "supporting the moving texture contract")
+                      "supporting the flipbook (moving texture) contract")
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -41,6 +41,10 @@ class TM_OT_AddMovingTextureUV(Operator):
             mat = space.id if isinstance(space.id, bpy.types.Material) else None
             if mat is not None and nt == mat.node_tree:
                 mat[MT.CONTRACT_PROP] = MT.CONTRACT_VERSION
+                MT.sync_takes_flipbook(mat)
+                if not MT.takes_moving_texture(mat):
+                    self.report({"WARNING"}, f"{mat.name}: the game doesn't animate this material with a flipbook "
+                                             "(only the screen texture of DispIn materials), it stays still")
         else:
             node = MT.add_group_node(nt, None, None, [], "TM Moving Texture UV", tuple(space.cursor_location))
         node.select = True
@@ -48,39 +52,24 @@ class TM_OT_AddMovingTextureUV(Operator):
         return {"FINISHED"}
 
 
-class TM_OT_MovingTextureMakeLocal(Operator):
-    bl_idname = "tm.moving_texture_make_local"
-    bl_label = "Make Materials Local"
-    bl_description = ("Replace the linked / packed library materials of this moving group with editable local copies, "
-                      "so the Moving Parts preview can show its moving texture on them. The copies no longer follow "
-                      "the library file")
-    bl_options = {"REGISTER", "UNDO"}
-
-    collection: bpy.props.StringProperty()
-
-    def execute(self, context):
-        col = bpy.data.collections.get(self.collection)
-        if col is None:
-            return {"CANCELLED"}
-        count = MT.make_materials_local(MT.locked_materials(col))
-        MT.refresh()
-        self.report({"INFO"}, f"Made {count} material(s) local")
-        return {"FINISHED"}
-
-
-def draw_locked_materials(layout, col) -> None:
-    """Moving Texture panel: warning for library materials the preview can't drive, with Make Local"""
-    mats = MT.locked_materials(col)
+def draw_unsupported_materials(layout, col) -> None:
+    """Flipbook Texture Animation foldout: materials of the group the game doesn't animate (they stay still)"""
+    mats = MT.unsupported_materials(col)
     if not mats:
         return
     box = layout.box()
-    box.alert = True
     c = box.column(align=True)
-    c.label(text="Preview can't show the moving texture on linked/packed materials:", icon="ERROR")
-    for mat in mats:
-        c.label(text=mat.name, icon="LIBRARY_DATA_DIRECT")
-    box.alert = False
-    box.operator(TM_OT_MovingTextureMakeLocal.bl_idname, icon="FILE_BLEND").collection = col.name
+    row = c.row()
+    row.alert = True
+    row.label(text="These materials don't take the flipbook, they stay still:", icon="ERROR")
+    for mat in mats[:8]:
+        c.label(text=mat.name, icon="MATERIAL")
+    if len(mats) > 8:
+        c.label(text=f"... and {len(mats) - 8} more")
+    sub = c.column(align=True)
+    sub.scale_y = 0.8
+    sub.label(text="Only the screen texture (_I) of game materials on the DispIn shaders")
+    sub.label(text="(e.g. Ad / Warp screens) animates. Custom materials never do.")
 
 
 def draw_add_menu(self, context):
@@ -89,7 +78,7 @@ def draw_add_menu(self, context):
         self.layout.operator(TM_OT_AddMovingTextureUV.bl_idname, icon="UV")
 
 
-classes = (TM_OT_AddMovingTextureUV, TM_OT_MovingTextureMakeLocal)
+classes = (TM_OT_AddMovingTextureUV,)
 
 
 def register():

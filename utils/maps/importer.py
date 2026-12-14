@@ -205,6 +205,20 @@ def manifest_uids(manifest_text: str | None) -> dict[str, list[str]]:
 
 def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types.Scene | None = None,
                blocks: bool = True, clips: bool = True) -> MapImportResult:
+    steps = import_map_steps(map_path, game_items, scene, blocks, clips)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
+PLACEMENT_YIELD_EVERY = 50      # placements created between progress updates
+
+
+def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types.Scene | None = None,
+                     blocks: bool = True, clips: bool = True):
+    """import_map as a generator for ProgressTaskMixin: yields (fraction, text), returns the MapImportResult"""
     scene = scene or bpy.context.scene
     result = MapImportResult()
     map_path = fix_slash(os.path.abspath(bpy.path.abspath(map_path)))
@@ -212,6 +226,7 @@ def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types
         result.errors.append(f"Map not found: {map_path}")
         return result
     extract_rel = map_embed_cache(map_path) or ""
+    yield 0.0, "Reading the map file"
     data, err = read_map(map_path, blocks, get_game_doc_path_items() + extract_rel if extract_rel else "")
     if data is None:
         result.errors.append(f"Reading the map failed: {err}")
@@ -229,15 +244,21 @@ def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types
 
     reference_col = None
     uids = manifest_uids(data.get("Manifest"))
+    if data.get("ManifestStatus") == "missing":
+        result.warnings.append("The map's Blendermania manifest file is not in Maps/_Blendermania/MapManifests "
+                               "(exported on another computer?): earlier Blender placements are imported as game items")
     items = data.get("Items") or []
     resolver = ModelResolver(scene, data.get("Embedded") or [], data.get("Extracted"), extract_rel)
     unique = list({it["Model"]["Id"].lower(): it["Model"] for it in items}.values())
+    yield 0.15, f"Reading {len(unique)} item files"
     info, errors = ensure_item_info(resolver.item_files(unique))
     result.warnings += errors[:10]
     origin_offset = settings.origin_offset
     pivots = scaled = 0
 
-    for it in items:
+    for n, it in enumerate(items):
+        if n % PLACEMENT_YIELD_EVERY == 0:
+            yield 0.25 + 0.6 * n / len(items), f"Placing items {n}/{len(items)}"
         model = it["Model"]
         pos, ypr, pivot = it["Position"], it["YawPitchRoll"], it["Pivot"]
         key = placement_key(model["Id"], pos, ypr, pivot)
@@ -283,9 +304,11 @@ def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types
             obj.hide_select = True
 
     if blocks and data.get("Blocks"):
+        yield 0.85, f"Creating {len(data['Blocks'])} blocks"
         from .blocks import build_block_context
         result.blocks = build_block_context(map_col, data["Blocks"], origin_offset)
     if clips and data.get("Clips"):
+        yield 0.95, "Loading MediaTracker clips"
         from .mediatracker import load_clips
         result.clip_cells = load_clips(map_col, data["Clips"], origin_offset)
         result.clips = len(data["Clips"])

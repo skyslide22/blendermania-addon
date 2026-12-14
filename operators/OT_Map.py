@@ -9,6 +9,21 @@ from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..utils.Constants import COLLECTION_GROUP_MAP
 from ..utils.Functions import save_blend_file, show_report_popup
 from ..utils.FunctionsV2 import is_map_collection
+from ..ui.widgets.progress import ProgressTaskMixin
+
+MAP_LOAD_TASK_KEY = "tm.map_load"     # map import and real meshes share one progress bar in the Map panel
+
+
+class _MapLoadTask(ProgressTaskMixin):
+    """progress bar for long map loads; synchronous without a window (scripts, background)"""
+    task_key = MAP_LOAD_TASK_KEY
+    task_steps_per_tick = 1
+    task_status_hold = 8.0
+
+    def execute(self, context):
+        if context.window is not None and not bpy.app.background:
+            return ProgressTaskMixin.invoke(self, context, None)
+        return ProgressTaskMixin.execute(self, context)
 
 
 def _map_collection(name: str = "") -> bpy.types.Collection | None:
@@ -568,7 +583,7 @@ class TM_OT_MapNewCollection(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TM_OT_MapImport(bpy.types.Operator):
+class TM_OT_MapImport(_MapLoadTask, bpy.types.Operator):
     """Import a map into a new map collection: its items become placements (items of this or other .blend files,
     placeholders for item files and game items)"""
     bl_idname = "tm.map_import"
@@ -590,7 +605,7 @@ class TM_OT_MapImport(bpy.types.Operator):
     blocks: BoolProperty(name="Blocks as Context", default=True,
                          description="Show the map blocks as locked boxes (one block unit each, never exported)")
     clips: BoolProperty(name="MediaTracker Triggers", default=True,
-                        description="Trigger cells of the in-game clips, editable, written back by the export")
+                        description="Trigger cells of the In Game and End Race clips, editable, written back by the export")
 
     def invoke(self, context, event):
         if not self.filepath:
@@ -602,19 +617,36 @@ class TM_OT_MapImport(bpy.types.Operator):
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 
-    def execute(self, context):
-        from ..utils.maps.importer import import_map
+    task_title = "Importing map"
+    _import = None
+
+    def task_prepare(self, context):
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
-        result = import_map(self.filepath, self.game_items, context.scene, self.blocks, self.clips)
-        if not result.success:
-            show_report_popup("Map import failed", result.errors[:15], "ERROR")
-            return {"CANCELLED"}
-        lines = [f"{result.map_collection.name}: {result.summary()}"]
-        if result.warnings:
-            lines += ["", "Warnings:", *result.warnings[:12]]
-        show_report_popup("Map imported", lines, "INFO")
-        return {"FINISHED"}
+        self._import = None
+        return True
+
+    def task_steps(self, context):
+        from ..utils.maps.importer import import_map_steps
+        self._import = yield from import_map_steps(self.filepath, self.game_items, context.scene, self.blocks,
+                                                   self.clips)
+        if self._import.success:
+            self.set_result("INFO", f"{self._import.map_collection.name}: {self._import.summary()}")
+        else:
+            self.set_result("ERROR", "Map import failed")
+
+    def task_finished(self, context):
+        result = self._import
+        if result.success:
+            title, lines = "Map imported", [f"{result.map_collection.name}: {result.summary()}"]
+            if result.warnings:
+                lines += ["", "Warnings:", *result.warnings[:12]]
+        else:
+            title, lines = "Map import failed", result.errors[:15]
+        if context.window is None or bpy.app.background:      # popups need a window (crash in background)
+            print(f"[Blendermania] {title}:", *lines, sep="\n  ")
+            return
+        show_report_popup(title, lines, "INFO" if result.success else "ERROR")
 
 
 class TM_OT_MapLoadContext(bpy.types.Operator):
@@ -624,12 +656,12 @@ class TM_OT_MapLoadContext(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     what: EnumProperty(items=(("BLOCKS", "Blocks", "Map blocks as locked context boxes"),
-                              ("CLIPS", "MediaTracker", "Trigger cells of the in-game clips")))
+                              ("CLIPS", "MediaTracker", "Trigger cells of the In Game and End Race clips")))
 
     @classmethod
     def description(cls, context, props):
         return ("Show the map blocks as locked boxes (one block unit each, never exported)" if props.what == "BLOCKS"
-                else "Load the trigger cells of the map's in-game MediaTracker clips (the export writes them back)")
+                else "Load the trigger cells of the map's MediaTracker clips, In Game and End Race (the export writes them back)")
 
     @classmethod
     def poll(cls, context):
@@ -655,33 +687,42 @@ class TM_OT_MapLoadContext(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TM_OT_MapRealMeshes(bpy.types.Operator):
-    """Show the real items (imported from their Item.Gbx) or the placeholders, for every item file in the map"""
+class TM_OT_MapRealMeshes(_MapLoadTask, bpy.types.Operator):
+    """Toggle between the real items (imported once from their Item.Gbx) and placeholders, for every item file in
+    the map"""
     bl_idname = "tm.map_real_meshes"
     bl_label = "Real Meshes"
     bl_options = {"REGISTER", "UNDO"}
 
-    show: BoolProperty(default=True)
-
-    @classmethod
-    def description(cls, context, props):
-        return ("Show the real items of all item files in the map (imported once from their Item.Gbx)" if props.show
-                else "Show placeholders for all item files in the map")
+    task_title = "Real meshes"
 
     @classmethod
     def poll(cls, context):
-        return _has_map(context)
+        return super().poll(context) and _has_map(context)
 
-    def execute(self, context):
+    def task_steps(self, context):
         from ..utils.maps.proxies import PROXY_ITEM_FILE, proxy_kind, real_mesh_batch
         from ..utils.maps.walk import collect_map
-        proxies = {p.collection for p in collect_map(_map_collection()).placements
-                   if proxy_kind(p.collection) == PROXY_ITEM_FILE}
+        settings = getattr(_map_collection(), CollectionProp.MAP_SETTINGS)
+        show = not settings.real_meshes
+        proxies = sorted({p.collection for p in collect_map(_map_collection()).placements
+                          if proxy_kind(p.collection) == PROXY_ITEM_FILE}, key=lambda c: c.name)
+        base = 0.0
+        if show:                    # convert the missing ones first, several at once (the slow part), then import
+            from ..importer.sources import convert_item_files
+            from ..utils.Functions import get_game_doc_path_items
+            from ..utils.maps.proxies import proxy_source, real_mesh_collection
+            files = [get_game_doc_path_items() + proxy_source(c) for c in proxies if real_mesh_collection(c) is None]
+            base = 0.7 if files else 0.0
+            for done, total in convert_item_files(files):
+                yield base * done / max(1, total), f"Converting item files {done}/{total}"
         with real_mesh_batch():                                         # one import session for all of them
-            for col in proxies:
-                setattr(col, CollectionProp.MAP_PROXY_REAL, self.show)     # imports on first use (update callback)
-        self.report({"INFO"}, f"{len(proxies)} item files")
-        return {"FINISHED"}
+            for n, col in enumerate(proxies):
+                yield (base + (1 - base) * n / max(1, len(proxies)),
+                       f"{'Importing' if show else 'Hiding'} {n + 1}/{len(proxies)}: {col.name}")
+                setattr(col, CollectionProp.MAP_PROXY_REAL, show)        # imports on first use (update callback)
+        settings.real_meshes = show
+        self.set_result("INFO", f"{'Real meshes' if show else 'Placeholders'}: {len(proxies)} item files")
 
 
 class TM_OT_MapExport(bpy.types.Operator):

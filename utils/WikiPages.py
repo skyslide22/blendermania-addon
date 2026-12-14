@@ -71,6 +71,9 @@ WIKI_TOPICS = {
     "item_properties": {
         "extended": "Standard-04.-Item-Properties"
     },
+    "light_animations": {
+        "extended": "Standard-33.-Light-Animations"
+    },
     "lightmap": {
         "extended": "Standard-13.-Lightmap"
     },
@@ -89,8 +92,11 @@ WIKI_TOPICS = {
         "extended": "Standard-04.-Item-Properties"
     },
     "map_export": {
-        "classic": "Map-Export",
-        "extended": "Map-Export"
+        "classic": "Legacy-08.-Map-Export",
+        "extended": "Standard-80.-Map-Export"
+    },
+    "map_import": {
+        "extended": "Standard-81.-Map-Import-&-Editing"
     },
     "materials": {
         "classic": "Legacy-02.-Materials",
@@ -122,6 +128,9 @@ WIKI_TOPICS = {
     },
     "scaling": {
         "extended": "Standard-06.-Scaling"
+    },
+    "shared_parts": {
+        "extended": "Standard-44.-Shared-Parts"
     },
     "sharing": {
         "extended": "Standard-72.-Sharing-.blend-Files"

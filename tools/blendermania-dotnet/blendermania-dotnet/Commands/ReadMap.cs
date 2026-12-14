@@ -14,6 +14,8 @@ public class ReadMapPayload
     /// <summary>Folder the embedded files are extracted to (zip paths kept: &lt;folder&gt;/Items/...), empty: not extracted.
     /// Unchanged files are not rewritten (their mtime stays, so cached item info stays valid).</summary>
     public string ExtractEmbeddedTo { get; set; } = "";
+    /// <summary>Folder of the manifest files (MapManifest).</summary>
+    public string ManifestDir { get; set; } = "";
 }
 
 /// <summary>Map content for Blendermania (map import, export checks): info, items, manifest, embedded files.</summary>
@@ -44,6 +46,7 @@ public class ReadMap : ICommand
                 ExtractEmbedded(zip, input.ExtractEmbeddedTo, extracted, extractErrors);
         }
 
+        var manifest = MapManifest.Read(map, input.ManifestDir, out var manifestStatus);
         var result = new
         {
             map.MapName,
@@ -80,15 +83,19 @@ public class ReadMap : ICommand
                 Position = b.AbsolutePositionInMap is { } p ? MapPlacementKey.Arr(p) : null,
                 YawPitchRoll = b.YawPitchRoll is { } r ? MapPlacementKey.Arr(r) : null,
             }).ToList() : null,
-            // MediaTracker in-game clips with their trigger cells (1/3 block in x and z)
-            Clips = (map.ClipGroupInGame?.Clips ?? []).Select(c => new
+            // MediaTracker clips of the trigger groups (InGame, EndRace) with their trigger cells (1/3 block in x and z).
+            // Intro / Podium / Ambiance are single clips without triggers.
+            Clips = MapClipGroups.All(map).SelectMany(g => g.Group.Clips.Select(c => new
             {
+                Group = g.Name,
                 Name = c.Clip?.Name ?? "",
                 Coords = (c.Trigger.Coords ?? []).Select(v => new[] { v.X, v.Y, v.Z }).ToList(),
                 Condition = c.Trigger.Condition.ToString(),
                 c.Trigger.ConditionValue,
-            }).ToList(),
-            Manifest = map.ScriptMetadata?.GetText(MapManifest.TraitName),
+            })).ToList(),
+            // json of the last Blendermania export (MapManifest, format 1 whatever was stored), null without
+            Manifest = manifest != null ? JsonSerializer.Serialize(manifest) : null,
+            ManifestStatus = manifestStatus,
             Embedded = embedded,
             // zip paths of the files now in ExtractEmbeddedTo (Item.Gbx and the shared parts they reference)
             Extracted = extracted,

@@ -1097,7 +1097,12 @@ def select_obj(obj)->bool:
 
 def deselect_all_objects() -> None:
     """deselects all objects in the scene, works only for visible ones"""
-    bpy.ops.object.select_all(action='DESELECT')
+    selected = getattr(bpy.context, "selected_objects", None)
+    if selected is None:     # context without selection info
+        bpy.ops.object.select_all(action='DESELECT')
+        return
+    for obj in selected:     # only the selected ones: select_all walks every object (slow in big scenes)
+        obj.select_set(False)
 
 def select_all_objects() -> None:
     """selects all objects in the scene, works only for visible ones"""

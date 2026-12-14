@@ -108,21 +108,24 @@ def _moving_texture_info(ob, col, mat):
 
     anims = MT._anims(col)
     active = MT.active_anim(col)
-    current = min(max(anims[active[0]][1], 0), count - 1) if active is not None else None
-    used = {min(max(tex, 0), count - 1) for _d, tex in anims}
+    current_id = max(anims[active[0]][1], 0) if active is not None else None
+    current = current_id if current_id is not None and current_id < count else None
+    used = {max(tex, 0) for _d, tex in anims if max(tex, 0) < count}     # ids past the grid: blank in game
     image, note = None, ""
     target = mat if mat is not None and MT.takes_moving_texture(mat) else None
     if target is None:
         target = next((s.material for s in ob.material_slots if s.material is not None and MT.takes_moving_texture(s.material)), None)
         if target is None:
-            note = "No material of this object takes the moving texture (only DispIn shaders)"
+            note = "No material of this object takes the flipbook animation (only DispIn shaders)"
     if target is not None:
         tex = MT.slot4_texture(target.node_tree)
         image = tex.image if tex is not None else None
+    if not note and current_id is not None and current is None:
+        note = f"Texture Id {current_id} is outside the atlas: blank in game"
     if not note and current is None:
         note = "Turn on the Moving Parts preview to see the current texture"
-    rest = min(max(MT.texture_id_at(anims, 0.0), 0), count - 1)
-    return AtlasInfo(f"Moving texture of {col.name}", per_line, per_column, count, cell_of, current, used, image, note,
+    rest = min(max(MT.texture_id_at(anims, 0.0), 0), count - 1)     # cell view only (past the grid = blank in game)
+    return AtlasInfo(f"Flipbook texture of {col.name}", per_line, per_column, count, cell_of, current, used, image, note,
                      rest)
 
 
@@ -559,7 +562,7 @@ class TM_OT_ShowMaterialImage(Operator):
     bl_idname = "tm.show_material_image"
     bl_label = "Material Image"
     bl_description = ("Show the texture of the selected mesh's material in this editor (active face's material in "
-                      "Edit Mode): the animated atlas (_I of a moving texture, flip-book texture) if it has one, "
+                      "Edit Mode): the animated atlas (_I of a moving group flipbook, TIAdd flip-book texture) if it has one, "
                       "else the color texture")
     bl_options = {"REGISTER"}
 
@@ -618,7 +621,7 @@ def _unhook_header():
 class TM_OT_ShowAtlasImage(Operator):
     bl_idname = "tm.show_atlas_image"
     bl_label = "Show Atlas Image"
-    bl_description = "Show the atlas texture of the active object (moving texture or flip-book) in this editor"
+    bl_description = "Show the atlas texture of the active object (moving group flipbook or TIAdd flip-book) in this editor"
     bl_options = {"REGISTER"}
 
     @classmethod
@@ -649,7 +652,7 @@ class TM_PT_UvAtlas(Panel):
         info = atlas_info(context)
         if info is None:
             layout.label(text="Active object has no atlas animation", icon="INFO")
-            layout.label(text="(moving texture or TIAdd flip-book)")
+            layout.label(text="(moving group flipbook or TIAdd flip-book)")
             return
         col = layout.column(align=True)
         col.label(text=info.label, icon="UV")
@@ -682,7 +685,7 @@ classes = (TM_OT_ShowAtlasImage, TM_OT_ShowMaterialImage, TM_PT_UvAtlas)
 def register():
     bpy.types.WindowManager.tm_uv_atlas_overlay = BoolProperty(
         name="Atlas Overlay", default=True,
-        description="Draw the atlas grid of the active object's moving texture / flip-book animation in the UV Editor")
+        description="Draw the atlas grid of the active object's flipbook texture animation (moving group or TIAdd) in the UV Editor")
     bpy.types.WindowManager.tm_uv_atlas_view = EnumProperty(
         name="Atlas View",
         items=(("ATLAS", "Atlas", "The whole atlas, with its cell grid", "MESH_GRID", 0),

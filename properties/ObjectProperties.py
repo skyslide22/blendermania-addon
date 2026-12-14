@@ -141,11 +141,14 @@ _msgbus_owner = object()
 _syncing = False
 
 def _on_object_renamed():
+    _sync_objects(bpy.data.objects)    # the msgbus doesn't say which object was renamed
+
+def _sync_objects(objects):
     global _syncing
     if _syncing: return
     _syncing = True
     try:
-        for obj in bpy.data.objects:
+        for obj in objects:
             # all properties that should be a part of the node name must update here
 
             # prefixes
@@ -191,7 +194,8 @@ def _on_depsgraph_new_objects(*_):
     added = names - _known_object_names
     _known_object_names = names
     if added:
-        _on_object_renamed()
+        objects = bpy.data.objects
+        _sync_objects([o for o in (objects.get(n) for n in added) if o is not None])   # only the new ones
 
 @persistent
 def _on_load_post(_):

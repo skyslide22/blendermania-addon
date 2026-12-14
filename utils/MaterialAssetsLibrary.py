@@ -1,10 +1,10 @@
 """
 TM2020 Material Assets Library (https://github.com/BigthirstyTM/TM2020-Material-Assets-Library) integration.
 
-- install: download a release (release.json + N zip parts, sha256 checked), extract, register it as Blender asset library
-  into Items/_BlenderAssets/MaterialAssetsLibrary/<edition>/<version> (same asset library name as the official
-  Install-Library.ps1, which installs to %LOCALAPPDATA%; found by name, so either install works) and select its
-  MaterialLib.txt (superset of the addon one: Stadium + other environments) as Material Lib.
+- online library (Blender 5.3+ remote asset library extension) + its MaterialLib.txt (superset of the addon one:
+  Stadium + other environments) as Material Lib. The offline zip download was removed (its releases stopped at
+  1.0.0); offline copies installed earlier (older addon versions in Items/.../MaterialAssetsLibrary/<edition>/<version>
+  or the official Install-Library.ps1 in %LOCALAPPDATA%) are still found and used.
 - index: library material name <-> game material link, resolved via materials.json (native_link) + MaterialLib.txt.
 - material instances: the V2 material panel copies the library shader for the chosen link instead of building the
   addon shader. Library materials themselves already carry the Blendermania props (link, gameType), so materials
@@ -18,22 +18,16 @@ import threading
 import urllib.request
 import urllib.error
 import urllib.parse
-import uuid
 from pathlib import Path
 
 import bpy
 
 from .Constants import (
     MATERIAL_ASSETS_LIB_BLEND,
-    MATERIAL_ASSETS_LIB_DOWNLOAD_BASE,
-    MATERIAL_ASSETS_LIB_FALLBACK_VERSION,
     MATERIAL_ASSETS_LIB_NAME,
-    MATERIAL_ASSETS_LIB_RELEASES_API,
 )
 from .Functions import debug, get_global_props
-from .ReleaseInstaller import (
-    Cancelled, download_and_extract, get_json, latest_version, long_path, version_key,
-)
+from .ReleaseInstaller import get_json, version_key
 
 
 _HTTP_HEADERS = {"User-Agent": "blendermania-addon", "Accept": "application/vnd.github+json"}
@@ -57,18 +51,52 @@ def _is_library_folder(path: Path) -> bool:
     return (path / MATERIAL_ASSETS_LIB_BLEND).is_file() and (path / "MaterialLib.txt").is_file()
 
 
+def _library_folder_in(path: Path) -> Path | None:
+    """the library folder an asset library entry points to: the folder itself, or the newest library one or two levels
+    below it (an entry added by hand for '.../TM2020 Material Assets Library' or '.../<edition>')"""
+    if _is_library_folder(path):
+        return path
+    found = []
+    try:
+        for a in path.iterdir():
+            if not a.is_dir():
+                continue
+            if _is_library_folder(a):
+                found.append(a)
+                continue
+            for b in a.iterdir():
+                if b.is_dir() and _is_library_folder(b):
+                    found.append(b)
+    except OSError:
+        return None
+    return max(found, key=lambda p: version_key(p.name)) if found else None
+
+
+_installed_cache: dict = {"key": None, "path": None}
+
+
 def get_installed_library_path() -> Path | None:
-    """folder of the registered library (asset library entry by name), None if not installed"""
+    """folder of the registered offline library, None if not installed. The entry is found by name first (addon and
+    official installer), else by content: added by hand in Preferences > File Paths, Blender names the entry after
+    the folder ('1.0.0'), which made the addon report the library as not installed."""
     try:
         libs = bpy.context.preferences.filepaths.asset_libraries
     except AttributeError:
         return None
-    for lib in libs:
-        if lib.name == MATERIAL_ASSETS_LIB_NAME and lib.path:
-            path = Path(bpy.path.abspath(lib.path))
-            if _is_library_folder(path):
-                return path
-    return None
+    entries = [(lib.name, bpy.path.abspath(lib.path)) for lib in libs
+               if lib.path and not getattr(lib, "use_remote_url", False)]
+    key = tuple(entries)
+    cached = _installed_cache["path"]
+    if _installed_cache["key"] == key and (cached is None or _is_library_folder(cached)):
+        return cached
+    entries.sort(key=lambda e: e[0] != MATERIAL_ASSETS_LIB_NAME)     # the named entry first
+    path = None
+    for _name, folder in entries:
+        path = _library_folder_in(Path(folder))
+        if path is not None:
+            break
+    _installed_cache["key"], _installed_cache["path"] = key, path
+    return path
 
 
 def get_installed_library_info() -> dict | None:
@@ -93,22 +121,19 @@ def register_asset_library(path: Path) -> None:
         lib = libs.new(name=MATERIAL_ASSETS_LIB_NAME, directory=str(path))
     else:
         lib.path = str(path)
-    # editable copies, shared images/node groups are reused; Blender 5.3 refuses APPEND_REUSE (only LINK/APPEND/PACK):
-    # APPEND then, never the default PACK (read-only materials, see add_online_library)
-    for method in ("APPEND_REUSE", "APPEND"):
-        try:
-            lib.import_method = method
-            break
-        except (AttributeError, TypeError):
-            pass
+    # Pack (like the online library): one shared material per library material (no RoadTech.014 copies per drop),
+    # stored in the .blend. The Moving Parts preview wires packed / linked materials in memory (MovingTexturePreview);
+    # the V2 material panel and the importer still make named local copies (_append_library_material).
+    try:
+        lib.import_method = "PACK"
+    except (AttributeError, TypeError):
+        pass
 
 
 def _find_installed_copy() -> Path | None:
     """installed library folder (<root>/<edition>/<version>) without relying on the preferences entry: the folder of
-    the selected Material Lib if it is one, else the newest version of the selected edition (then of any edition)"""
+    the selected Material Lib if it is one (any location), else the newest version (materials-only edition first) in Items or in the official installer's folder (%LOCALAPPDATA%/TM2020 Material Assets Library)"""
     root = get_default_install_root()
-    if root is None or not root.is_dir():
-        return None
     try:
         current = get_global_props().ST_materialLibPath or ""
     except Exception:
@@ -116,27 +141,26 @@ def _find_installed_copy() -> Path | None:
     if current:
         folder = Path(bpy.path.abspath(current)).parent
         try:
-            inside = folder.resolve().is_relative_to(root.resolve())
+            inside = root is not None and folder.resolve().is_relative_to(root.resolve())
         except OSError:
             inside = False
         if inside and folder.name == "online":   # the online library is used: don't bring back an offline copy
             return None
-        if inside and _is_library_folder(folder):
+        if _is_library_folder(folder):
             return folder
-    try:
-        edition = get_global_props().LI_DL_MaterialAssetsEdition
-    except Exception:
-        edition = None
+    roots = [r for r in (root, Path(os.environ["LOCALAPPDATA"]) / MATERIAL_ASSETS_LIB_NAME
+                         if os.environ.get("LOCALAPPDATA") else None) if r is not None and r.is_dir()]
     found = []
-    try:
-        for ed in root.iterdir():
-            if not ed.is_dir() or ed.name in ("Downloads", "online"):
-                continue
-            for ver in ed.iterdir():
-                if ver.is_dir() and _is_library_folder(ver):
-                    found.append((ed.name == edition, version_key(ver.name), ver))
-    except OSError:
-        return None
+    for base in roots:
+        try:
+            for ed in base.iterdir():
+                if not ed.is_dir() or ed.name in ("Downloads", "online"):
+                    continue
+                for ver in ed.iterdir():
+                    if ver.is_dir() and _is_library_folder(ver):
+                        found.append((ed.name == "materials-only", version_key(ver.name), ver))
+        except OSError:
+            continue
     return max(found, key=lambda t: (t[0], t[1]))[2] if found else None
 
 
@@ -157,6 +181,33 @@ def ensure_registered() -> str | None:
     msg = f"Blendermania: re-registered asset library '{MATERIAL_ASSETS_LIB_NAME}' ({folder})"
     print(msg)
     return msg
+
+
+def relink_library_versions() -> int:
+    """Link import (chosen by the user, the default is Pack): files keep the path of the library version they were linked from. When that path is gone or is
+    another version folder of the library, point it at the installed copy and reload (load_post). Returns the count."""
+    path = get_installed_library_path()
+    target = path / MATERIAL_ASSETS_LIB_BLEND if path is not None else None
+    if target is None or not target.is_file():
+        return 0
+    norm = lambda p: os.path.normcase(os.path.realpath(str(p)))
+    count = 0
+    for lib in bpy.data.libraries:
+        if getattr(lib, "is_archive", False) or getattr(lib, "packed_file", None) is not None or not lib.filepath:
+            continue                    # packed (Pack import method): a snapshot stored in the .blend, kept as it is
+        current = Path(bpy.path.abspath(lib.filepath))
+        if current.name.lower() != MATERIAL_ASSETS_LIB_BLEND.lower() or norm(current) == norm(target):
+            continue
+        if current.is_file() and not _is_library_folder(current.parent):
+            continue                    # a file of the same name that isn't a library version folder: not ours
+        try:
+            lib.filepath = str(target)
+            lib.reload()
+            count += 1
+            debug(f"material library relinked: {current} -> {target}")
+        except (RuntimeError, ReferenceError) as e:
+            debug(f"material library relink {current} failed: {e}")
+    return count
 
 
 # -----------------------------
@@ -267,6 +318,7 @@ def reset_library_index() -> None:
     _index_cache["index"] = None
     _online_index_cache["key"] = None
     _online_index_cache["index"] = None
+    _installed_cache["key"] = None
 
 
 def has_material_library() -> bool:
@@ -449,137 +501,6 @@ def apply_library_material_color(mat: bpy.types.Material, color, use_color: bool
         node.outputs[0].default_value = rgba + [1.0] * (4 - len(rgba))
     elif LIBRARY_DEFAULT_COLOR in mat:
         node.outputs[0].default_value = list(mat[LIBRARY_DEFAULT_COLOR])
-
-
-# -----------------------------
-# install (worker thread + main thread poller)
-# -----------------------------
-class _InstallState:
-    def __init__(self):
-        self.lock     = threading.Lock()
-        self.progress = 0.0
-        self.status   = ""
-        self.error    = ""
-        self.done     = False
-        self.result   = None   # installed folder
-        self.cancel   = False
-
-
-_state: _InstallState | None = None
-
-
-def is_install_running() -> bool:
-    return _state is not None and not _state.done
-
-
-def cancel_install() -> None:
-    if _state is not None:
-        _state.cancel = True
-
-
-_Cancelled = Cancelled
-_get_json = get_json
-_long = long_path
-
-
-def _resolve_release(edition: str) -> tuple[str, str]:
-    """(version, download base url) of the newest release of the edition, pinned version if the API fails"""
-    version = MATERIAL_ASSETS_LIB_FALLBACK_VERSION
-    try:
-        version = latest_version(MATERIAL_ASSETS_LIB_RELEASES_API, re.compile(r"^v(.+)-" + re.escape(edition) + r"$")) or version
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        debug(f"material assets library: release lookup failed ({e}), using {version}")
-    return version, f"{MATERIAL_ASSETS_LIB_DOWNLOAD_BASE}v{version}-{edition}/"
-
-
-def check_for_update() -> dict:
-    """{"installed", "edition", "latest", "update"} for the installed edition; raises when GitHub can't be asked"""
-    info = get_installed_library_info() or {}
-    edition = info.get("edition") or get_global_props().LI_DL_MaterialAssetsEdition
-    latest = latest_version(MATERIAL_ASSETS_LIB_RELEASES_API, re.compile(r"^v(.+)-" + re.escape(edition) + r"$"))
-    installed = info.get("version")
-    return {"installed": installed, "edition": edition, "latest": latest,
-            "update": bool(latest and installed and version_key(latest) > version_key(installed))}
-
-
-def _install_worker(state: _InstallState, edition: str, root: Path) -> None:
-    def status(text, progress=None):
-        with state.lock:
-            state.status = text
-            if progress is not None:
-                state.progress = progress * 100
-        debug(f"material assets library: {text}")
-
-    staging = None
-    try:
-        status("Looking up release...", 0)
-        version, base_url = _resolve_release(edition)
-        manifest = _get_json(base_url + "release.json")
-        if manifest.get("edition") != edition or manifest.get("version") != version:
-            raise RuntimeError("release edition/version mismatch")
-
-        dest  = root / edition / version
-        cache = root / "Downloads" / f"{version}-{edition}"
-
-        if _is_library_folder(dest):
-            status(f"{edition} {version} already installed", 1)
-            state.result = dest
-            return
-        if dest.exists():
-            raise RuntimeError(f"folder exists but is no complete library, remove it: {dest}")
-
-        staging = dest.with_name(dest.name + ".installing-" + uuid.uuid4().hex[:8])
-        download_and_extract(base_url, manifest, cache, staging, report=status, cancelled=lambda: state.cancel)
-        if not _is_library_folder(staging):
-            raise RuntimeError("extracted files are no library (blend or MaterialLib.txt missing)")
-
-        staging.replace(dest)
-        staging = None
-        shutil.rmtree(cache, ignore_errors=True)  # the zips are as large as the library itself
-        state.result = dest
-        status(f"Installed {edition} {version}", 1)
-
-    except _Cancelled:
-        state.error = "Cancelled"
-    except Exception as e:  # report every failure in the ui
-        state.error = str(e) or type(e).__name__
-        debug(f"material assets library install failed: {e!r}")
-    finally:
-        if staging is not None:
-            shutil.rmtree(_long(staging), ignore_errors=True)
-        state.done = True
-
-
-def _finish_install(state: _InstallState) -> None:
-    tm_props = get_global_props()
-    path = state.result
-    register_asset_library(path)
-    reset_library_index()
-    tm_props.ST_materialLibPath = str(path / "MaterialLib.txt")  # update callback resets the materiallib cache
-    try:
-        from ..operators.OT_Settings import saveDefaultSettingsJSON
-        saveDefaultSettingsJSON()
-    except Exception as e:
-        debug(f"saving settings after library install failed: {e}")
-
-
-def start_install(edition: str) -> _InstallState:
-    """start the download/installation thread, poll the returned state (progress 0-100, status, done, error)"""
-    global _state
-    if is_install_running():
-        raise RuntimeError("an installation is already running")
-    root = get_default_install_root()
-    if root is None:
-        raise RuntimeError("Trackmania Items folder not found, check the Nadeo.ini setting")
-    _state = _InstallState()
-    threading.Thread(target=_install_worker, args=(_state, edition, root), daemon=True).start()
-    return _state
-
-
-def finish_install(state: _InstallState) -> str:
-    """main thread, after the worker is done without error: register library + Material Lib, returns a message"""
-    _finish_install(state)
-    return f"{state.status}: {state.result}"
 
 
 # -----------------------------
@@ -1002,10 +923,10 @@ def add_online_library() -> str:
             raise RuntimeError("library installed, but Blender's remote asset libraries are turned off "
                                "(Preferences > Experimental > Remote Asset Libraries)")
         raise RuntimeError("library installed, but Blender did not register the asset library")
-    # editable copies: Pack (the extension's default) gives read-only materials, which the moving texture preview
-    # can't wire (utils/MovingTexturePreview.py), and doesn't follow library updates either.
-    # Remote libraries only offer APPEND and PACK (no APPEND_REUSE, no LINK).
-    lib.import_method = "APPEND"
+    # Remote libraries only offer APPEND and PACK (no APPEND_REUSE, no LINK). Pack: one shared material per library
+    # material, stored in the .blend (Append made a new copy on every drop). Packed materials don't follow library
+    # updates; the Moving Parts preview wires them like linked ones (MovingTexturePreview).
+    lib.import_method = "PACK"
     return "Online material library added (materials are downloaded by Blender when used)"
 
 
@@ -1091,6 +1012,24 @@ def get_online_materiallib_file() -> Path | None:
     root = get_default_install_root()
     path = root / "online" / "MaterialLib.txt" if root is not None else None
     return path if path is not None and path.is_file() else None
+
+
+def is_library_materiallib(path: str) -> bool:
+    """the Material Lib setting points to BigthirstyTM's MaterialLib.txt: the downloaded online one or the one of an
+    offline library folder (the addon default only knows the Stadium materials)"""
+    if not path:
+        return False
+    file = Path(bpy.path.abspath(path))
+    if not file.is_file():
+        return False
+    online = get_online_materiallib_file()
+    if online is not None:
+        try:
+            if os.path.samefile(file, online):
+                return True
+        except OSError:
+            pass
+    return file.name == "MaterialLib.txt" and _is_library_folder(file.parent)
 
 
 def check_materiallib_update() -> dict:

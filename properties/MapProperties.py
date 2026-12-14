@@ -137,12 +137,48 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         default=False,
         update=lambda self, context: _stadium_update(self, context),
     )
+    real_meshes: BoolProperty(
+        name="Real Meshes",
+        description="Item files of the map show their real items (imported once from their Item.Gbx) instead of "
+                    "placeholders",
+        default=False,
+    )
+    show_clips: BoolProperty(
+        name="Show MediaTracker Clips",
+        description="Show the MediaTracker trigger cells in the viewport and the outliner. Hidden clips are still "
+                    "written by the map export",
+        default=True,
+        update=lambda self, context: _clips_view_update(self, context),
+    )
+    clip_group: EnumProperty(
+        name="Clip Group",
+        description="MediaTracker clip group whose trigger cells are shown (the export writes every group)",
+        items=(("InGame", "In Game", "Clips played while driving"),
+               ("EndRace", "End Race", "Clips played after the finish")),
+        default="InGame",
+        update=lambda self, context: _clips_view_update(self, context),
+    )
+    clips_wireframe: BoolProperty(
+        name="Wireframe",
+        description="Draw the trigger cells as wireframe boxes (off: solid boxes)",
+        default=True,
+        update=lambda self, context: _clips_view_update(self, context),
+    )
+    mediatracker: PointerProperty(
+        name="MediaTracker", type=bpy.types.Collection,
+        description="MediaTracker collection of the map, kept here while it is hidden (unlinked from the map)",
+    )
     place_grid: FloatProperty(
         name="Grid",
         description="Placing from the item list snaps the position to this grid (x / y, meters; 0 = off, "
                     "hold Ctrl while placing for no snapping)",
         default=1.0, min=0.0, soft_max=32.0, step=100,
     )
+
+
+def _clips_view_update(self, context):
+    from ..utils.maps.mediatracker import apply_clips_view
+    apply_clips_view(self.id_data)
 
 
 def _stadium_update(self, context):
@@ -199,6 +235,7 @@ def register_map_properties() -> None:
         default=False, update=_proxy_real_update))
     setattr(bpy.types.Collection, CollectionProp.MAP_ROLE, StringProperty(default=""))
     setattr(bpy.types.Collection, CollectionProp.MAP_CLIP, StringProperty(default=""))
+    setattr(bpy.types.Collection, CollectionProp.MAP_CLIP_GROUP, StringProperty(default=""))
     wm = bpy.types.WindowManager
     wm.tm_map_palette = CollectionProperty(type=MapPaletteEntry)
     wm.tm_map_palette_index = IntProperty(default=0)
@@ -216,6 +253,7 @@ def unregister_map_properties() -> None:
                         (bpy.types.Collection, CollectionProp.MAP_PROXY_REAL),
                         (bpy.types.Collection, CollectionProp.MAP_ROLE),
                         (bpy.types.Collection, CollectionProp.MAP_CLIP),
+                        (bpy.types.Collection, CollectionProp.MAP_CLIP_GROUP),
                         (bpy.types.Object, ObjectProp.MAP_PLACEMENT),
                         (bpy.types.WindowManager, "tm_map_palette"),
                         (bpy.types.WindowManager, "tm_map_palette_index"),

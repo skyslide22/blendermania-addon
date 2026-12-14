@@ -27,12 +27,36 @@ def _map_col(context):
     return col if is_map_collection(col) else None
 
 
+_placement_cache = [None, 0.0, None]
+
+
 def selected_placement(context, map_col):
-    """(settings owner, label, is one-time item) of the active object's placement in map_col, or None"""
+    """(settings owner, label, is one-time item) of the active object's placement in map_col, or None.
+    Memoized for a moment: poll, header and draw ask on every redraw (the preview redraws the sidebar each frame)
+    and every parent lookup scans all collections, which is slow in big maps."""
+    import time
     obj = context.view_layer.objects.active
-    if obj is None or not obj.users_collection or map_col is None:
+    if obj is None or map_col is None:
         return None
-    col = obj.users_collection[0]
+    key = (obj.as_pointer(), map_col.as_pointer())      # users_collection is a slow scan: only on a miss
+    now = time.monotonic()
+    if _placement_cache[0] == key and now - _placement_cache[1] <= 0.25:
+        result = _placement_cache[2]
+        try:
+            if result is None or result[0].name is not None:
+                return result
+        except ReferenceError:
+            pass
+    result = _selected_placement(obj, map_col, context)
+    _placement_cache[:] = [key, now, result]
+    return result
+
+
+def _selected_placement(obj, map_col, context):
+    users = obj.users_collection
+    if not users:
+        return None
+    col = users[0]
     if get_map_collection_of(col) != map_col or is_collection_hierarchy_ignored(col):
         return None   # helper collections (reference, blocks, MediaTracker) hold no placements
     if is_collection_instance(obj) and (col == map_col or get_item_root(col, context.scene) == map_col):
@@ -65,6 +89,9 @@ def draw_map_main(layout, context) -> None:
     row.prop(scene, "tm_map_collection", text="")
     row.operator("tm.map_new_collection", text="", icon="ADD")
     row.operator("tm.map_import", text="", icon="IMPORT")
+    from ..operators.OT_Map import MAP_LOAD_TASK_KEY
+    from ..ui.widgets.progress import draw_task_status
+    draw_task_status(layout, MAP_LOAD_TASK_KEY)
     map_col = _map_col(context)
     if map_col is None:
         layout.label(text="Select or create a map collection", icon="INFO")
@@ -84,9 +111,7 @@ def draw_map_main(layout, context) -> None:
     row.operator("tm.map_load_context", text="Blocks", icon="MESH_GRID").what = "BLOCKS"
     row.operator("tm.map_load_context", text="MediaTracker", icon="SEQUENCE").what = "CLIPS"
     row.prop(settings, "show_stadium", text="", icon="WORLD", toggle=True)
-    sub = row.row(align=True)
-    sub.operator("tm.map_real_meshes", text="", icon="SHADING_SOLID").show = True
-    sub.operator("tm.map_real_meshes", text="", icon="MESH_CUBE").show = False
+    row.operator("tm.map_real_meshes", text="", icon="SHADING_SOLID", depress=settings.real_meshes)
     from ..utils.maps.sources import item_info_reader_progress
     progress = item_info_reader_progress()
     if progress:
@@ -331,11 +356,14 @@ class TM_PT_MapTrigger(bpy.types.Panel):
         return _map_col(context) is not None and obj is not None and clip_of_object(obj) is not None
 
     def draw(self, context):
-        from ..utils.maps.mediatracker import cell_coord, clip_of_object
+        from ..utils.maps.mediatracker import (
+            GROUP_LABELS, cell_coord, clip_collection_of_object, clip_group_of, clip_of_object,
+        )
         obj = context.view_layer.objects.active
         settings = getattr(_map_col(context), CollectionProp.MAP_SETTINGS)
         col = self.layout.column(align=True)
-        col.label(text=f"Clip: {clip_of_object(obj)}", icon="SEQUENCE")
+        group = clip_group_of(clip_collection_of_object(obj))
+        col.label(text=f"Clip: {clip_of_object(obj)} ({GROUP_LABELS.get(group, group)})", icon="SEQUENCE")
         col.label(text=f"Cell {tuple(cell_coord(obj.matrix_world.translation, settings.origin_offset))}")   # drawn after depsgraph update
         col.label(text="Duplicate, move or delete cells; the export writes them", icon="INFO")
 

@@ -164,26 +164,52 @@ def _phased(defs, t_ms, phase):
     """time shifted by a fraction of the channel's cycle (map placement phase offset, utils/maps/phase.py)"""
     return t_ms + phase * sum(d[0] for d in defs) if phase else t_ms
 
-def local_matrix(col, t_ms, rot=True):
+_settings_cache = {}     # collection pointer -> (time read, settings tuple)
+SETTINGS_MAX_AGE = 0.25
+
+def _channel_settings(col):
+    """moving group settings local_matrix needs, read from RNA at most every SETTINGS_MAX_AGE seconds: maps with
+    hundreds of moving groups spent most of a preview frame reading the same properties again.
+    Rest poses (tm_rest of anchor / pivot) are not cached, edits change them."""
+    key = col.as_pointer()
+    now = time.monotonic()
+    hit = _settings_cache.get(key)
+    if hit is not None and now - hit[0] <= SETTINGS_MAX_AGE:
+        anchor, pv = hit[1][1], hit[1][2]
+        if (anchor is None or _alive(anchor)) and (pv is None or _alive(pv)):     # removed since: read again
+            return hit[1]
     g = lambda k: getattr(col, k)
-    phase = col.get("tm_phase", 0.0)
-    orient = anchor_orientation(col)
+    tdefs = read_defs(g(CollectionProp.KINEMATIC_TRANS_ANIMS))
+    rdefs = read_defs(g(CollectionProp.KINEMATIC_ROT_ANIMS))
+    trans = rot = None
+    if channel_enabled(col, "TRANS") and (tdefs or g(CollectionProp.KINEMATIC_TRANS_MIN)):     # no segments: the game holds the minimum
+        trans = (tdefs, AXIS_MAP[g(CollectionProp.KINEMATIC_TRANS_AXIS)],
+                 g(CollectionProp.KINEMATIC_TRANS_MIN), g(CollectionProp.KINEMATIC_TRANS_MAX))
+    if channel_enabled(col, "ROT") and (rdefs or g(CollectionProp.KINEMATIC_ROT_MIN)):
+        rot = (rdefs, AXIS_MAP[g(CollectionProp.KINEMATIC_ROT_AXIS)],
+               g(CollectionProp.KINEMATIC_ROT_MIN), g(CollectionProp.KINEMATIC_ROT_MAX))
+    settings = (col.get("tm_phase", 0.0), getattr(col, CollectionProp.MOVING_ANCHOR), pivot_object(col), trans, rot)
+    if len(_settings_cache) > 20000:
+        _settings_cache.clear()
+    _settings_cache[key] = (now, settings)
+    return settings
+
+def local_matrix(col, t_ms, rot=True):
+    phase, anchor, pv, trans, rotation = _channel_settings(col)
+    orient = rest_matrix(anchor).to_3x3().normalized() if anchor else Matrix.Identity(3)
     # translation (axis is in anchor local space)
     loc = Vector()
-    tdefs = read_defs(g(CollectionProp.KINEMATIC_TRANS_ANIMS))
-    if channel_enabled(col, "TRANS") and (tdefs or g(CollectionProp.KINEMATIC_TRANS_MIN)):     # no segments: the game holds the minimum
-        idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_TRANS_AXIS)]
-        local = Vector(); local[idx] = sign * eval_channel(tdefs, _phased(tdefs, t_ms, phase), g(CollectionProp.KINEMATIC_TRANS_MIN), g(CollectionProp.KINEMATIC_TRANS_MAX))
+    if trans is not None:
+        tdefs, (idx, sign), lo, hi = trans
+        local = Vector(); local[idx] = sign * eval_channel(tdefs, _phased(tdefs, t_ms, phase), lo, hi)
         loc = orient @ local
     # rotation about the anchor point = rest position of the anchor object (angles are already radians via subtype ANGLE)
-    rdefs = read_defs(g(CollectionProp.KINEMATIC_ROT_ANIMS))
     R = Matrix.Identity(4)
-    if channel_enabled(col, "ROT") and (rdefs or g(CollectionProp.KINEMATIC_ROT_MIN)) and rot:
-        idx, sign = AXIS_MAP[g(CollectionProp.KINEMATIC_ROT_AXIS)]
-        ang = sign * eval_channel(rdefs, _phased(rdefs, t_ms, phase), g(CollectionProp.KINEMATIC_ROT_MIN), g(CollectionProp.KINEMATIC_ROT_MAX))
+    if rotation is not None and rot:
+        rdefs, (idx, sign), lo, hi = rotation
+        ang = sign * eval_channel(rdefs, _phased(rdefs, t_ms, phase), lo, hi)
         axis = Vector(); axis[idx] = 1.0
         axis = orient @ axis
-        pv = pivot_object(col)
         p = rest_matrix(pv).translation if pv else Vector()
         R = Matrix.Translation(p) @ Matrix.Rotation(ang, 4, axis) @ Matrix.Translation(-p)
     return Matrix.Translation(loc) @ R   # order rotate-then-translate: verify in game
@@ -225,19 +251,41 @@ def scope_collection(scene=None, context=None):
     vl = getattr(context, "view_layer", None)
     if vl is None:
         return None
+    # asked every frame and on every redraw; users_collection and get_item_root scan all collections in Python
+    # (slow in big maps), so the result is memoized for a moment per active object / collection
     ob = vl.objects.active
-    if ob is not None and ob.select_get(view_layer=vl) and ob.instance_type == 'COLLECTION' and ob.instance_collection:
+    selected = ob is not None and ob.select_get(view_layer=vl)
+    if selected and ob.instance_type == 'COLLECTION' and ob.instance_collection:
         col = ob.instance_collection     # selected collection instance (map placement): the item it shows
-    elif ob is not None and ob.select_get(view_layer=vl) and ob.users_collection:
-        col = ob.users_collection[0]     # selected active object wins (clicking a collection deselects objects)
+        key = ("COL", col.as_pointer())
+    elif selected:
+        col, key = None, ("OB", ob.as_pointer())   # its collection is looked up on a cache miss
     elif vl.active_layer_collection is not None:
         col = vl.active_layer_collection.collection
+        key = ("COL", col.as_pointer())
     else:
         return None
+    key = key + (scene.as_pointer(), vl.active_layer_collection.collection.as_pointer()
+                 if key[0] == "OB" and vl.active_layer_collection is not None else 0)
+    now = time.monotonic()
+    root = _scope_root_cache[2]
+    if _scope_root_cache[0] == key and now - _scope_root_cache[1] <= 0.25 and (root is None or _alive(root)):
+        return root
+    if key[0] == "OB":
+        users = ob.users_collection
+        if users:
+            col = users[0]               # selected active object wins (clicking a collection deselects objects)
+        elif vl.active_layer_collection is not None:
+            col = vl.active_layer_collection.collection
     if col is None or col == scene.collection:
-        return None                      # scene collection active = everything
-    from .FunctionsV2 import get_item_root
-    return get_item_root(col, scene) or col
+        root = None                      # scene collection active = everything
+    else:
+        from .FunctionsV2 import get_item_root
+        root = get_item_root(col, scene) or col
+    _scope_root_cache[:] = [key, now, root]
+    return root
+
+_scope_root_cache = [None, 0.0, None]
 
 _instanced_cache = [None, 0.0, ()]
 
@@ -251,10 +299,27 @@ def _instanced_in(scope):
         _instanced_cache[:] = [key, time.monotonic(), tuple(cols)]
     return _instanced_cache[2]
 
+_scope_cols_cache = [None, 0.0, frozenset()]
+
+def invalidate_scope_cache():
+    """placements changed what they instance (phase copies): rebuild the scope sets on the next query"""
+    _instanced_cache[0] = _scope_cols_cache[0] = _scope_objects_cache[0] = None
+
 def collection_in_scope(col, scope) -> bool:
-    if scope is None or col == scope or col in scope.children_recursive:
+    """by identity, from one cached set: children_recursive is rebuilt in Python on every access, testing it per
+    moving collection x instanced collection took most of a frame in maps with many placements"""
+    if scope is None:
         return True
-    return any(col == c or col in c.children_recursive for c in _instanced_in(scope))
+    key = scope.as_pointer()
+    if _scope_cols_cache[0] != key or time.monotonic() - _scope_cols_cache[1] > 0.25:
+        ptrs = {scope.as_pointer()}
+        ptrs.update(c.as_pointer() for c in scope.children_recursive)
+        for c in _instanced_in(scope):
+            if c.as_pointer() not in ptrs:
+                ptrs.add(c.as_pointer())
+                ptrs.update(ch.as_pointer() for ch in c.children_recursive)
+        _scope_cols_cache[:] = [key, time.monotonic(), frozenset(ptrs)]
+    return col.as_pointer() in _scope_cols_cache[2]
 
 _scope_objects_cache = [None, 0.0, frozenset()]
 
@@ -283,6 +348,8 @@ def _store_rest(ob, m):
     ob["tm_rest"] = [v for row in m for v in row]
 
 def _same(a, b, eps=1e-4):
+    if a == b:
+        return True                 # usual case: nothing moved since the preview wrote it (exact, cheap)
     # relative tolerance: float32 noise grows with coordinate magnitude
     for ra, rb in zip(a, b):
         for x, y in zip(ra, rb):
@@ -337,8 +404,11 @@ def capture_rest(cols=None):
             if "tm_rest" not in ob:
                 _store_rest(ob, world_of(ob))
 
+def _depth(ob) -> int:
+    return 0 if ob.parent is None else 1 + _depth(ob.parent)
+
 def _restore_objects(objs):
-    for ob in objs:
+    for ob in sorted(objs, key=_depth):  # parents first: set_world of a child reads its parent's pose
         if "tm_rest" in ob:
             f = ob["tm_rest"]
             set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
@@ -347,7 +417,7 @@ def _restore_objects(objs):
 
 def restore_rest():
     commit_edits()
-    for ob in bpy.data.objects:
+    for ob in sorted((o for o in bpy.data.objects if "tm_rest" in o), key=_depth):    # parents first
         if "tm_rest" in ob:
             f = ob["tm_rest"]
             set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
@@ -469,6 +539,9 @@ def apply_preview(scene):
                     _store_rest(ob, M.inverted_safe() @ world_of(ob))
                 if ob.parent and ob.parent in objs:
                     continue
+                prev = _written.get(ob.as_pointer())
+                if prev is not None and prev[1] == M:
+                    continue            # pose unchanged (commit_edits already took over edits): skip the write
                 set_world(ob, M @ rest_matrix(ob))
                 _written[ob.as_pointer()] = (ob, M.copy(), world_of(ob), col)
         try:
@@ -636,6 +709,10 @@ def on_preview_toggled(scene):
 @persistent
 def tm_preview_load(_dummy=None):
     """a saved 'playing' state has no timer after loading: restart it"""
+    from .MovingTexturePreview import repair_all as repair_moving_texture_switches
+    repair_moving_texture_switches()      # packed library materials saved with the preview's switch
+    from .MaterialAssetsLibrary import relink_library_versions
+    relink_library_versions()             # linked library materials of an older library version folder
     scene = bpy.context.scene
     if scene is not None and not getattr(scene, "tm_preview_enabled", False):
         _clear_phase_copies(scene)        # saved while the preview was on
@@ -662,7 +739,7 @@ _PROPS = ("enabled", "use_timeline", "time", "speed", "playing", "show_range", "
 def register_animation_preview():
     S = bpy.types.Scene
     S.tm_preview_enabled = BoolProperty(name="Moving Parts", default=False, update=_u_enabled,
-                                        description="Preview moving groups (translation/rotation animations, moving texture cells). "
+                                        description="Preview moving groups (translation/rotation animations, flipbook texture cells). "
                                                     "Moves the objects while active, restored when switched off")
     S.tm_preview_use_timeline = BoolProperty(name="Sync with Timeline", default=False, update=_u_mode,
                                              description="Use the Blender timeline as preview clock (frame start = 0 s) "

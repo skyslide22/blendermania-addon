@@ -318,9 +318,43 @@ class PT_UIMediatrackerClips(bpy.types.Panel):
         row.alert = not tm_props.ST_map_filepath
         row.prop(tm_props, "ST_map_filepath", text="Map File")
 
+    def draw_map_clips(self, map_col):
+        """trigger cells of the map collection (utils/maps/mediatracker.py)"""
+        from ..properties.PropertyIdentifiers import CollectionProp
+        from ..utils.maps.mediatracker import clip_collections, mediatracker_collection
+        settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
+        box = self.layout.box()
+        row = box.row(align=True)
+        row.prop(settings, "show_clips", text="Show Clips")
+        sub = row.row(align=True)
+        sub.active = settings.show_clips
+        sub.prop(settings, "clips_wireframe", text="", icon="SHADING_WIRE" if settings.clips_wireframe
+                 else "SHADING_SOLID", toggle=True)
+        row.operator("tm.map_load_context", text="", icon="IMPORT").what = "CLIPS"
+        row = box.row(align=True)
+        row.active = settings.show_clips
+        row.prop(settings, "clip_group", expand=True)
+        if mediatracker_collection(map_col) is None:
+            box.label(text="Load the clips from the map file", icon="INFO")
+            return
+        clips = [c for c in clip_collections(map_col)
+                 if (getattr(c, CollectionProp.MAP_CLIP_GROUP, "") or "InGame") == settings.clip_group]
+        col = box.column(align=True)
+        for clip in clips:
+            col.label(text=f"{getattr(clip, CollectionProp.MAP_CLIP, '') or clip.name} ({len(clip.all_objects)} cells)",
+                      icon="SEQUENCE")
+        if not clips:
+            col.label(text="No clips in this group (clips are created in the game editor)")
+
     def draw(self, context):
         layout = self.layout
         tm_props = get_global_props()
+
+        from .PT_Map import _map_col
+        map_col = _map_col(context)
+        if map_col is not None:
+            self.draw_map_clips(map_col)
+            layout.label(text="Clip trigger objects (older workflow):")
 
         if is_extended_active():   # Legacy: these fields are in the Map panel itself
             self.draw_clip_map_fields(tm_props)

@@ -35,13 +35,24 @@ def get_json(url: str):
 
 def latest_version(releases_api: str, tag_pattern: re.Pattern) -> str | None:
     """newest non-draft/prerelease version whose tag matches (group 1 = version) and has a release.json.
-    Raises urllib.error.URLError / OSError / ValueError when GitHub can't be asked."""
-    for release in get_json(releases_api):   # the API lists newest first
-        m = tag_pattern.match(release.get("tag_name", ""))
-        if m and not release.get("draft") and not release.get("prerelease") \
-                and any(a.get("name") == "release.json" for a in release.get("assets", [])):
-            return m.group(1)
-    return None
+    Raises urllib.error.URLError / OSError / ValueError when GitHub can't be asked.
+    All pages are read: a repository with other release series (BigthirstyTM's toolbox/extension releases) pushes the
+    matching tags off the first page (30 entries), which made the lookup fall back to the pinned version."""
+    best = None
+    sep = "&" if "?" in releases_api else "?"
+    for page in range(1, 11):       # up to 1000 releases
+        releases = get_json(f"{releases_api}{sep}per_page=100&page={page}")
+        if not isinstance(releases, list):
+            break
+        for release in releases:
+            m = tag_pattern.match(release.get("tag_name", ""))
+            if m and not release.get("draft") and not release.get("prerelease") \
+                    and any(a.get("name") == "release.json" for a in release.get("assets", [])):
+                if best is None or version_key(m.group(1)) > version_key(best):
+                    best = m.group(1)
+        if len(releases) < 100:
+            break
+    return best
 
 
 def version_key(version: str) -> tuple:

@@ -436,14 +436,13 @@ class TM_OT_CheckAssetUpdates(Operator):
     bl_label = "Check for Updates"
     bl_description = "Compare the installed asset libraries with their newest GitHub releases"
 
-    library: EnumProperty(items=[("ALL", "All", ""), ("material", "Material library (offline)", ""),
-                                 ("online", "Material library (online)", ""), ("materiallib", "MaterialLib.txt", ""),
+    library: EnumProperty(items=[("ALL", "All", ""), ("online", "Material library (online)", ""), ("materiallib", "MaterialLib.txt", ""),
                                  ("default", "Internal game assets", "")],
                           default="ALL", options={"SKIP_SAVE"})
 
     def execute(self, context):
         from ..utils import MaterialAssetsLibrary, InternalGameAssets
-        checks = {"material": MaterialAssetsLibrary.check_for_update, "online": MaterialAssetsLibrary.check_online_update,
+        checks = {"online": MaterialAssetsLibrary.check_online_update,
                   "materiallib": MaterialAssetsLibrary.check_materiallib_update,
                   "default": InternalGameAssets.check_for_update}
         for key, check in checks.items():
@@ -555,7 +554,7 @@ class TM_OT_BigthirstyExtra(Operator):
                 message=f"{extra['size']}. Adds the repository bigthirstytm.github.io ({extra['name']}).")
         if self.action == "REMOVE":
             return context.window_manager.invoke_confirm(
-                self, event, title=f"Uninstall {extra['name']}?", confirm_text="Uninstall", icon="WARNING_LARGE")
+                self, event, title=f"Uninstall {extra['name']}?", confirm_text="Uninstall", icon="WARNING")
         return self.execute(context)
 
     def execute(self, context):
@@ -597,7 +596,7 @@ class TM_OT_AskOnlineMaterialLibrary(Operator):
         col.label(text="No material library installed. Add BigthirstyTM's TM2020 library?", icon="URL")
         col.separator()
         col.label(text="Recommended: the game's materials and shaders in the Asset Browser,")
-        col.label(text="ready for export, with previews (also moving textures).")
+        col.label(text="ready for export, with previews (also flipbook texture animations).")
         col.label(text="Only the small listing is added now, materials are downloaded when used.")
         col.label(text="Adds the extension repository bigthirstytm.github.io to your preferences.")
         if not getattr(bpy.app, "online_access", False):

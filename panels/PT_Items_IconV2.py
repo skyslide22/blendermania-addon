@@ -115,7 +115,7 @@ class TM_PT_Items_IconV2(Panel):
                 if extra and not get_extra_state(extra)["installed"]:
                     row = col.row()
                     row.scale_y = 0.8
-                    row.label(text="20 Trackmania HDRIs: Asset Library > Optional Additions", icon="INFO")
+                    row.label(text="20 Trackmania HDRIs: Asset Library > Helpful Plugins", icon="INFO")
             except Exception:
                 pass
 

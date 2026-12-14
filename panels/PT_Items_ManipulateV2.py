@@ -1194,24 +1194,24 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                                                   "CB_objMpl_show_moving_tex_anims",
                                                   enable_prop=CollectionProp.KINEMATIC_HAS_MOVING_TEXTURE,
                                                   enable_owner=current_collection,
-                                                  label=f"Moving Texture",
+                                                  label=f"Flipbook Texture Animation",
                                                   indent = UI_FOLDOUT_INDENT)
             if tex_body:
-                row = tex_body.row(align=True)
-                row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_NUM, text="Num Textures")
-                row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM, text="Top to Bottom", toggle=True)
+                # no Num Textures field: the export writes per line x per column (MovingTexturePreview.grid)
                 row = tex_body.row(align=True)
                 row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_LINE, text="Textures Per Line")
                 row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_PER_COLUMN, text="Textures Per Column")
-                from ..operators.OT_MovingTexture import draw_locked_materials
-                draw_locked_materials(tex_body, current_collection)
+                row = tex_body.row(align=True)
+                row.prop(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_TOP_TO_BOTTOM, text="Top to Bottom", toggle=True)
+                from ..operators.OT_MovingTexture import draw_unsupported_materials
+                draw_unsupported_materials(tex_body, current_collection)
 
                 tex_anims = getattr(current_collection, CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS)
                 anim_count = len(tex_anims)
                 tex_anim_body, tex_anim_header = foldout_toggle(tex_body,
                                                       tm_props,
                                                       "CB_objMpl_show_moving_tex",
-                                                      label=f"Moving Texture Animations ({anim_count}/{MAX_TEXTURE_ANIMS})",
+                                                      label=f"Flipbook Steps ({anim_count}/{MAX_TEXTURE_ANIMS})",
                                                       indent = UI_FOLDOUT_INDENT)
                 if tex_anim_body:
                     from ..utils.MovingTexturePreview import active_anim
@@ -1219,7 +1219,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                             current_collection,
                             CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS,
                             draw_item=self.draw_tex_anim_row,
-                            add_text="Add Moving Texture Animation",
+                            add_text="Add Flipbook Step",
                             numbered=True, show_move=True, show_clipboard=True, inline_buttons=True,
                             active=active_anim(current_collection))
                     row = tex_anim_body.row(align=True)
@@ -1227,7 +1227,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                     list_add_button(row,
                                     current_collection,
                                     CollectionProp.KINEMATIC_MOVING_TEXTURE_ANIMS,
-                                    text="Add Moving Texture Animation",
+                                    text="Add Flipbook Step",
                                     icon=ICON_ADD,
                                     copy_from=WIDGET_NEW_ENTRY_MODE_LAST)
                 
@@ -1283,9 +1283,15 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         split.prop(item, "ease", text="")
 
     def draw_tex_anim_row(self, layout, item, index):
+        from ..utils.MovingTexturePreview import outside_atlas, grid
         row = layout.row(align=True)
         row.prop(item, "duration", text="Duration Millis")
-        row.prop(item, "textureIndex", text="Texture Id")
+        sub = row.row(align=True)
+        outside = outside_atlas(item.id_data, item.textureIndex)
+        sub.alert = outside
+        sub.prop(item, "textureIndex", text="Texture Id")
+        if outside:
+            layout.label(text=f"Outside the atlas (Texture Id 0-{grid(item.id_data)[2] - 1}): blank in game", icon='ERROR')
 
 
 class TM_PT_DangerousManualManipulationsV2(Panel):

@@ -1,7 +1,8 @@
 """Install/update UI of the downloadable libraries, drawn by the Asset Library subpanels (panels/PT_AssetLibraries.py),
 Texture Mods > Install & Update (addon textures only) and the TM Asset tab.
 
-- TM2020 Material Assets Library: online library (Blender 5.3+ extension), its MaterialLib.txt, offline zip install.
+- TM2020 Material Assets Library: online library (Blender 5.3+ extension), its MaterialLib.txt, an existing
+  offline copy (no download any more).
 - TM2020 Internal Game Assets: game images/bitmaps/tree texture sets + custom materials. Images in custom materials
   are referenced from the game (nothing embedded, no export); Texture.Gbx export only for bitmaps (trees, fx).
 """
@@ -25,10 +26,9 @@ MATERIAL_LIBRARY_INFO = (
     "WHEN: install it once before your first export, update when a new version is out",
     "----> used EVERY time you create/update a material or export an item",
     "",
-    "Where: <Trackmania>/Items/_Blendermania/Assets/MaterialAssetsLibrary",
-    "-> registered in the Asset Browser as 'TM2020 Material Assets Library'",
-    "-> the Material Lib setting is switched to its MaterialLib.txt",
-    "Editions: 'materials-only' (~2.3 GB) or 'complete' (~3.3 GB, extra textures)",
+    "Online library (Blender 5.3+): materials are downloaded by Blender when used",
+    "-> download the MaterialLib.txt too, it becomes the Material Lib setting",
+    "An offline copy installed earlier is still used while it is there",
     "Nothing of it is embedded in maps: items link the game materials",
 )
 
@@ -177,7 +177,7 @@ def draw_material_library_online(layout, tm_props) -> None:
     box = layout.box().column(align=True)
     if not state["supported"]:
         box.label(text="Online library: Blender 5.3+", icon=ICON_INFO)
-        _small(box, "Install the Offline library below instead")
+        _small(box, "Older Blender: download the MaterialLib.txt below")
         return
 
     if state["library"]:
@@ -194,11 +194,10 @@ def draw_material_library_online(layout, tm_props) -> None:
         if entry is not None:
             box.separator()
             row = box.row(align=True)
-            row.alert = entry.import_method != "APPEND"
             row.prop(entry, "import_method", text="Import")
-            if entry.import_method != "APPEND":
-                sub = _small(box, "Pack: read-only materials,", "no moving texture preview", icon=ICON_ERROR)
-                sub.alert = True
+            if entry.import_method == "APPEND":
+                _small(box, "Append: a new copy on every drop (RoadTech.001, ...),", "Pack shares one material",
+                       icon=ICON_INFO)
     else:
         if state["repo"]:
             box.label(text="Repository added, library not installed", icon=ICON_INFO)
@@ -211,6 +210,30 @@ def draw_material_library_online(layout, tm_props) -> None:
         row.scale_y = 1.3
         row.enabled = online
         row.operator("tm.add_online_material_library", text="Install Online Library", icon="ADD")
+
+
+def draw_materiallib_warning(layout, tm_props) -> bool:
+    """TM2020: warning + download button while the Material Lib setting isn't BigthirstyTM's MaterialLib.txt
+    (addon default = Stadium materials only, or no file). Returns True when drawn."""
+    from ..utils.Functions import is_game_maniaplanet
+    from ..utils.MaterialAssetsLibrary import is_library_materiallib, get_installed_library_path
+    if is_game_maniaplanet() or is_library_materiallib(tm_props.ST_materialLibPath):
+        return False
+    col = layout.column(align=True)
+    row = col.row()
+    row.alert = True
+    row.label(text="Not BigthirstyTM's MaterialLib.txt", icon=ICON_ERROR)
+    _small(col, "Game materials of other environments are missing,",
+           "download it from BigthirstyTM's TM2020 Material Library")
+    row = col.row(align=True)
+    row.operator("tm.download_online_materiallib", text="Download MaterialLib.txt", icon="IMPORT")
+    row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
+    offline = get_installed_library_path()
+    if offline is not None:
+        op = col.operator("wm.context_set_string", text="Use the Offline Library's", icon=ICON_CHECKED)
+        op.data_path = "scene.tm_props.ST_materialLibPath"
+        op.value = str(offline / "MaterialLib.txt")
+    return True
 
 
 def draw_materiallib(layout, tm_props) -> None:
@@ -235,12 +258,16 @@ def draw_materiallib(layout, tm_props) -> None:
     elif current and os.path.isfile(current):
         box.label(text=f"Selected: {os.path.basename(os.path.dirname(current))}/{os.path.basename(current)}",
                   icon=ICON_INFO)
-        if online_file is None:
-            _small(box, "Download the library's one for all game materials")
+        if draw_materiallib_warning(box, tm_props):
+            draw_update_check(box, "materiallib")
+            return
     else:
         row = box.row()
         row.alert = True
         row.label(text="No MaterialLib.txt (needed for export)", icon=ICON_ERROR)
+        if draw_materiallib_warning(box, tm_props):
+            draw_update_check(box, "materiallib")
+            return
     draw_update_check(box, "materiallib")
 
     result = get_update_check_result("materiallib") or {}
@@ -250,34 +277,18 @@ def draw_materiallib(layout, tm_props) -> None:
 
 
 def draw_material_library_offline(layout, tm_props) -> None:
-    """Offline foldout: zip release of the library (all Blender versions, ~2-3 GB)"""
+    """Offline foldout, only while an offline copy is installed (official Install-Library.ps1 or an older addon
+    version): it is still used, the addon doesn't download it any more (the online library replaces it)"""
     from ..utils.MaterialAssetsLibrary import get_installed_library_info
-    from ..operators.OT_AssetLibrary import draw_update_check
 
     info = get_installed_library_info()
+    if not info:
+        return
     col = layout.column(align=True)
-    _small(col, "Zip download (~2-3 GB): older Blender versions,", "or without online access")
-    col.separator()
-    if info:
-        row = col.row(align=True)
-        row.label(text=f"Installed: {info.get('edition', '?')} {info.get('version', '?')} "
-                       f"({info.get('materials', '?')} materials)", icon=ICON_CHECKED)
-        row.operator("tm.check_asset_updates", text="", icon="FILE_REFRESH").library = "material"
-        draw_update_check(col, "material")
-        col.operator("view3d.tm_open_folder", text="Open Folder", icon=ICON_FOLDER).folder = info["path"]
-    else:
-        col.label(text="Not installed", icon=ICON_INFO)
-
-    col.separator()
-    row = col.row(align=True)
-    row.prop(tm_props, "LI_DL_MaterialAssetsEdition", expand=True)
-    col.operator("view3d.tm_install_material_assets_library",
-                 text="Reinstall Offline Library" if info else "Install Offline Library", icon=ICON_ASSETS)
-
-    key = "view3d.tm_install_material_assets_library"
-    draw_task_status(col, key)
-    if is_running(key):
-        col.operator("view3d.tm_cancel_material_assets_library", icon="CANCEL")
+    col.label(text=f"Installed: {info.get('edition', '?')} {info.get('version', '?')} "
+                   f"({info.get('materials', '?')} materials)", icon=ICON_CHECKED)
+    _small(col, "Used instead of the online library while installed,", "no updates: remove it to use the online one")
+    col.operator("view3d.tm_open_folder", text="Open Folder", icon=ICON_FOLDER).folder = info["path"]
 
 
 def draw_bigthirsty_extras(layout) -> None:

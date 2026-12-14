@@ -4,12 +4,13 @@
         README.txt          what each folder is, what is safe to delete (write_readme)
         Assets/             asset libraries: installs (InternalGameAssets, MaterialAssetsLibrary, AddonAssetsLibrary,
                             DefaultTextures) and the user's own libraries
-        Cache/              safe to delete, rebuilt when needed (MapItemCache, ModCache)
+        Cache/              safe to delete, rebuilt when needed (MapItemCache, ModCache, GbxImport)
         GbxAssets/          referenced by exported items, NOT safe to delete (LightAnims, ItemParts)
 
 Older versions wrote to Items/_BlenderAssets/... and Items/_Shared/...; nothing is moved (decision 2026-12-13):
 an existing install / library is used where it is (install_dir), new installs and new files go to the new layout.
-Work/, Maps/, Skins/ and %APPDATA% are not part of this.
+Work/, Skins/ and %APPDATA% are not part of this. Maps/_Blendermania/MapManifests holds the map export manifests
+(map data, not item data: map_manifests_dir, README written by write_maps_readme).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ ROOT = "_Blendermania"
 ASSETS = "Assets"
 CACHE = "Cache"
 GBX_ASSETS = "GbxAssets"
+MAP_MANIFESTS = "MapManifests"
 
 # sub folders
 INTERNAL_GAME_ASSETS = "InternalGameAssets"
@@ -28,6 +30,7 @@ ADDON_ASSETS_LIBRARY = "AddonAssetsLibrary"
 DEFAULT_TEXTURES = "DefaultTextures"
 MAP_ITEM_CACHE = "MapItemCache"
 MOD_CACHE = "ModCache"
+GBX_IMPORT_CACHE = "GbxImport"
 LIGHT_ANIMS = "LightAnims"
 ITEM_PARTS = "ItemParts"
 
@@ -89,6 +92,17 @@ def cache_dir() -> Path | None:
 
 def gbx_assets_dir() -> Path | None:
     return _under(ROOT, GBX_ASSETS)
+
+
+def map_manifests_dir() -> Path | None:
+    """Maps/_Blendermania/MapManifests: sidecar manifests of exported maps (blendermania-dotnet MapManifest, the map
+    holds the file id). None if the game folder is unknown."""
+    try:
+        from .Functions import get_game_doc_path_maps
+        maps = Path(get_game_doc_path_maps())
+    except Exception:
+        return None
+    return maps / ROOT / MAP_MANIFESTS if maps.is_absolute() and maps.is_dir() else None
 
 
 def old_assets_dir() -> Path | None:
@@ -180,6 +194,7 @@ Assets/      Asset libraries (shown in Blender's Asset Browser).
 Cache/       SAFE TO DELETE at any time, rebuilt when needed.
              MapItemCache: list of items for map placing, item icons, items extracted from imported maps.
              ModCache:     unpacked texture mods for the Blender viewport.
+             GbxImport:    Item.Gbx files converted for the importer (map real meshes), reused while unchanged.
 
 GbxAssets/   NOT SAFE TO DELETE: items you exported reference these files.
              LightAnims: light animation images.  ItemParts: shared parts (meshes) of items.
@@ -202,6 +217,31 @@ def write_readme() -> Path | None:
             return path
         r.mkdir(parents=True, exist_ok=True)
         path.write_text(README_TEXT, encoding="utf-8")
+    except OSError:
+        return None
+    return path
+
+
+MAPS_README_TEXT = """Blendermania map data
+=====================
+
+MapManifests/  NOT SAFE TO DELETE: one small file per map export by the Blendermania Blender addon, telling which
+               items of the map Blendermania placed (the map stores only the file id). Without it the next export
+               can't replace those items: they are kept as items placed in the game editor.
+"""
+
+
+def write_maps_readme() -> Path | None:
+    """Maps/_Blendermania/README.txt (written when missing or outdated)"""
+    d = map_manifests_dir()
+    if d is None:
+        return None
+    path = d.parent / "README.txt"
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8") == MAPS_README_TEXT:
+            return path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(MAPS_README_TEXT, encoding="utf-8")
     except OSError:
         return None
     return path

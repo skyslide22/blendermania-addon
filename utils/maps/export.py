@@ -3,7 +3,7 @@
 1. collect placements (walk.py)
 2. export the one-time items of the map (normal item export, synchronous, into <export folder>/<folder>/<map>/)
 3. resolve every placement to an exported Item.Gbx + origin, convert transforms
-4. blendermania-dotnet sync-map: replaces the items of the previous export (manifest in the map), keeps the rest
+4. blendermania-dotnet sync-map: replaces the items of the previous export (manifest: sidecar file, its id in the map), keeps the rest
 """
 from __future__ import annotations
 
@@ -117,7 +117,14 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     if output == map_path:
         _backup(map_path)
 
+    from ..Folders import map_manifests_dir, write_maps_readme
+    manifests = map_manifests_dir()
+    if manifests is None:
+        result.errors.append("Trackmania Maps folder not found (needed for the map manifest)")
+        return result
+    write_maps_readme()
     payload = {
+        "ManifestDir": str(manifests),
         "MapPath": map_path,
         "OutputPath": output,
         "Mode": "RemoveAll" if settings.items_mode == MAP_ITEMS_REMOVE_ALL else "Mirror",
@@ -141,6 +148,9 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     except (ValueError, IndexError):
         result.report = {}
     result.warnings += [line[9:] for line in res.stdout.splitlines() if line.startswith("WARNING: ")]
+    if result.report.get("PreviousManifest") == "missing":
+        result.warnings.append("The map's Blendermania manifest file is not in Maps/_Blendermania/MapManifests "
+                               "(exported on another computer?): items of earlier exports were kept, not replaced")
     result.output_path = output
     result.success = True
     settings.last_report = result.summary()

@@ -53,8 +53,9 @@ class CollectionProp(StrEnum):
     MAP_PLACEMENT = "tm_map_placement"  # placement settings of a one-time item (map export)
     MAP_PROXY_STYLE = "tm_map_proxy_style"   # placeholder style of a proxy (AUTO or a PLACEHOLDER_STYLES id)
     MAP_PROXY_REAL = "tm_map_proxy_real"     # proxy shows the imported item instead of the placeholder
-    MAP_ROLE = "tm_map_role"            # helper collections of a map: REFERENCE, BLOCKS, MEDIATRACKER, CLIP, REAL_MESH
+    MAP_ROLE = "tm_map_role"            # helper collections of a map: REFERENCE, BLOCKS, MEDIATRACKER, CLIP_GROUP, CLIP, REAL_MESH
     MAP_CLIP = "tm_map_clip"            # MediaTracker clip name of a CLIP collection (trigger cells)
+    MAP_CLIP_GROUP = "tm_map_clip_group"  # MediaTracker clip group (InGame / EndRace) of a CLIP / CLIP_GROUP collection
     MAP_PROXY = "tm_map_proxy"          # placeholder proxy of an item without collection (utils/maps/proxies.py): source kind
     MAP_PROXY_SOURCE = "tm_map_proxy_source"  # file a proxy is read from (rel. to Items) when not its tm_item_gbx_path: embedded only, extracted from the map
     

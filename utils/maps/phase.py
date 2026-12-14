@@ -116,18 +116,36 @@ def _remap(objects: dict, collections: dict) -> None:
             setattr(new, CollectionProp.RELATIVE_MOVING_GROUP, collections[parent])
 
 
-def phase_copy(scene, item: bpy.types.Collection, phase_name: str) -> bpy.types.Collection:
-    root = _root(scene, True)
+def _copy_key(item: bpy.types.Collection, phase: float) -> tuple[int, int]:
+    return item.as_pointer(), round(phase * 8)
+
+
+def _existing_copies(root: bpy.types.Collection | None) -> dict:
+    """(item, phase) key -> copy collection under root"""
+    found = {}
+    for c in root.children if root is not None else ():
+        original = c.get(ORIGINAL_PROP)
+        if isinstance(original, bpy.types.Collection):
+            found[_copy_key(original, c.get(PHASE_PROP, -1.0))] = c
+    return found
+
+
+def phase_copy(scene, item: bpy.types.Collection, phase_name: str, root=None, existing: dict | None = None) -> bpy.types.Collection:
+    """root / existing: passed by sync_phase_copies so many placements do not rescan bpy.data.collections each"""
+    root = root or _root(scene, True)
     phase = PHASES[phase_name]
-    for c in root.children:
-        if c.get(ORIGINAL_PROP) == item and abs(c.get(PHASE_PROP, -1) - phase) < 1e-6:
-            return c
+    if existing is None:
+        existing = _existing_copies(root)
+    found = existing.get(_copy_key(item, phase))
+    if found is not None:
+        return found
     objects, collections = {}, {}
     copy = _copy_tree(item, phase, objects, collections, f"~phase{round(phase * 8)}")
     _remap(objects, collections)
     copy.name = f"{item.name} ({phase_name})"
     copy[ORIGINAL_PROP] = item
     root.children.link(copy)
+    existing[_copy_key(item, phase)] = copy
     return copy
 
 
@@ -147,20 +165,34 @@ def sync_phase_copies(scene, force: bool = False) -> None:
         return
     _last_sync[0] = now
     used = set()
+    root = _root(scene, False)
+    existing = _existing_copies(root)
+    animated = {}                       # item pointer -> bool, once per sync (children_recursive is slow)
+    changed = False
     for obj in _placements(scene):
         item = item_of(obj.instance_collection)
         phase = getattr(getattr(obj, ObjectProp.MAP_PLACEMENT), "anim_phase_offset", "None")
         want = item
-        if PHASES.get(phase, 0.0) > 0 and _is_animated(item):
-            want = phase_copy(scene, item, phase)
-            used.add(want)
+        if PHASES.get(phase, 0.0) > 0:
+            key = item.as_pointer()
+            if key not in animated:
+                animated[key] = _is_animated(item)
+            if animated[key]:
+                if root is None:
+                    root = _root(scene, True)
+                want = phase_copy(scene, item, phase, root, existing)
+                used.add(want.as_pointer())
         if obj.instance_collection != want:
             obj.instance_collection = want
-    root = _root(scene, False)
+            changed = True
     if root is not None:
         for c in list(root.children):
-            if c not in used:
+            if c.as_pointer() not in used:
                 _remove_copy(c)
+                changed = True
+    if changed:
+        from ..Animations import invalidate_scope_cache
+        invalidate_scope_cache()
 
 
 def _remove_copy(copy: bpy.types.Collection) -> None:

@@ -267,16 +267,13 @@ PROMOTE_MATERIAL_ASSETS_LIBRARY     = False
 SHOW_INTERNAL_ASSETS_BUILD           = False
 
 # TM2020 Material Assets Library (community library by BigthirstyTM, V2 material workflow)
-# release tags are "v<version>-<edition>", each release has release.json (archives + sha256, file list) and N zip parts
+# offline zip copies (official Install-Library.ps1 or older addon versions) are still used where installed, no download
 MATERIAL_ASSETS_LIB_REPOSITORY      = "BigthirstyTM/TM2020-Material-Assets-Library"
 MATERIAL_ASSETS_LIB_URL             = "https://github.com/" + MATERIAL_ASSETS_LIB_REPOSITORY
-MATERIAL_ASSETS_LIB_RELEASES_API    = "https://api.github.com/repos/" + MATERIAL_ASSETS_LIB_REPOSITORY + "/releases"
-MATERIAL_ASSETS_LIB_DOWNLOAD_BASE   = MATERIAL_ASSETS_LIB_URL + "/releases/download/"
-MATERIAL_ASSETS_LIB_FALLBACK_VERSION= "1.0.0"   # used if the GitHub API is not reachable (rate limit)
 MATERIAL_ASSETS_LIB_NAME            = "TM2020 Material Assets Library"  # asset library name, same as the official installer
 MATERIAL_ASSETS_LIB_BLEND           = "Trackmania2020_assets.blend"
 # Blender 5.3+: the library is a remote asset library extension (materials are downloaded on demand by Blender);
-# MaterialLib.txt for the export is a separate download. Older Blender: the offline zip releases above.
+# MaterialLib.txt for the export is a separate download. Older Blender: an existing offline copy.
 MATERIAL_ONLINE_LIB_MIN_BLENDER     = (5, 3, 0)
 MATERIAL_ONLINE_LIB_SITE            = "https://bigthirstytm.github.io/TM2020-Material-Assets-Library/"
 MATERIAL_ONLINE_LIB_REPO_URL        = MATERIAL_ONLINE_LIB_SITE + "extensions/index.json"
@@ -297,10 +294,6 @@ BIGTHIRSTY_EXTRAS = (
      "lines": ("Foliage preview on terrain materials",
                "Animations on the preview clock"), "icon": "OUTLINER_OB_FORCE_FIELD"},
 )
-MATERIAL_ASSETS_LIB_EDITIONS        = [
-    ("materials-only", "Materials Only", "Native-linked (exportable) materials only, ~2.3 GB download"),
-    ("complete",       "Complete",       "All materials incl. preview only assets (not exportable), ~3.3 GB download"),
-]
 
 # Internal game asset library releases (game bitmaps/images/texture sets, see utils/InternalGameAssets.py).
 # TODO: put the GitHub repository ("owner/name") that hosts the releases here. Release tag: "internal-game-assets-v<version>",
