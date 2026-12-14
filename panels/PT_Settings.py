@@ -137,11 +137,9 @@ class TM_PT_Settings(Panel):
 
         row = col.row(align=True)
         row.prop(tm_props, "ST_materialLibPath", text="Material Lib")
-        if not is_game_maniaplanet():   # TM2020: warn while it isn't BigthirstyTM's MaterialLib.txt
-            from .LibraryInstallUI import draw_materiallib_warning
-            from ..utils.MaterialAssetsLibrary import is_library_materiallib
-            if not is_library_materiallib(tm_props.ST_materialLibPath):
-                draw_materiallib_warning(col.box(), tm_props)
+        from .LibraryInstallUI import draw_materiallib_warning, materiallib_missing
+        if materiallib_missing(tm_props):   # TM2020, empty / file not found: recommend BigthirstyTM's
+            draw_materiallib_warning(col.box(), tm_props)
 
 
         row = layout.row(align=True)

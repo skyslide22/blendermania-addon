@@ -47,6 +47,22 @@ def get_default_install_root() -> Path | None:
     return install_dir(MATERIAL_ASSETS_LIBRARY)
 
 
+def _online_dir() -> Path | None:
+    """where the online library's MaterialLib.txt is downloaded: always the new layout
+    (Items/_Blendermania/Assets/MaterialAssetsLibrary/online), even while an old offline install in _BlenderAssets exists"""
+    from .Folders import MATERIAL_ASSETS_LIBRARY, new_install_dir
+    base = new_install_dir(MATERIAL_ASSETS_LIBRARY)
+    return base / "online" if base is not None else None
+
+
+def _install_roots() -> list[Path]:
+    """folders that may hold installed copies: the new one and the old _BlenderAssets one (still used where they are)"""
+    from .Folders import MATERIAL_ASSETS_LIBRARY, new_install_dir, old_assets_dir
+    old = old_assets_dir()
+    roots = [new_install_dir(MATERIAL_ASSETS_LIBRARY), old / MATERIAL_ASSETS_LIBRARY if old is not None else None]
+    return [r for r in roots if r is not None]
+
+
 def _is_library_folder(path: Path) -> bool:
     return (path / MATERIAL_ASSETS_LIB_BLEND).is_file() and (path / "MaterialLib.txt").is_file()
 
@@ -133,22 +149,18 @@ def register_asset_library(path: Path) -> None:
 def _find_installed_copy() -> Path | None:
     """installed library folder (<root>/<edition>/<version>) without relying on the preferences entry: the folder of
     the selected Material Lib if it is one (any location), else the newest version (materials-only edition first) in Items or in the official installer's folder (%LOCALAPPDATA%/TM2020 Material Assets Library)"""
-    root = get_default_install_root()
     try:
         current = get_global_props().ST_materialLibPath or ""
     except Exception:
         current = ""
     if current:
         folder = Path(bpy.path.abspath(current)).parent
-        try:
-            inside = root is not None and folder.resolve().is_relative_to(root.resolve())
-        except OSError:
-            inside = False
-        if inside and folder.name == "online":   # the online library is used: don't bring back an offline copy
-            return None
+        from .Folders import MATERIAL_ASSETS_LIBRARY
+        if folder.name == "online" and folder.parent.name == MATERIAL_ASSETS_LIBRARY:
+            return None     # the online library's MaterialLib.txt is used: don't bring back an offline copy
         if _is_library_folder(folder):
             return folder
-    roots = [r for r in (root, Path(os.environ["LOCALAPPDATA"]) / MATERIAL_ASSETS_LIB_NAME
+    roots = [r for r in (*_install_roots(), Path(os.environ["LOCALAPPDATA"]) / MATERIAL_ASSETS_LIB_NAME
                          if os.environ.get("LOCALAPPDATA") else None) if r is not None and r.is_dir()]
     found = []
     for base in roots:
@@ -680,9 +692,9 @@ def get_online_listing() -> tuple[dict, dict] | None:
 
 def _online_materiallib_path() -> Path | None:
     """MaterialLib.txt for the online index: the downloaded online one, else the current Material Lib"""
-    root = get_default_install_root()
-    if root is not None and (root / "online" / "MaterialLib.txt").is_file():
-        return root / "online" / "MaterialLib.txt"
+    online = get_online_materiallib_file()
+    if online is not None:
+        return online
     path = Path(bpy.path.abspath(get_global_props().ST_materialLibPath or ""))
     return path if path.is_file() else None
 
@@ -935,8 +947,8 @@ def download_online_materiallib() -> Path:
     the Material Lib setting is pointed at it"""
     import hashlib
     from .Constants import MATERIAL_ONLINE_LIB_MATERIALLIB_URL, MATERIAL_ONLINE_LIB_MATERIALLIB_SHA
-    root = get_default_install_root()
-    if root is None:
+    online_dir = _online_dir()
+    if online_dir is None:
         raise RuntimeError("Trackmania Items folder not found (check the Nadeo.ini setting)")
     headers = {"User-Agent": "blendermania-addon"}
 
@@ -951,7 +963,7 @@ def download_online_materiallib() -> Path:
         expected = None
     if expected and hashlib.sha256(data).hexdigest().lower() != expected.group(0).lower():
         raise RuntimeError("MaterialLib.txt checksum mismatch, download again")
-    target = root / "online" / "MaterialLib.txt"
+    target = online_dir / "MaterialLib.txt"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     get_global_props().ST_materialLibPath = str(target)
@@ -1008,28 +1020,13 @@ def update_online_library() -> str:
 
 
 def get_online_materiallib_file() -> Path | None:
-    """the downloaded MaterialLib.txt of the online library (None if not downloaded)"""
-    root = get_default_install_root()
-    path = root / "online" / "MaterialLib.txt" if root is not None else None
-    return path if path is not None and path.is_file() else None
-
-
-def is_library_materiallib(path: str) -> bool:
-    """the Material Lib setting points to BigthirstyTM's MaterialLib.txt: the downloaded online one or the one of an
-    offline library folder (the addon default only knows the Stadium materials)"""
-    if not path:
-        return False
-    file = Path(bpy.path.abspath(path))
-    if not file.is_file():
-        return False
-    online = get_online_materiallib_file()
-    if online is not None:
-        try:
-            if os.path.samefile(file, online):
-                return True
-        except OSError:
-            pass
-    return file.name == "MaterialLib.txt" and _is_library_folder(file.parent)
+    """the downloaded MaterialLib.txt of the online library (None if not downloaded): the new folder, else one an
+    older version downloaded into _BlenderAssets (still used there until downloaded again)"""
+    for root in _install_roots():
+        path = root / "online" / "MaterialLib.txt"
+        if path.is_file():
+            return path
+    return None
 
 
 def check_materiallib_update() -> dict:

@@ -212,19 +212,24 @@ def draw_material_library_online(layout, tm_props) -> None:
         row.operator("tm.add_online_material_library", text="Install Online Library", icon="ADD")
 
 
-def draw_materiallib_warning(layout, tm_props) -> bool:
-    """TM2020: warning + download button while the Material Lib setting isn't BigthirstyTM's MaterialLib.txt
-    (addon default = Stadium materials only, or no file). Returns True when drawn."""
+def materiallib_missing(tm_props) -> bool:
+    """TM2020: the Material Lib setting is empty or its file doesn't exist (any existing MaterialLib.txt is fine)"""
     from ..utils.Functions import is_game_maniaplanet
-    from ..utils.MaterialAssetsLibrary import is_library_materiallib, get_installed_library_path
-    if is_game_maniaplanet() or is_library_materiallib(tm_props.ST_materialLibPath):
+    if is_game_maniaplanet():
+        return False
+    path = bpy.path.abspath(tm_props.ST_materialLibPath or "")
+    return not path or not os.path.isfile(path)
+
+
+def draw_materiallib_warning(layout, tm_props) -> bool:
+    """TM2020, only while no MaterialLib.txt is set / found: recommends BigthirstyTM's (download button, website,
+    the offline library's if one is installed). Returns True when drawn."""
+    from ..utils.MaterialAssetsLibrary import get_installed_library_path
+    if not materiallib_missing(tm_props):
         return False
     col = layout.column(align=True)
-    row = col.row()
-    row.alert = True
-    row.label(text="Not BigthirstyTM's MaterialLib.txt", icon=ICON_ERROR)
-    _small(col, "Game materials of other environments are missing,",
-           "download it from BigthirstyTM's TM2020 Material Library")
+    col.label(text="No MaterialLib.txt found", icon=ICON_INFO)
+    _small(col, "Recommended: BigthirstyTM's (all game materials)")
     row = col.row(align=True)
     row.operator("tm.download_online_materiallib", text="Download MaterialLib.txt", icon="IMPORT")
     row.operator("view3d.tm_open_url", text="", icon=ICON_WEBSITE).url = MATERIAL_ONLINE_LIB_SITE
@@ -257,10 +262,7 @@ def draw_materiallib(layout, tm_props) -> None:
         box.label(text="Offline library's, selected", icon=ICON_CHECKED)
     elif current and os.path.isfile(current):
         box.label(text=f"Selected: {os.path.basename(os.path.dirname(current))}/{os.path.basename(current)}",
-                  icon=ICON_INFO)
-        if draw_materiallib_warning(box, tm_props):
-            draw_update_check(box, "materiallib")
-            return
+                  icon=ICON_CHECKED)
     else:
         row = box.row()
         row.alert = True
