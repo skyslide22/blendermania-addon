@@ -7,7 +7,8 @@
   OWN        placements of the map collection; the next export takes the game item over (sync-map "Replaces")
   REFERENCE  locked, in a "Map Reference" collection flagged ignore: shown, never exported, the game item stays
   SKIP       not imported
-- models: an item collection of this file or of another .blend (index) with the same Item.Gbx path -> instance;
+- models: an item collection of this file or of another .blend (index) with the same Item.Gbx path -> instance
+  (this file: the stored export path, else the file found as map export finds it, then stored);
   else an Item.Gbx in Items -> placeholder proxy; an item only embedded in the map -> placeholder proxy read from its
   extracted copy (read-map extracts the embedded files with their shared parts to sources.map_embed_cache), placed by
   its path in the map; game items -> vanilla proxy (default box until vanilla support)
@@ -26,11 +27,13 @@ from mathutils import Matrix, Vector
 from ...properties.PropertyIdentifiers import CollectionProp
 from ..Constants import COLLECTION_GROUP_MAP
 from ..Functions import fix_slash, get_game_doc_path_items
+from ..FunctionsV2 import store_exported_item_info
 from .params import params_from_payload
 from .placing import item_origin_offset as _origin_of, linked_collection, new_placement
 from .proxies import PROXY_ITEM_FILE, PROXY_VANILLA, ensure_proxy
 from .sources import blend_sources, ensure_item_info, map_embed_cache, this_file_item_collections
 from .transforms import pivot_origin, placement_to_matrix
+from .walk import found_exported_item
 
 GAME_ITEMS_OWN = "OWN"
 GAME_ITEMS_REFERENCE = "REFERENCE"
@@ -97,8 +100,19 @@ class ModelResolver:
                           if extract_rel and os.path.isfile(self.items_dir + extract_rel + fix_slash(e))}
         self.cache: dict[str, bpy.types.Collection] = {}
         self.warnings: list[str] = []
-        self.own = {getattr(c, CollectionProp.ITEM_GBX_PATH, "").lower(): c
-                    for c in this_file_item_collections(scene) if getattr(c, CollectionProp.ITEM_GBX_PATH, "")}
+        # Item.Gbx -> item collection: the stored export, else found in Items as map export finds it (items exported
+        # before the export stored it); found ones get it stored when the map uses them (placements need the origin)
+        self.own: dict[str, bpy.types.Collection] = {}
+        self.found: dict[str, tuple[str, Vector]] = {}
+        for c in this_file_item_collections(scene):
+            stored = getattr(c, CollectionProp.ITEM_GBX_PATH, "")
+            if stored:
+                self.own[stored.lower()] = c
+                continue
+            found = found_exported_item(c)
+            if found is not None and found[0].lower() not in self.own:
+                self.own[found[0].lower()] = c
+                self.found[c.name] = found
         self.blends = {s.gbx_path.lower(): s for s in blend_sources() if s.gbx_path}
 
     @staticmethod
@@ -150,6 +164,9 @@ class ModelResolver:
             match = self._blend_match(model["Id"])
             if isinstance(match, bpy.types.Collection):
                 col = match
+                found = self.found.pop(col.name, None)
+                if found is not None:
+                    store_exported_item_info(col.name, found[0], found[1])
             elif match is not None:
                 col = linked_collection(match.blend_path, match.collection_name)
                 if col is None:
@@ -203,6 +220,65 @@ def manifest_uids(manifest_text: str | None) -> dict[str, list[str]]:
     return uids
 
 
+def manifest_keys(manifest_text: str | None) -> dict[str, str]:
+    """uid -> placement key of every placement of the last Blendermania export"""
+    import json
+    keys: dict[str, str] = {}
+    try:
+        manifest = json.loads(manifest_text) if manifest_text else {}
+    except ValueError:
+        return keys
+    for e in manifest.get("Placements") or []:
+        if e.get("Uid"):
+            keys[e["Uid"]] = placement_key(e.get("Model", ""), e.get("Position", [0] * 3),
+                                           e.get("YawPitchRoll", [0] * 3), e.get("Pivot", [0] * 3))
+    return keys
+
+
+def reference_collection(map_col: bpy.types.Collection, create: bool = False) -> bpy.types.Collection | None:
+    """"Map Reference" collection of the map (game items shown locked, never exported)"""
+    col = next((c for c in map_col.children if getattr(c, CollectionProp.MAP_ROLE, "") == ROLE_REFERENCE), None)
+    if col is None and create:
+        col = bpy.data.collections.new(REFERENCE_COLLECTION)
+        map_col.children.link(col)
+        setattr(col, CollectionProp.MAP_ROLE, ROLE_REFERENCE)
+        setattr(col, CollectionProp.IGNORE, True)
+    return col
+
+
+def map_item_matrix(it: dict, col: bpy.types.Collection, origin_offset) -> Matrix:
+    """world matrix of a placement (instance of col) showing the map item `it`"""
+    pos, ypr, pivot = it["Position"], it["YawPitchRoll"], it["Pivot"]
+    return placement_to_matrix(pivot_origin(pos, ypr, pivot), ypr, origin_offset) @ Matrix.Translation(-_origin_of(col))
+
+
+def set_placement_source(st, it: dict, src_key: str) -> None:
+    """remember the map item a placement shows: unmoved, the export writes these exact values"""
+    model = it["Model"]
+    st.has_src = True
+    st.src_model = model["Id"]
+    st.src_position, st.src_ypr, st.src_pivot = it["Position"], it["YawPitchRoll"], it["Pivot"]
+    st.src_key = src_key
+    params_from_payload(st, it.get("Params") or {})
+    st.src_waypoint_tag = (it.get("Params") or {}).get("WaypointTag", "")
+
+
+def place_map_item(it: dict, col: bpy.types.Collection, target: bpy.types.Collection, origin_offset, uid: str = "",
+                   src_key: str = "", locked: bool = False) -> bpy.types.Object:
+    """new placement (instance of col in target) for the map item `it` (read-map item)"""
+    model_id = it["Model"]["Id"]
+    name = os.path.basename(fix_slash(model_id))[:-len(".Item.Gbx")] if model_id.lower().endswith(".item.gbx") \
+        else model_id
+    obj = new_placement(col, target, map_item_matrix(it, col, origin_offset), name=name)
+    st = getattr(obj, "tm_map_placement")
+    if uid:
+        st.uid = uid
+    set_placement_source(st, it, src_key)
+    if locked:
+        obj.hide_select = True
+    return obj
+
+
 def import_map(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy.types.Scene | None = None,
                blocks: bool = True, clips: bool = True) -> MapImportResult:
     steps = import_map_steps(map_path, game_items, scene, blocks, clips)
@@ -239,6 +315,7 @@ def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy
     setattr(map_col, CollectionProp.COLLECTION_TYPE, COLLECTION_GROUP_MAP)    # adds the _map_ infix
     settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
     settings.map_file = map_path
+    settings.game_items = game_items
     scene.tm_map_collection = map_col
     result.map_collection = map_col
 
@@ -273,35 +350,17 @@ def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy
         else:
             result.game_items += 1
             if game_items == GAME_ITEMS_REFERENCE:
-                if reference_col is None:
-                    reference_col = bpy.data.collections.new(REFERENCE_COLLECTION)
-                    map_col.children.link(reference_col)
-                    setattr(reference_col, CollectionProp.MAP_ROLE, ROLE_REFERENCE)
-                    setattr(reference_col, CollectionProp.IGNORE, True)
+                reference_col = reference_col or reference_collection(map_col, create=True)
                 target = reference_col
             else:
                 target = map_col
 
-        col = resolver.resolve(model, info)
-        matrix = placement_to_matrix(pivot_origin(pos, ypr, pivot), ypr, origin_offset)
         if abs((it.get("Scale", 1.0) or 1.0) - 1.0) > SCALE_EPSILON:
             scaled += 1          # Trackmania 2020 ignores the scale of placed items: shown as the game shows it
         if any(pivot):
             pivots += 1
-        matrix = matrix @ Matrix.Translation(-_origin_of(col))
-        obj = new_placement(col, target, matrix, name=os.path.basename(fix_slash(model["Id"]))[:-len(".Item.Gbx")]
-                            if model["Id"].lower().endswith(".item.gbx") else model["Id"])
-        st = getattr(obj, "tm_map_placement")
-        if uid:
-            st.uid = uid
-        st.has_src = True
-        st.src_model = model["Id"]
-        st.src_position, st.src_ypr, st.src_pivot = pos, ypr, pivot
-        st.src_key = key if (not uid and target is map_col) else ""
-        params_from_payload(st, it.get("Params") or {})
-        st.src_waypoint_tag = (it.get("Params") or {}).get("WaypointTag", "")
-        if target is reference_col:
-            obj.hide_select = True
+        place_map_item(it, resolver.resolve(model, info), target, origin_offset, uid=uid,
+                       src_key=key if (not uid and target is map_col) else "", locked=target is reference_col)
 
     if blocks and data.get("Blocks"):
         yield 0.85, f"Creating {len(data['Blocks'])} blocks"

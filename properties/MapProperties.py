@@ -123,6 +123,8 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         default=(0.0, 0.0, 8.0),
         subtype="TRANSLATION",
     )
+    # "Items Placed in Game" of the map import (OWN / REFERENCE / SKIP): Update From Map handles new game items the same
+    game_items: StringProperty(default="OWN", options={"HIDDEN"})
     last_report: StringProperty(name="Last Export", default="")
     last_embeditems: StringProperty(
         name="Needs EmbedItems",

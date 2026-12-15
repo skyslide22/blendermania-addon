@@ -649,6 +649,92 @@ class TM_OT_MapImport(_MapLoadTask, bpy.types.Operator):
         show_report_popup(title, lines, "INFO" if result.success else "ERROR")
 
 
+class TM_OT_MapUpdate(_MapLoadTask, bpy.types.Operator):
+    """Bring the changes made in the game editor into this map collection: items added, moved or removed in the game.
+    Unchanged placements and placements made in Blender stay as they are"""
+    bl_idname = "tm.map_update"
+    bl_label = "Update From Map"
+    bl_options = {"REGISTER", "UNDO"}
+
+    game_items: EnumProperty(
+        name="New Game Items",
+        description="Items placed in the game editor since the import or the last export",
+        items=(
+            ("OWN", "Own", "Editable placements: the next export takes them over"),
+            ("REFERENCE", "Reference", "Locked, shown for orientation, never exported"),
+            ("SKIP", "Skip", "Not added, they stay in the map untouched"),
+        ),
+        default="OWN",
+    )
+    removed: EnumProperty(
+        name="Removed in Game",
+        description="Placements whose item was removed from the map in the game editor",
+        items=(
+            ("DELETE", "Delete", "Delete the placement in Blender too"),
+            ("KEEP", "Keep", "Keep it in Blender: the next export places it again"),
+        ),
+        default="DELETE",
+    )
+    blocks: BoolProperty(name="Update Blocks", default=False,
+                         description="Read the map blocks again (locked context boxes)")
+    clips: BoolProperty(name="Update MediaTracker", default=False,
+                        description="Read the trigger cells of the MediaTracker clips again (replaces the Blender ones)")
+
+    @classmethod
+    def poll(cls, context):
+        col = _map_collection()
+        return col is not None and bool(getattr(col, CollectionProp.MAP_SETTINGS).map_file)
+
+    def invoke(self, context, event):
+        from ..utils.maps.blocks import blocks_collection
+        map_col = _map_collection()
+        settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
+        self.game_items = settings.game_items or "OWN"
+        self.blocks = blocks_collection(map_col) is not None
+        return context.window_manager.invoke_props_dialog(self, width=320)
+
+    def draw(self, context):
+        from ..utils.maps.update import update_map_path
+        layout = self.layout
+        layout.label(text=os.path.basename(update_map_path(_map_collection())), icon="FILE")
+        layout.prop(self, "game_items")
+        layout.prop(self, "removed")
+        row = layout.row()
+        row.prop(self, "blocks")
+        row.prop(self, "clips")
+
+    task_title = "Updating map"
+    _update = None
+
+    def task_prepare(self, context):
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        self._update = None
+        self._map_name = _map_collection().name
+        return True
+
+    def task_steps(self, context):
+        from ..utils.maps.update import update_map_steps
+        self._update = yield from update_map_steps(_map_collection(self._map_name), self.game_items, self.removed,
+                                                   self.blocks, self.clips, context.scene)
+        getattr(_map_collection(self._map_name), CollectionProp.MAP_SETTINGS).game_items = self.game_items
+        self.set_result("INFO" if self._update.success else "ERROR",
+                        self._update.summary() if self._update.success else "Map update failed")
+
+    def task_finished(self, context):
+        result = self._update
+        if result.success:
+            title, lines = "Map updated", [result.summary()]
+            if result.warnings:
+                lines += ["", "Warnings:", *result.warnings[:12]]
+        else:
+            title, lines = "Map update failed", result.errors[:15]
+        if context.window is None or bpy.app.background:
+            print(f"[Blendermania] {title}:", *lines, sep="\n  ")
+            return
+        show_report_popup(title, lines, "INFO" if result.success else "ERROR")
+
+
 class TM_OT_MapLoadContext(bpy.types.Operator):
     """Read blocks or MediaTracker clips from the map file into the map collection (replaces the previous ones)"""
     bl_idname = "tm.map_load_context"
@@ -769,7 +855,7 @@ def unregister_previews() -> None:
 
 
 MAP_OPERATOR_CLASSES = (
-    TM_OT_MapNewCollection, TM_OT_MapImport, TM_OT_MapExport, TM_OT_MapLoadContext, TM_OT_MapRealMeshes, TM_OT_MapPlaceItem, TM_OT_MapPaletteRefresh, TM_OT_MapPalettePlace, TM_OT_MapDuplicatePlacement, TM_OT_MapCopySettings,
+    TM_OT_MapNewCollection, TM_OT_MapImport, TM_OT_MapUpdate, TM_OT_MapExport, TM_OT_MapLoadContext, TM_OT_MapRealMeshes, TM_OT_MapPlaceItem, TM_OT_MapPaletteRefresh, TM_OT_MapPalettePlace, TM_OT_MapDuplicatePlacement, TM_OT_MapCopySettings,
     TM_OT_MapOpenSourceBlend, TM_OT_MapEditItem,
     TM_OT_MapRefreshItems, TM_OT_MapStopReading, TM_OT_MapCheck, TM_OT_MapExportMissing,
 )

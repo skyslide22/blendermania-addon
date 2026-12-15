@@ -25,6 +25,9 @@ public class SyncMapPayload
     /// null: clips are not touched.</summary>
     public List<MapClipTriggerIn>? Clips { get; set; }
     public List<MapEmbedIn> Embed { get; set; } = [];
+    /// <summary>Items folder: embedded copies of items that exist there (and copies under the Blendermania cache) are
+    /// removed, so the game loads the user's current item (it embeds it again on save). Empty: kept.</summary>
+    public string ItemsDir { get; set; } = "";
     public Dictionary<string, string> Info { get; set; } = new();
     /// <summary>Folder of the manifest files (MapManifest), Maps/_Blendermania/MapManifests.</summary>
     public string ManifestDir { get; set; } = "";
@@ -41,6 +44,8 @@ public class SyncMapReport
     public int ChangedInGame { get; set; }
     public int SkippedDuplicates { get; set; }
     public int Embedded { get; set; }
+    /// <summary>Stale embedded copies removed (cache paths, copies of local items).</summary>
+    public int EmbeddedDropped { get; set; }
     public int ClipsUpdated { get; set; }
     public int ItemsInMap { get; set; }
     /// <summary>where the previous manifest came from (MapManifest.Read status)</summary>
@@ -163,6 +168,17 @@ public class SyncMap : ICommand
         // 3. embedded files: drop the ones the previous export added and no longer used, add/replace the current
         var current = new HashSet<string>(input.Embed.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
         var stale = (previous?.Embedded ?? []).Where(n => !current.Contains(n)).ToList();
+        if (!string.IsNullOrEmpty(input.ItemsDir) && map.EmbeddedZipData is { Length: > 0 })
+        {
+            using var embeddedZip = map.OpenReadEmbeddedZipData();
+            var shadowing = embeddedZip.Entries.Select(e => e.FullName)
+                .Where(n => !current.Contains(n) && !stale.Contains(n, StringComparer.OrdinalIgnoreCase) &&
+                            (n.StartsWith("Items/_Blendermania/Cache/", StringComparison.OrdinalIgnoreCase) ||
+                             ReadMap.ExistsInItems(n, input.ItemsDir)))
+                .ToList();
+            report.EmbeddedDropped = shadowing.Count;
+            stale.AddRange(shadowing);
+        }
         if (stale.Count > 0 || input.Embed.Count > 0)
         {
             map.UpdateEmbeddedZipData(zip =>

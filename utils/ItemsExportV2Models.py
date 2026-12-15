@@ -591,6 +591,7 @@ class MovingGroupConfig:
     MovingGroupId: str = ""
     ParentMovingGroupId: str | None = None
     RotationAnchorNode: str | None = None
+    CollisionPlaceholder: str | None = None     # "Point" / "Below": generated collision when the group has none
     KinematicMovement: KinematicMovement = field(default_factory=KinematicMovement)
     KinematicModel: KinematicModelConfig = field(default_factory=KinematicModelConfig)
 

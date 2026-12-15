@@ -882,6 +882,8 @@ def _get_moving_group_config(col: bpy.types.Collection, group_names=None, export
             _warn(col.name, f"anchor <{anchor.name}> is not exported (ignored, icon only or outside the item), left out")
         else:
             cfg.RotationAnchorNode = anchor.name
+    cfg.CollisionPlaceholder = {"POINT": "Point", "BELOW": "Below"}.get(
+        getattr(get_global_props(), "LI_movingMissingCollision", "NONE"))
 
     cfg.KinematicModel = KinematicModelConfig(
         CastStaticShadow=getattr(col, CollectionProp.KINEMATIC_CAST_SHADOW),

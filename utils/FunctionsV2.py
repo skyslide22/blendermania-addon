@@ -497,7 +497,9 @@ def is_waypoint_collection(col: bpy.types.Collection) -> bool:
 
 # export
 
-def is_collection_exportable(coll: bpy.types.Collection)->bool:
+def is_collection_exportable(coll: bpy.types.Collection, hidden_ok: bool = False)->bool:
+    """hidden_ok: objects hidden in the viewport (eye) count (map item lists: sources may be hidden, see
+    is_object_exportable)"""
     if coll.name.lower() in NOT_ALLOWED_COLLECTION_NAMES:
         return False
 
@@ -508,7 +510,7 @@ def is_collection_exportable(coll: bpy.types.Collection)->bool:
     if is_excluded_as_map_content(coll):
         return False
 
-    return any(is_object_exportable(obj) for obj in get_item_collection_objects(coll))
+    return any(is_object_exportable(obj, hidden_ok) for obj in get_item_collection_objects(coll))
 
 
 # collection instances an item export switched to plain empties for the whole run (SharedParts.instancing_batch):
@@ -592,8 +594,12 @@ def is_particle_fx_node(obj: bpy.types.Object) -> bool:
     """empty that places a particle fx (ItemConfig.ParticleFx), see FX package"""
     return obj.type == "EMPTY" and bool(getattr(obj, ObjectProp.PARTICLE_FX, False))
 
-def is_object_exportable(obj: bpy.types.Object)-> bool:
-    if obj.visible_get() is False:
+def is_object_exportable(obj: bpy.types.Object, hidden_ok: bool = False)-> bool:
+    """hidden_ok: hidden in the viewport (eye) still counts, only disabled / excluded from the view layer doesn't"""
+    if hidden_ok:
+        if obj.hide_viewport or bpy.context.view_layer.objects.get(obj.name) != obj:
+            return False
+    elif obj.visible_get() is False:
         return False
     if not (obj.type == EXPORTABLE_OBJECT_MESH or obj.type == EXPORTABLE_OBJECT_LIGHT or is_collection_instance(obj)
             or is_particle_fx_node(obj)):

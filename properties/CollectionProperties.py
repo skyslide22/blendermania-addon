@@ -253,7 +253,7 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_CAST_SHADOW, BoolProperty(
         name="Cast Shadow",
         description="Indicates if the kinematic object should cast shadows",
-        default=True
+        default=False
     ))
     setattr(bpy.types.Collection, CollectionProp.KINEMATIC_IS_KINEMATIC, BoolProperty(
         name="Is Kinematic",

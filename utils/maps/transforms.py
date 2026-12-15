@@ -21,13 +21,14 @@ def ypr_to_rotation(yaw: float, pitch: float, roll: float) -> Matrix:
 
 
 def rotation_to_ypr(rot: Matrix) -> tuple[float, float, float]:
-    """inverse of ypr_to_rotation; in gimbal lock (pitch +-90 deg) yaw is 0 and the rest goes into roll"""
+    """inverse of ypr_to_rotation; in gimbal lock (pitch +-90 deg) roll is 0 and the rest goes into yaw, as the game
+    editor saves it (yaw 0 + roll instead placed TinyFactory OffRamp wrong in game, 2026-12-15)"""
     m = rot
     sin_pitch = max(-1.0, min(1.0, -m[1][2]))
     if abs(sin_pitch) > _GIMBAL:
         pitch = math.copysign(math.pi / 2, sin_pitch)
-        yaw = 0.0
-        roll = math.atan2(-m[0][1], m[0][0])
+        yaw = math.atan2(-m[2][0], m[0][0])
+        roll = 0.0
     else:
         pitch = math.asin(sin_pitch)
         yaw = math.atan2(m[0][2], m[2][2])

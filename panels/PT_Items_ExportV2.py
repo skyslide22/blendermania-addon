@@ -118,7 +118,6 @@ def draw_export_panel(self:Panel) -> None:
     right_col.prop(tm_props, "LI_exportTargetType", text="")
     #right_col.prop(tm_props, "ST_materialLibPath", text="")
 
-    layout.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
 
     # if is_game_trackmania2020():
     #         right_col.prop(tm_props, "CB_generateMeshAndShapeGBX", text="Meshmodeler importable", toggle=True, icon=ICON_IMPORT)
@@ -454,6 +453,26 @@ def draw_convert_panel(self:Panel) -> None:
         # col.alignment = "RIGHT"
         # col.label(text=f"""{embed_size_percent}""")
 
+
+
+class TM_PT_ExportV2_Options(Panel):
+    """general export options (checks, what the converter may generate), collapsed by default"""
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Options"
+    bl_idname = "TM_PT_ExportV2_Options"
+    bl_parent_id = "TM_PT_Items_ExportV2"
+
+    @classmethod
+    def poll(cls, context):
+        # the export panel shows the conversion results instead of the settings after an export
+        return not is_convert_panel_active()
+
+    def draw(self, context):
+        tm_props = get_global_props()
+        col = self.layout.column()
+        col.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
+        col.label(text="Moving group without collision")
+        col.prop(tm_props, "LI_movingMissingCollision", text="")
 
 
 class TM_PT_ExportV2_Placement(Panel):

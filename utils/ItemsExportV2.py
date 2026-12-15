@@ -394,24 +394,31 @@ def _fix_uv_layers_name(objects: list[bpy.types.Object]) -> None:
         not getattr(obj, ObjectProp.INVISIBLE, False) and \
         not getattr(obj, ObjectProp.ICON_ONLY, False) and \
         len(obj.material_slots.keys()) > 0:
-            has_basematerial = False
-            has_lightmap = False
+            # fix short names and check if both BaseMaterial & LightMap exists.
+            # Blender 5: renaming a UV map to a name another one has DELETES that other map (no ".001"), and a
+            # wrapper held across it reads freed memory (UnicodeDecodeError). So work on a name snapshot, fetch
+            # layers by name, and never rename onto a taken name: the first map that claims a name keeps it.
+            uv_layers = obj.data.uv_layers
+            taken = [uv.name for uv in uv_layers]
 
-            # fix short names and check if both BaseMaterial & LightMap exists
-            for uv in obj.data.uv_layers:
-                if uv.name.lower().startswith(("base", "bm")):
-                    uv.name = UV_LAYER_NAME_BASEMATERIAL
-                elif uv.name.lower().startswith(("light", "lm")):
-                    uv.name = UV_LAYER_NAME_LIGHTMAP
+            def _claim(old: str, new: str) -> None:
+                if new not in taken:
+                    uv_layers[old].name = new
+                    taken[taken.index(old)] = new
 
-                if uv.name == UV_LAYER_NAME_BASEMATERIAL:
-                    has_basematerial = True
-                elif uv.name == UV_LAYER_NAME_LIGHTMAP:
-                    has_lightmap = True
+            for name in list(taken):                     # explicit short names first ...
+                if name in (UV_LAYER_NAME_BASEMATERIAL, UV_LAYER_NAME_LIGHTMAP):
+                    continue
+                if name.lower().startswith(("base", "bm")):
+                    _claim(name, UV_LAYER_NAME_BASEMATERIAL)
+                elif name.lower().startswith(("light", "lm")):
+                    _claim(name, UV_LAYER_NAME_LIGHTMAP)
+            for name in list(taken):                     # ... then Blender's default "UVMap" as base material
+                if name.startswith("UVMap"):
+                    _claim(name, UV_LAYER_NAME_BASEMATERIAL)
 
-                if uv.name.startswith("UVMap") and not has_basematerial:
-                    uv.name = UV_LAYER_NAME_BASEMATERIAL
-                    has_basematerial = True
+            has_basematerial = UV_LAYER_NAME_BASEMATERIAL in taken
+            has_lightmap = UV_LAYER_NAME_LIGHTMAP in taken
 
             # create BaseMaterial & LightMap if they don't exist
             if not has_basematerial:

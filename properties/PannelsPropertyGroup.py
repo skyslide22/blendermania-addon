@@ -280,6 +280,19 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
                     "(origin, pivot, magnet, icon only) need no material and are not checked",
         default=False)
+    # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
+    # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)
+    LI_movingMissingCollision : EnumProperty(name="Moving Group w/o Collision",
+        description="What the converter does with a moving group that has no collision of its own "
+                    "(no collidable mesh, no collision-only shared part in it). The game needs collision on every moving group",
+        items=[
+            ("NONE",  "Error",       "The item fails: make a mesh collidable or add a collision-only shared part"),
+            ("POINT", "Point",       "Generate one zero-area triangle in the middle of the group's meshes. "
+                                     "Not noticed in game tests, but it is real collision"),
+            ("BELOW", "10 km Below", "Generate one zero-area triangle 10 km below the group's meshes (along the group's own "
+                                     "down axis: a rotating group swings it around). Out of reach, but still real collision"),
+        ],
+        default="NONE")
 
     #uvmaps
     CB_uv_genLightMap             : BoolProperty(name="Overwrite LightMap",                        default=True,       update=redraw_panels)

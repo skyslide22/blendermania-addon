@@ -153,9 +153,34 @@ def clear_found_items() -> None:
     _NAME_INDEX[0] = 0.0
 
 
+def unscaled_variant_index(col: bpy.types.Collection) -> int | None:
+    """scale item (_#SCALE_): number of its scale 1 copy (<name>_#<n>.Item.Gbx, the one item export stores for the
+    collection, see ItemsExportV2._duplicate_scaled), None if it has none / is no scale item"""
+    if not getattr(col, CollectionProp.SCALE_ITEM, False):
+        return None
+    if getattr(col, CollectionProp.SCALE_MODE, "") == "LINEAR":
+        lo, hi = sorted((getattr(col, CollectionProp.SCALE_FROM, 1), getattr(col, CollectionProp.SCALE_TO, 1)))
+        return hi                                    # largest index = scale 1
+    values = [v.value for v in getattr(col, CollectionProp.SCALE_VALUES, [])]
+    return next((i + 1 for i, v in enumerate(reversed(values)) if abs(v - 100) < 1e-6), None)
+
+
+def _exported_names(col: bpy.types.Collection, rel_path: str) -> tuple[str, str] | None:
+    """(path rel. to the export folder, file name) the export gives the collection (scale items: their scale 1 copy)"""
+    *folders, name = rel_path.split("/")
+    if getattr(col, CollectionProp.SCALE_ITEM, False):
+        from ..ItemsExportV2 import _name_without_scale_sanitized
+        index = unscaled_variant_index(col)
+        if index is None:
+            return None
+        name = f"{_name_without_scale_sanitized(name)}_#{index}"
+    return "/".join(folders + [name]), name
+
+
 def found_exported_item(col: bpy.types.Collection) -> tuple[str, Vector] | None:
     """Item.Gbx of an item collection without a stored export: where this file's export settings put it, else the
-    only Item.Gbx in Items with the collection's name. Origin as the export computes it (current model)."""
+    only Item.Gbx in Items with the collection's name (scale items: their scale 1 copy). Origin as the export
+    computes it (current model)."""
     import time
     from ..Functions import get_coll_relative_path, get_export_path
     from ..FunctionsV2 import get_item_collection_objects, get_offset_from_item_origin, item_gbx_relative_path
@@ -164,16 +189,18 @@ def found_exported_item(col: bpy.types.Collection) -> tuple[str, Vector] | None:
     if hit is not None and time.time() - hit[0] < FOUND_TTL:
         return hit[1]
     rel = None
-    try:
-        expected = item_gbx_relative_path(f"{get_export_path()}{get_coll_relative_path(col)}.fbx")
-        if item_file_exists(expected):
-            rel = expected
-    except Exception:
-        pass
-    if rel is None:
-        same_name = _items_by_name().get(f"{safe_name(strip_ignore_prefix(col.name))}.item.gbx".lower(), [])
-        if len(same_name) == 1:
-            rel = same_name[0]
+    names = _exported_names(col, get_coll_relative_path(col))
+    if names is not None:
+        try:
+            expected = item_gbx_relative_path(f"{get_export_path()}{names[0]}.fbx")
+            if item_file_exists(expected):
+                rel = expected
+        except Exception:
+            pass
+        if rel is None:
+            same_name = _items_by_name().get(f"{names[1]}.item.gbx".lower(), [])
+            if len(same_name) == 1:
+                rel = same_name[0]
     result = None
     if rel is not None:
         result = (rel, Vector(get_offset_from_item_origin(get_item_collection_objects(col))))

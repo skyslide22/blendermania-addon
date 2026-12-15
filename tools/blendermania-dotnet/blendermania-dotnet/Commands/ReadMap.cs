@@ -14,6 +14,9 @@ public class ReadMapPayload
     /// <summary>Folder the embedded files are extracted to (zip paths kept: &lt;folder&gt;/Items/...), empty: not extracted.
     /// Unchanged files are not rewritten (their mtime stays, so cached item info stays valid).</summary>
     public string ExtractEmbeddedTo { get; set; } = "";
+    /// <summary>Items folder: embedded "Items/..." files that exist there are not extracted (a copy inside Items would
+    /// shadow the user's own item in the game, which then loads and re-embeds the stale copy).</summary>
+    public string ItemsDir { get; set; } = "";
     /// <summary>Folder of the manifest files (MapManifest).</summary>
     public string ManifestDir { get; set; } = "";
 }
@@ -43,7 +46,7 @@ public class ReadMap : ICommand
             using var zip = map.OpenReadEmbeddedZipData();
             embedded.AddRange(zip.Entries.Select(e => e.FullName));
             if (!string.IsNullOrEmpty(input.ExtractEmbeddedTo))
-                ExtractEmbedded(zip, input.ExtractEmbeddedTo, extracted, extractErrors);
+                ExtractEmbedded(zip, input.ExtractEmbeddedTo, input.ItemsDir, extracted, extractErrors);
         }
 
         var manifest = MapManifest.Read(map, input.ManifestDir, out var manifestStatus);
@@ -113,7 +116,7 @@ public class ReadMap : ICommand
     }
 
     /// <summary>embedded zip -> folder, zip paths kept (items reference their shared parts relatively)</summary>
-    static void ExtractEmbedded(System.IO.Compression.ZipArchive zip, string folder, List<string> extracted,
+    static void ExtractEmbedded(System.IO.Compression.ZipArchive zip, string folder, string itemsDir, List<string> extracted,
         List<string> errors)
     {
         var root = Path.GetFullPath(folder);
@@ -122,6 +125,12 @@ public class ReadMap : ICommand
         {
             if (string.IsNullOrEmpty(entry.Name))
                 continue;                                    // folder entry
+            if (!entry.FullName.StartsWith("Items/", StringComparison.OrdinalIgnoreCase))
+                continue;                                    // blocks etc.: the importer only uses items (a block file inside Items hung the game)
+            if (entry.FullName.StartsWith("Items/_Blendermania/Cache/", StringComparison.OrdinalIgnoreCase))
+                continue;                                    // copy of an earlier extracted copy: would nest caches inside Items
+            if (ExistsInItems(entry.FullName, itemsDir))
+                continue;                                    // the user has it: no shadowing copy
             var target = Path.GetFullPath(Path.Combine(root, entry.FullName));
             if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -147,5 +156,14 @@ public class ReadMap : ICommand
                 errors.Add($"{entry.FullName}: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>"Items/&lt;rel&gt;" entry that exists as &lt;itemsDir&gt;/&lt;rel&gt;</summary>
+    public static bool ExistsInItems(string zipName, string itemsDir)
+    {
+        const string prefix = "Items/";
+        if (string.IsNullOrEmpty(itemsDir) || !zipName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return File.Exists(Path.Combine(itemsDir, zipName[prefix.Length..]));
     }
 }

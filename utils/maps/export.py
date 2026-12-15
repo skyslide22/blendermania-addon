@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -131,6 +132,7 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
         "MapName": new_name,
         "Placements": placements,
         "Embed": embed,
+        "ItemsDir": fix_slash(get_game_doc_path_items()),   # drops stale embedded copies of local items
         "Clips": clips_payload(map_col, settings.origin_offset),
         "Info": {
             "blend": os.path.basename(bpy.data.filepath),
@@ -341,7 +343,10 @@ def _build_placements(map_col, content: MapContent, one_time, result: MapExportR
         if st.has_src and _src_model_matches(st.src_model, model_id, p.collection) and (
                 same_placement(pos, ypr, pivot_origin(st.src_position, st.src_ypr, st.src_pivot), st.src_ypr)
                 or (any(st.src_pivot) and same_placement(pos, ypr, st.src_position, st.src_ypr))):
-            pos, ypr, pivot = tuple(st.src_position), tuple(st.src_ypr), tuple(st.src_pivot)   # imported, not moved
+            src_ypr = tuple(st.src_ypr)
+            if abs(abs(src_ypr[1]) - math.pi / 2) < 1e-4 and abs(src_ypr[2]) > 1e-6:
+                src_ypr = ypr        # pitch +-90 with roll: the game turns it differently, write it as the game saves it
+            pos, ypr, pivot = tuple(st.src_position), src_ypr, tuple(st.src_pivot)   # imported, not moved
         params = params_to_payload(st)
         params["WaypointTag"] = waypoint_tag(p.collection, st)
         for key in ("Skin", "ForegroundSkin"):

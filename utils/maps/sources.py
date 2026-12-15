@@ -108,7 +108,8 @@ def blend_icon_path(gbx_path: str) -> str:
 
 def this_file_item_collections(scene: bpy.types.Scene) -> list[bpy.types.Collection]:
     """item collections of the scene outside map collections: collections with exportable content; parents are path
-    folders (and may be items themselves), groups belong to their item"""
+    folders (and may be items themselves), groups belong to their item. Hidden ones (eye) count: item sources are
+    often hidden while working on the map"""
     result = []
 
     def walk(col: bpy.types.Collection) -> None:
@@ -116,7 +117,7 @@ def this_file_item_collections(scene: bpy.types.Scene) -> list[bpy.types.Collect
             if child.library is not None or is_collection_ignored(child) or is_map_collection(child) \
                     or is_group_collection(child):
                 continue
-            if not is_container_collection(child) and is_collection_exportable(child):
+            if not is_container_collection(child) and is_collection_exportable(child, hidden_ok=True):
                 result.append(child)
             walk(child)
 

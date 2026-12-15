@@ -255,10 +255,7 @@ def scope_collection(scene=None, context=None):
     # (slow in big maps), so the result is memoized for a moment per active object / collection
     ob = vl.objects.active
     selected = ob is not None and ob.select_get(view_layer=vl)
-    if selected and ob.instance_type == 'COLLECTION' and ob.instance_collection:
-        col = ob.instance_collection     # selected collection instance (map placement): the item it shows
-        key = ("COL", col.as_pointer())
-    elif selected:
+    if selected:
         col, key = None, ("OB", ob.as_pointer())   # its collection is looked up on a cache miss
     elif vl.active_layer_collection is not None:
         col = vl.active_layer_collection.collection
@@ -273,8 +270,12 @@ def scope_collection(scene=None, context=None):
         return root
     if key[0] == "OB":
         users = ob.users_collection
-        if users:
-            col = users[0]               # selected active object wins (clicking a collection deselects objects)
+        own = users[0] if users else None
+        if ob.instance_type == 'COLLECTION' and ob.instance_collection and _is_placement(own, scene):
+            col = ob.instance_collection # selected map placement: the item it shows
+        elif own is not None:
+            col = own                    # selected active object wins (clicking a collection deselects objects);
+                                         # a collection instance inside an item (shared part) stands for that item
         elif vl.active_layer_collection is not None:
             col = vl.active_layer_collection.collection
     if col is None or col == scene.collection:
@@ -286,6 +287,13 @@ def scope_collection(scene=None, context=None):
     return root
 
 _scope_root_cache = [None, 0.0, None]
+
+def _is_placement(own, scene) -> bool:
+    """collection instance in a map, or loose in the scene collection (not part of an item)"""
+    if own is None or own == scene.collection:
+        return True
+    from .FunctionsV2 import is_inside_map_collection
+    return is_inside_map_collection(own)
 
 _instanced_cache = [None, 0.0, ()]
 
@@ -584,6 +592,89 @@ def tm_undo_redo(scene, depsgraph=None):
 # ---------- manual playback ----------
 _last = [0.0]
 
+# Mouse input pauses the own clock. After a press Blender waits to tell a click from a drag; any data change in
+# that time refreshes the transform gizmo, which then hides itself (WM_GIZMOGROUPTYPE_DELAY_REFRESH_FOR_TWEAK):
+# the drag misses the gizmo arrow and becomes a box select. So nothing is written from a press in a 3D view until
+# its release, nor while a transform runs (the moved objects would fight the clock).
+_hold = {"pressed": False, "since": 0.0, "modal_seen": False}
+_HOLD_TIMEOUT = 3.0          # a release eaten by a popup / gesture without a modal operator never reaches the watcher
+# no MIDDLEMOUSE: it navigates the view (orbit / pan / zoom) and never starts an edit; inside a running transform
+# it picks the axis, and a transform holds the clock anyway (_transform_running)
+_MOUSE_BUTTONS = {"LEFTMOUSE", "RIGHTMOUSE", "PEN", "ERASER"}
+
+
+def _transform_running() -> bool:
+    wm = bpy.context.window_manager
+    for win in wm.windows if wm else ():
+        for op in getattr(win, "modal_operators", ()):
+            if op.bl_idname.startswith(("TRANSFORM_OT", "VIEW3D_OT_select_box", "VIEW3D_OT_select_lasso",
+                                        "VIEW3D_OT_select_circle", "GIZMOGROUP_OT", "GIZMO_OT")):
+                return True
+    return False
+
+
+def input_holds_clock() -> bool:
+    """True while a mouse button pressed in a 3D view is down or a transform / gizmo drag runs"""
+    if _transform_running():
+        _hold["modal_seen"] = True
+        return True
+    if _hold["pressed"]:
+        # the modal operator started by the press consumed the release: it is over now
+        if _hold["modal_seen"] or time.perf_counter() - _hold["since"] > _HOLD_TIMEOUT:
+            _hold["pressed"] = False
+    _hold["modal_seen"] = False
+    return _hold["pressed"]
+
+
+def _in_view3d(win, x, y) -> bool:
+    for area in win.screen.areas if win.screen else ():
+        if area.type == "VIEW_3D":
+            for region in area.regions:
+                if region.type == "WINDOW" and region.x <= x < region.x + region.width \
+                        and region.y <= y < region.y + region.height:
+                    return True
+    return False
+
+
+class TM_OT_PreviewInputWatch(bpy.types.Operator):
+    """passive: notes mouse presses in 3D views while the own clock plays (see _hold), passes every event on"""
+    bl_idname = "tm.preview_input_watch"
+    bl_label = "Preview Input Watch"
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, event):
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def modal(self, context, event):
+        scene = context.scene
+        if scene is None or not scene.tm_preview_playing or scene.tm_preview_use_timeline:
+            _hold["pressed"] = False
+            return {'FINISHED', 'PASS_THROUGH'}
+        if event.type in _MOUSE_BUTTONS:
+            if event.value == "PRESS" and _in_view3d(context.window, event.mouse_x, event.mouse_y):
+                _hold.update(pressed=True, since=time.perf_counter(), modal_seen=False)
+            elif event.value == "RELEASE":
+                _hold["pressed"] = False
+        return {'PASS_THROUGH'}
+
+
+def _watching(win) -> bool:
+    return any(op.bl_idname == "TM_OT_preview_input_watch" for op in getattr(win, "modal_operators", ()))
+
+
+def _start_input_watch():
+    wm = bpy.context.window_manager
+    for win in wm.windows if wm else ():
+        if _watching(win):
+            continue
+        try:
+            with bpy.context.temp_override(window=win, screen=win.screen):
+                bpy.ops.tm.preview_input_watch('INVOKE_DEFAULT')
+        except Exception as err:
+            print("Blendermania preview input watch:", err)
+
+
 def _tick():
     """own clock: never touches the timeline (no frame changes -> no keyframe evaluation / auto keying)"""
     scene = bpy.context.scene
@@ -591,6 +682,8 @@ def _tick():
         return None
     now = time.perf_counter()
     dt, _last[0] = now - _last[0], now
+    if input_holds_clock():
+        return 1 / 60                                               # paused while the mouse edits (see _hold)
     scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
     redraw_viewports()                                              # overlays (particles, trees) read the clock on draw
     return 1 / 60
@@ -599,6 +692,9 @@ def _start_tick():
     _last[0] = time.perf_counter()
     if not bpy.app.timers.is_registered(_tick):
         bpy.app.timers.register(_tick)
+    # a timer has no window context: start the watcher right after
+    if not bpy.app.timers.is_registered(_start_input_watch):
+        bpy.app.timers.register(_start_input_watch, first_interval=0.0)
 
 # ---------- scope watcher ----------
 _scope_key = [None]
@@ -762,6 +858,7 @@ def register_animation_preview():
         name="Active Collection Only", default=True, update=_u_scope,
         description="Preview only the item of the selected active object, else of the active collection (moving parts, particles, tree leaves, "
                     "UV animations). Scene Collection active = everything")
+    bpy.utils.register_class(TM_OT_PreviewInputWatch)
     H = bpy.app.handlers
     H.frame_change_post.append(tm_preview_handler)
     H.depsgraph_update_post.append(tm_detect_edits)
@@ -782,7 +879,7 @@ def unregister_animation_preview():
                     (H.save_post, tm_light_anims_save_post)):
         if fn in lst:
             lst.remove(fn)
-    for fn in (_tick, _scope_watch):
+    for fn in (_tick, _scope_watch, _start_input_watch):
         if bpy.app.timers.is_registered(fn):
             bpy.app.timers.unregister(fn)
     restore_rest()
@@ -791,3 +888,5 @@ def unregister_animation_preview():
     restore_lights()
     for n in _PROPS:
         delattr(bpy.types.Scene, "tm_preview_" + n)
+    _hold["pressed"] = False
+    bpy.utils.unregister_class(TM_OT_PreviewInputWatch)   # running watchers end with their class

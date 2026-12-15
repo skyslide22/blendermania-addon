@@ -97,9 +97,10 @@ def draw_map_main(layout, context) -> None:
         layout.label(text="Select or create a map collection", icon="INFO")
         return
     settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
-    row = layout.row()
+    row = layout.row(align=True)
     row.alert = not settings.map_file
     row.prop(settings, "map_file", text="")
+    row.operator("tm.map_update", text="", icon="IMPORT")
     _draw_map_mod_row(layout, settings.map_file)
 
     row = layout.row(align=True)
@@ -251,7 +252,7 @@ def draw_placement_params(layout, group, item) -> None:
         col.prop(group, p.prop)
     waypoint = placement_waypoint_type(item, group)
     if waypoint != "None":
-        col.label(text=f"Waypoint: {waypoint}  ·  written as {waypoint_tag(item, group)}", icon="FLAG")
+        col.label(text=f"Waypoint: {waypoint}  ·  written as {waypoint_tag(item, group)}", icon="MARKER_HLT")
     for name, params in groups.items():
         box = layout.box()
         box.label(text=name)

@@ -44,6 +44,7 @@ Preview only: rate factor, fall speed, spin and leaf life; leaves die after the 
 mesh's height when they started above it.
 Not used: ground gen point count (meaning unknown), normal bitmap.
 """
+import bisect
 import colorsys
 import heapq
 import math
@@ -52,6 +53,7 @@ import struct
 
 import bpy
 import gpu
+import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
@@ -178,14 +180,124 @@ def parse_float3(expr):
     return tuple(parts) if len(parts) == 3 else None
 
 
-def simulate(m: dict, p: dict, t: float, seed: int = 0) -> list:
-    """Particles alive at time ``t`` (s) for GPU model values ``m`` and preview settings ``p``.
+# Per-particle start values only depend on the particle index (birth = i / rate), never on the time: they are kept
+# between frames (and shared by fx nodes with the same emitter), so a frame only computes the newly born particles.
+# Re-simulating every particle of every emitter on each redraw made items with a few fx nodes play at ~2 fps.
+_SIM_CACHE = {}         # emitter key -> {"lo", "hi", "emitted", "steps", "last": (t, particles)}
+_SIM_CACHE_MAX = 128
+_SKIPPED = None
 
-    Returns dicts with ``pos`` (local start offset), ``vel`` (local), ``age``, ``life``,
-    ``size`` and ``r`` (per particle random). Particle ``i`` is born at ``i / rate``.
+
+def _value_key(v):
+    """hashable fingerprint of a model value (dicts, lists, vectors, compiled expressions)"""
+    if isinstance(v, dict):
+        return tuple(sorted((k, _value_key(x)) for k, x in v.items()))
+    if isinstance(v, (list, tuple)):
+        return tuple(_value_key(x) for x in v)
+    if isinstance(v, Vector):
+        return tuple(v)
+    if isinstance(v, fxexpr.Expr):
+        return ("expr", v.text)
+    return v
+
+
+_SIM_PREVIEW_KEYS = ("shape", "radius", "rate", "speed", "spread", "max_particles", "use_spawn")
+
+# start values of a particle, one row of floats per particle (simulate returns them as an (n, PARTICLE_WIDTH) array):
+# (name, width, default when neither the particle nor the model has a value). Add a field here and fill it in _particle.
+PARTICLE_FIELDS = (("pos", 3, (0.0, 0.0, 0.0)), ("vel", 3, (0.0, 0.0, 0.0)), ("vertical", 1, 0.0),
+                   ("life", 1, 1.0), ("size", 1, 0.0), ("r", 1, 0.0), ("r2", 1, 0.0),
+                   ("angle0", 1, 0.0), ("spin", 1, 0.0),
+                   ("local_offset", 3, (0.0, 0.0, 0.0)), ("world_offset", 3, (0.0, 0.0, 0.0)),
+                   ("node_hue", 1, -1.0), ("node_light", 1, 0.5), ("ambient", 1, 1.0))
+PCOL = {}               # field name -> column index (width 1) or slice (width 3) of a particle row
+_w = 0
+for _name, _width, _default in PARTICLE_FIELDS:
+    PCOL[_name] = _w if _width == 1 else slice(_w, _w + _width)
+    _w += _width
+PARTICLE_WIDTH = _w
+del _w, _name, _width, _default
+
+
+def _row(q: dict, m: dict) -> tuple:
+    """particle values ``q`` as a row (PARTICLE_FIELDS), missing ones from the model ``m`` or the default"""
+    row = []
+    for name, width, default in PARTICLE_FIELDS:
+        v = q.get(name, m.get(name, default))
+        row.extend(v[:] if width > 1 else (v,))
+    return tuple(row)
+
+
+def clear_simulation_cache():
+    _SIM_CACHE.clear()
+
+
+def _particle(i, m, p, seed, spawn, rate, life_max, prog, period, steps):
+    """(birth, life, start value row) of particle ``i``, None when it is never emitted"""
+    birth = i / rate
+    life = life_max * (1.0 - min(0.99, max(0.0, m["LifeVar01"])) * _rnd(i, 0, seed))
+    if period > 0.0 and (birth / period) % 1.0 > 0.95:
+        return _SKIPPED                    # loop period: short stop at the end of each period (guess)
+    vals = None
+    if prog is not None:
+        if prog.get("random", True):
+            k = [20]
+            def rnd(i=i, k=k):
+                k[0] += 1
+                return _rnd(i, k[0], seed)
+            vals = evaluate_program(prog, birth * 1000.0, rnd)
+        else:                              # Time only: evaluated once per 1/120 s
+            step = math.floor(birth * 120.0)
+            if step not in steps:
+                if len(steps) > 4096:
+                    steps.clear()
+                steps[step] = evaluate_program(prog, step / 0.12, None)
+            vals = steps[step]
+        if vals is None:
+            return _SKIPPED                # a condition above the emitter is false
+    rate_mul = vals.get("rate", m.get("rate_mul", 1.0)) if vals else m.get("rate_mul", 1.0)
+    if _rnd(i, 13, seed) >= rate_mul:      # SpawnFreqModifier: <= 0 stops, 0.5 halves (> 1 not shown)
+        return _SKIPPED
+    node = _apply_node_values({}, vals, m) if vals else {}
+    forward = node.get("forward", m.get("forward", Vector((0.0, -1.0, 0.0))))
+    if spawn:
+        pos, vel = _spawn_particle(spawn, forward, i, seed)
+    else:
+        shape, radius = p["shape"], p["radius"]
+        if shape == "SPHERE":
+            d = _rnd_dir(i, 1, seed)
+            pos = d * (radius * _rnd(i, 3, seed) ** (1.0 / 3.0))
+            base = d
+        elif shape == "BOX":
+            pos = Vector([(2.0 * _rnd(i, 4 + a, seed) - 1.0) * radius for a in range(3)])
+            base = pos.normalized() if pos.length > 1e-6 else forward
+        else:
+            pos = Vector((0.0, 0.0, 0.0))
+            base = forward
+        vel = (base + _rnd_dir(i, 7, seed) * p["spread"]).normalized() * p["speed"]
+    size = m["SizeMax"] * (1.0 - min(1.0, max(0.0, m["SizeVar01"])) * _rnd(i, 9, seed))
+    q = {"pos": pos, "vel": vel, "life": life,
+         "vertical": spawn["vertical"] if spawn else 0.0,
+         "size": size, "r": _rnd(i, 10, seed), "r2": _rnd(i, 11, seed)}
+    if m.get("rotate", True):
+        q["angle0"] = 2.0 * math.pi * _rnd(i, 14, seed)
+        q["spin"] = 2.0 * math.pi * (m.get("Rotation", 0.0)
+                                     + (2.0 * _rnd(i, 15, seed) - 1.0) * m.get("RotationVariation", 0.0))
+    q.update({k: node[k] for k in ("local_offset", "world_offset", "node_hue", "node_light", "ambient")
+              if k in node})
+    return (birth, life, _row(q, m))
+
+
+_NO_PARTICLES = (np.zeros((0, PARTICLE_WIDTH)), np.zeros(0))
+
+
+def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
+    """Particles alive at time ``t`` (s) for GPU model values ``m`` and preview settings ``p``:
+    (rows, ages) numpy arrays, a row per particle with its start values (columns: ``PCOL[name]``, PARTICLE_FIELDS;
+    ``pos`` / ``vel`` in emitter space). Particle ``i`` is born at ``i / rate``. Shared between calls: read only.
     """
     if m.get("inactive"):
-        return []
+        return _NO_PARTICLES
     spawn = m.get("spawn") if p.get("use_spawn") else None
     life_max = max(0.01, m["LifeMax"])
     pool = int(spawn["max"]) if spawn and spawn.get("max", 0) >= 1 else 0
@@ -204,32 +316,34 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> list:
         first = last - limit
     prog = m.get("program")
     period = m.get("loop_period", 0.0)
+
+    key = (seed, _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS))
+    entry = _SIM_CACHE.get(key)
+    if entry is None:
+        if len(_SIM_CACHE) >= _SIM_CACHE_MAX:
+            _SIM_CACHE.clear()
+        entry = _SIM_CACHE[key] = {"lo": 0, "hi": -1, "emitted": [], "steps": {}, "last": None}
+    if entry["last"] is not None and entry["last"][0] == t:
+        return entry["last"][1]            # another fx node with the same emitter, same frame
+    # emitted = (i, birth, life, start values) of the emitted particles with index lo..hi, in index order:
+    # moving forward only drops the old ones and adds the newly born (most indices of a fast emitter with a
+    # condition / rate modifier emit nothing, so they are never looked at again)
+    if first < entry["lo"] or first > entry["hi"] + 1:
+        entry.update(lo=first, hi=first - 1, emitted=[])           # time jumped: start over
+    emitted = entry["emitted"]
+    if first > entry["lo"]:
+        del emitted[:bisect.bisect_left(emitted, first, key=lambda e: e[0])]
+        entry["lo"] = first
+    for i in range(entry["hi"] + 1, last + 1):
+        rec = _particle(i, m, p, seed, spawn, rate, life_max, prog, period, entry["steps"])
+        if rec is not None:
+            emitted.append((i,) + rec)
+    entry["hi"] = max(entry["hi"], last)
     alive_until = []                       # death times of accepted particles (pool)
-    cache = {}
-    out = []
-    for i in range(first, last + 1):
-        birth = i / rate
-        life = life_max * (1.0 - min(0.99, max(0.0, m["LifeVar01"])) * _rnd(i, 0, seed))
-        if period > 0.0 and (birth / period) % 1.0 > 0.95:
-            continue                       # loop period: short stop at the end of each period (guess)
-        vals = None
-        if prog is not None:
-            if prog.get("random", True):
-                k = [20]
-                def rnd(i=i, k=k):
-                    k[0] += 1
-                    return _rnd(i, k[0], seed)
-                vals = evaluate_program(prog, birth * 1000.0, rnd)
-            else:                          # Time only: evaluated once per 1/120 s
-                step = math.floor(birth * 120.0)
-                if step not in cache:
-                    cache[step] = evaluate_program(prog, step / 0.12, None)
-                vals = cache[step]
-            if vals is None:
-                continue                   # a condition above the emitter is false
-        rate_mul = vals.get("rate", m.get("rate_mul", 1.0)) if vals else m.get("rate_mul", 1.0)
-        if _rnd(i, 13, seed) >= rate_mul:  # SpawnFreqModifier: <= 0 stops, 0.5 halves (> 1 not shown)
-            continue
+    rows, ages = [], []
+    for i, birth, life, row in emitted:
+        if i > last:
+            break                          # time went back a little: later particles stay cached
         if pool:
             while alive_until and alive_until[0] <= birth:
                 heapq.heappop(alive_until)
@@ -239,36 +353,12 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> list:
         age = t - birth
         if age < 0.0 or age >= life:
             continue
-        node = _apply_node_values({}, vals, m) if vals else {}
-        forward = node.get("forward", m.get("forward", Vector((0.0, -1.0, 0.0))))
-        if spawn:
-            pos, vel = _spawn_particle(spawn, forward, i, seed)
-        else:
-            shape, radius = p["shape"], p["radius"]
-            if shape == "SPHERE":
-                d = _rnd_dir(i, 1, seed)
-                pos = d * (radius * _rnd(i, 3, seed) ** (1.0 / 3.0))
-                base = d
-            elif shape == "BOX":
-                pos = Vector([(2.0 * _rnd(i, 4 + a, seed) - 1.0) * radius for a in range(3)])
-                base = pos.normalized() if pos.length > 1e-6 else forward
-            else:
-                pos = Vector((0.0, 0.0, 0.0))
-                base = forward
-            vel = (base + _rnd_dir(i, 7, seed) * p["spread"]).normalized() * p["speed"]
-        size = m["SizeMax"] * (1.0 - min(1.0, max(0.0, m["SizeVar01"])) * _rnd(i, 9, seed))
-        q = {"pos": pos, "vel": vel, "age": age, "life": life,
-             "vertical": spawn["vertical"] if spawn else 0.0,
-             "size": size, "r": _rnd(i, 10, seed), "r2": _rnd(i, 11, seed)}
-        if m.get("rotate", True):
-            q["angle0"] = 2.0 * math.pi * _rnd(i, 14, seed)
-            q["spin"] = 2.0 * math.pi * (m.get("Rotation", 0.0)
-                                         + (2.0 * _rnd(i, 15, seed) - 1.0) * m.get("RotationVariation", 0.0))
-        q.update({k: node[k] for k in ("local_offset", "world_offset", "node_hue", "node_light", "ambient")
-                  if k in node})
-        out.append(q)
-    if len(out) > p["max_particles"]:
-        out = out[-p["max_particles"]:]
+        rows.append(row)
+        ages.append(age)
+    keep = p["max_particles"]
+    out = (np.array(rows[-keep:], dtype=np.float64).reshape(-1, PARTICLE_WIDTH), np.array(ages[-keep:])) \
+        if rows and keep > 0 else _NO_PARTICLES
+    entry["last"] = (t, out)
     return out
 
 
@@ -318,31 +408,33 @@ def motion(p0: Vector, v0: Vector, grav: Vector, drag: float, t: float) -> Vecto
     """position after ``t`` s with linear air drag ``drag`` (1/s, GPU model Viscosity) and constant gravity"""
     if drag < 1e-4:
         return p0 + v0 * t + grav * (0.5 * t * t)
-    e = (1.0 - math.exp(-drag * t)) / drag
+    e = (1.0 - np.exp(-drag * t)) / drag
     return p0 + v0 * e + grav * ((t - e) / drag)
 
 
-def particle_look(m: dict, p: dict, q: dict):
-    """(size, alpha, atlas cell index) of particle ``q`` at its age."""
-    f = q["age"] / q["life"]
-    size = q["size"] * (1.0 + (m["SizeEndScale"] - 1.0) * f)
-    alpha = 1.0
+def particle_look(m: dict, p: dict, f, size0, r, r2):
+    """(size, alpha, atlas cell index) arrays at the life fraction ``f`` (age / life) of particles with start
+    size ``size0`` and per particle randoms ``r`` / ``r2`` (numpy arrays)."""
+    size = np.maximum(0.0, size0 * (1.0 + (m["SizeEndScale"] - 1.0) * f))
+    alpha = np.ones_like(f)
     if p["fade"]:
         fi, fo = m["IntensityFadeIn"], m["IntensityFadeOut"]
-        if fi > 0.0 and f < fi:
-            alpha = f / fi
-        elif fo < 1.0 and f > fo:
+        fade_in = (f < fi) if fi > 0.0 else np.zeros_like(f, dtype=bool)
+        if fi > 0.0:
+            alpha = np.where(fade_in, f / fi, alpha)
+        if fo < 1.0:
             # IntensityPower 0 = no fade (in-game test)
-            alpha = max(0.0, (1.0 - f) / (1.0 - fo)) ** max(0.0, m.get("IntensityPower", 1.0))
-        alpha *= 1.0 - min(1.0, max(0.0, m.get("IntensityVariation", 0.0))) * q["r2"]
+            out = np.maximum(0.0, (1.0 - f) / (1.0 - fo)) ** max(0.0, m.get("IntensityPower", 1.0))
+            alpha = np.where(~fade_in & (f > fo), out, alpha)
+        alpha = alpha * (1.0 - min(1.0, max(0.0, m.get("IntensityVariation", 0.0))) * r2)
     cells = m["TextureAtlasDimX"] * m["TextureAtlasDimY"]
     if p["atlas"] == "LIFE":
-        cell = min(cells - 1, int(f * cells))
+        cell = np.minimum(cells - 1, (f * cells).astype(np.int64))
     elif p["atlas"] == "RANDOM":
-        cell = min(cells - 1, int(q["r"] * cells))
+        cell = np.minimum(cells - 1, (r * cells).astype(np.int64))
     else:
-        cell = 0
-    return max(0.0, size), alpha, cell
+        cell = np.zeros(len(f), dtype=np.int64)
+    return size, alpha, cell
 
 
 LEAF_MAX_LIFE = 20.0   # s, leaves that never reach the ground disappear after this
@@ -774,74 +866,85 @@ def _texture(image):
     return tex
 
 
+_QUAD = [0, 1, 2, 0, 2, 3]      # two triangles per particle quad
+
+
 def _build(parts, atlas, tint, alpha_scale, view_rot, view_pos):
-    """Camera facing quads (pos, uv, col) for ``parts`` = (world, size, alpha, cell, angle[, rgb]), back to front."""
-    right0, up0 = view_rot.col[0].xyz, view_rot.col[1].xyz
+    """Camera facing quads (pos, uv, col) for the particle columns ``parts`` = (world (n, 3), size, alpha, cell,
+    angle, rgb (n, 3)) as numpy arrays (_fx_parts / _tree_parts), back to front. float32 arrays, None without particles."""
+    if parts is None or not len(parts[0]):
+        return None
+    w, size, alpha, cell, angle, rgb = parts
+    order = np.argsort(-np.linalg.norm(w - np.array(view_pos[:]), axis=1), kind="stable")   # far first
+    w, size, alpha, cell, angle, rgb = w[order], size[order], alpha[order], cell[order], angle[order], rgb[order]
+    right0, up0 = np.array(view_rot.col[0][:]), np.array(view_rot.col[1][:])
+    h = (size * 0.5)[:, None]
+    c, sn = np.cos(angle)[:, None], np.sin(angle)[:, None]
+    r = (right0 * c + up0 * sn) * h
+    u = (up0 * c - right0 * sn) * h
+    corners = np.stack((w - r - u, w + r - u, w + r + u, w - r + u), axis=1)        # (n, 4, 3)
     dx, dy = atlas
-    parts = sorted(parts, key=lambda x: -(x[0] - view_pos).length)
-    pos, uv, col = [], [], []
-    for part in parts:
-        w, size, alpha, cell, angle = part[:5]
-        rgb = part[5] if len(part) > 5 else (1.0, 1.0, 1.0)
-        h = size * 0.5
-        c, sn = math.cos(angle), math.sin(angle)
-        r = (right0 * c + up0 * sn) * h
-        u = (up0 * c - right0 * sn) * h
-        cx, cy = cell % dx, cell // dx
-        u0, u1 = cx / dx, (cx + 1) / dx
-        v1, v0 = 1.0 - cy / dy, 1.0 - (cy + 1) / dy
-        corners = (w - r - u, w + r - u, w + r + u, w - r + u)
-        uvs = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
-        colour = (tint[0] * rgb[0], tint[1] * rgb[1], tint[2] * rgb[2], alpha * alpha_scale)
-        for idx in (0, 1, 2, 0, 2, 3):
-            pos.append(corners[idx][:])
-            uv.append(uvs[idx])
-            col.append(colour)
+    cx, cy = cell % dx, cell // dx
+    u0, u1 = cx / dx, (cx + 1) / dx
+    v1, v0 = 1.0 - cy / dy, 1.0 - (cy + 1) / dy
+    uvs = np.stack((np.stack((u0, v0), -1), np.stack((u1, v0), -1),
+                    np.stack((u1, v1), -1), np.stack((u0, v1), -1)), axis=1)        # (n, 4, 2)
+    colour = np.column_stack((tint[0] * rgb[:, 0], tint[1] * rgb[:, 1], tint[2] * rgb[:, 2], alpha * alpha_scale))
+    pos = np.ascontiguousarray(corners[:, _QUAD].reshape(-1, 3), dtype=np.float32)
+    uv = np.ascontiguousarray(uvs[:, _QUAD].reshape(-1, 2), dtype=np.float32)
+    col = np.ascontiguousarray(np.repeat(colour, 6, axis=0), dtype=np.float32)
     return pos, uv, col
 
 
-def particle_colour(m: dict, q: dict) -> tuple:
-    """RGB multiplier of particle ``q`` (in-game tests, approximations):
+def _hue_rgb(m: dict, hue: float, light: float) -> tuple:
+    if m.get("use_emitter_hue"):
+        if not 0.0 <= hue <= 1.0:
+            hue, light = 0.0, 0.5
+        return colorsys.hls_to_rgb(hue % 1.0, min(1.0, max(0.0, light)), 1.0)
+    return colorsys.hls_to_rgb(m.get("Hue", 0.0) % 1.0, 0.6, 0.5)
+
+
+def particle_colour(m: dict, rows, f):
+    """(n, 3) RGB multipliers of the particles ``rows`` (simulate) at life fraction ``f`` (in-game tests, approximations):
     - UseEmitterHue + UseHueShift: node LinearHue01 / HueLightness (outside [0;1] -> hue 0 = red, lightness 0.5)
     - UseHueShift alone: GPU model Hue (untested, mild)
     - UseEnergyOverLife: white -> red over the life
     - node LAmbient (U07): 0 dark, 1 normal, 3 bright"""
-    r = g = b = 1.0
+    n = len(rows)
     if m.get("use_hue_shift"):
-        if m.get("use_emitter_hue"):
-            h, light = q.get("node_hue", m.get("node_hue", -1.0)), q.get("node_light", m.get("node_light", 0.5))
-            if not 0.0 <= h <= 1.0:
-                h, light = 0.0, 0.5
-            r, g, b = colorsys.hls_to_rgb(h % 1.0, min(1.0, max(0.0, light)), 1.0)
-        else:
-            r, g, b = colorsys.hls_to_rgb(m.get("Hue", 0.0) % 1.0, 0.6, 0.5)
+        rgb = np.array([_hue_rgb(m, h, li) for h, li in zip(rows[:, PCOL["node_hue"]], rows[:, PCOL["node_light"]])],
+                       dtype=np.float64).reshape(n, 3)
+    else:
+        rgb = np.ones((n, 3))
     if m.get("energy"):
-        f = min(1.0, max(0.0, q["age"] / q["life"])) if q.get("life") else 0.0
-        r, g, b = r, g * (1.0 - 0.8 * f), b * (1.0 - min(1.0, 1.6 * f))
-    a = q.get("ambient", m.get("ambient", 1.0))
-    k = 0.3 + 0.7 * max(0.0, min(3.0, float(a)))
-    return (r * k, g * k, b * k)
+        e = np.clip(f, 0.0, 1.0)
+        rgb[:, 1] *= 1.0 - 0.8 * e
+        rgb[:, 2] *= 1.0 - np.minimum(1.0, 1.6 * e)
+    k = 0.3 + 0.7 * np.clip(rows[:, PCOL["ambient"]], 0.0, 3.0)
+    return rgb * k[:, None]
 
 
 def _fx_parts(ob, m, p, t, seed, mw=None):
+    """particle columns (see _build) of one emitter of fx node ``ob``, None without visible particles"""
     mw = ob.matrix_world if mw is None else mw
-    rot = mw.to_3x3().normalized()
-    origin = mw.translation
+    rows, age = simulate(m, p, t + max(0.01, m["LifeMax"]), seed)   # pre-warmed: running at the first frame
+    if not len(age):
+        return None
+    rot = np.array(mw.to_3x3().normalized())
+    origin = np.array(mw.translation[:])
     # Weight: negative falls, positive rises (in-game tests); magnitude taken as m/s² x the scale setting
-    grav = Vector((0.0, 0.0, m["Weight"] * p["gravity"]))
-    frame = rot if m.get("local_space", True) else Matrix.Identity(3)   # DOVAndUpAreLocalSpace (node U12)
-    drag = m.get("Viscosity", 0.0)
-    parts = []
-    for q in simulate(m, p, t + max(0.01, m["LifeMax"]), seed):   # pre-warmed: running at the first frame
-        start = (origin + rot @ q.get("local_offset", m.get("local_offset", Vector()))
-                 + q.get("world_offset", m.get("world_offset", Vector())))
-        v0 = frame @ q["vel"] + Vector((0.0, 0.0, q.get("vertical", 0.0)))
-        world = motion(start + frame @ q["pos"], v0, grav, drag, q["age"])
-        size, alpha, cell = particle_look(m, p, q)
-        if size > 0.0 and alpha > 0.0:
-            angle = q.get("angle0", 0.0) + q.get("spin", 0.0) * q["age"]
-            parts.append((world, size, alpha, cell, angle, particle_colour(m, q)))
-    return parts
+    grav = np.array((0.0, 0.0, m["Weight"] * p["gravity"]))
+    frame = rot if m.get("local_space", True) else np.identity(3)   # DOVAndUpAreLocalSpace (node U12)
+    start = origin + rows[:, PCOL["local_offset"]] @ rot.T + rows[:, PCOL["world_offset"]]
+    v0 = rows[:, PCOL["vel"]] @ frame.T
+    v0[:, 2] += rows[:, PCOL["vertical"]]
+    world = motion(start + rows[:, PCOL["pos"]] @ frame.T, v0, grav, m.get("Viscosity", 0.0), age[:, None])
+    f = age / rows[:, PCOL["life"]]
+    size, alpha, cell = particle_look(m, p, f, rows[:, PCOL["size"]], rows[:, PCOL["r"]], rows[:, PCOL["r2"]])
+    angle = rows[:, PCOL["angle0"]] + rows[:, PCOL["spin"]] * age
+    rgb = particle_colour(m, rows, f)
+    keep = (size > 0.0) & (alpha > 0.0)
+    return world[keep], size[keep], alpha[keep], cell[keep], angle[keep], rgb[keep]
 
 
 def _tree_parts(tv, origin, p, t, seed):
@@ -850,15 +953,36 @@ def _tree_parts(tv, origin, p, t, seed):
     for q in simulate_propagation(tv, p, t + LEAF_MAX_LIFE, seed):   # pre-warmed: running at the first frame
         alpha = leaf_alpha(q)
         if alpha > 0.0:
-            parts.append((origin + q["pos"], q["size"], alpha, min(cells - 1, int(q["r"] * cells)), q["angle"]))
-    return parts
+            parts.append(((origin + q["pos"])[:], q["size"], alpha, min(cells - 1, int(q["r"] * cells)), q["angle"]))
+    if not parts:
+        return None
+    w, size, alpha, cell, angle = (np.array(c, dtype=np.float64) for c in zip(*parts))
+    return w.reshape(-1, 3), size, alpha, cell.astype(np.int64), angle, np.ones((len(parts), 3))
 
 
 def _batch(shader, image, quads):
+    if quads is None:
+        return
     pos, uv, col = quads
-    if pos:
+    if len(pos):
         shader.uniform_sampler("image", _texture(image))
         batch_for_shader(shader, "TRIS", {"pos": pos, "uv": uv, "col": col}).draw(shader)
+
+
+def _emitter_looks(ob, use_expressions) -> list:
+    """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``"""
+    settings = getattr(ob, OBJECT_ATTR)
+    out = []
+    for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
+        m = _model_values(gm, node, spawn, settings, node_path, use_expressions)
+        image = _bitmap_image(gm)
+        k = max(0.0, m["Intensity"])
+        tint = (k, k, k) if image is not None else (k, 0.85 * k, 0.5 * k)
+        alpha_scale = 1.0 if image is not None else 0.6
+        if m.get("distortion"):
+            alpha_scale *= 0.25            # heat haze: only a faint hint, the blur is not drawn
+        out.append((seed, m, image, tint, alpha_scale))
+    return out
 
 
 def _draw():
@@ -880,16 +1004,12 @@ def _draw():
     try:
         shader.bind()
         shader.uniform_float("ViewProjectionMatrix", rv3d.perspective_matrix)
+        emitters = {}                      # fx node -> its emitters (an item and its placements draw the same node)
         for ob, mw in (_fx_objects(context, p) if p.show else ()):
-            settings = getattr(ob, OBJECT_ATTR)
-            for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
-                m = _model_values(gm, node, spawn, settings, node_path, p.use_expressions)
-                image = _bitmap_image(gm)
-                k = max(0.0, m["Intensity"])
-                tint = (k, k, k) if image is not None else (k, 0.85 * k, 0.5 * k)
-                alpha_scale = 1.0 if image is not None else 0.6
-                if m.get("distortion"):
-                    alpha_scale *= 0.25            # heat haze: only a faint hint, the blur is not drawn
+            key = ob.as_pointer()
+            if key not in emitters:
+                emitters[key] = _emitter_looks(ob, p.use_expressions)
+            for seed, m, image, tint, alpha_scale in emitters[key]:
                 quads = _build(_fx_parts(ob, m, pd, t, seed, mw), (m["TextureAtlasDimX"], m["TextureAtlasDimY"]),
                                tint, alpha_scale, view_rot, view_pos)
                 gpu.state.blend_set("ADDITIVE" if m.get("glow") else "ALPHA")   # additive glow (sparks)

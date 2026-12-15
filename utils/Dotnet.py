@@ -452,7 +452,9 @@ def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str =
     extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)"""
     from .Folders import map_manifests_dir
     manifests = map_manifests_dir()
+    from .Functions import get_game_doc_path_items
     payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to,
+               "ItemsDir": get_game_doc_path_items() or "",     # embedded items the user has are not extracted
                "ManifestDir": str(manifests) if manifests else ""}
     if not blocks:
         return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))

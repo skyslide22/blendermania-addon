@@ -56,8 +56,10 @@ def latest_version(releases_api: str, tag_pattern: re.Pattern) -> str | None:
 
 
 def version_key(version: str) -> tuple:
-    """'1.10.0' > '1.9.2'; non-numeric parts compare as text"""
-    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"[.\-+]", version or ""))
+    """'1.10.0' > '1.9.2'; non-numeric parts compare as text. Empty parts and a leading 'v' are ignored: the tag
+    'internal-game-assets-v.1.2.1' gives '.1.2.1', whose empty first part (text) ranked it above 1.3.0"""
+    parts = [p for p in re.split(r"[.\-+]", (version or "").strip().lstrip("vV")) if p]
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
 
 
 def long_path(path) -> str:
