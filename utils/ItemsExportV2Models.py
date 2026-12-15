@@ -107,6 +107,7 @@ class MaterialId(str, Enum):
     RoadSynthetic = "RoadSynthetic"
     Green = "Green"
     Plastic = "Plastic"
+    Tarmac = "Tarmac"   # id 79, GBX.NET 2.5.3 (Nadeo-internal "RoadVista", 2026-12 update)
     DevDebug = "DevDebug"
     Free3 = "Free3"
     XXX_Null = "XXX_Null"

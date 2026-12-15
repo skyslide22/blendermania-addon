@@ -256,7 +256,10 @@ def draw_materiallib(layout, tm_props) -> None:
     norm = lambda p: os.path.normcase(os.path.realpath(str(p))) if p else ""
     online_file = get_online_materiallib_file()
     offline = get_installed_library_path()
-    if online_file is not None and norm(current) == norm(online_file):
+    online_selected = online_file is not None and norm(current) == norm(online_file)
+    # the check compares the downloaded online file only: name it when another file is selected
+    status_prefix = "" if online_selected else "Online version: "
+    if online_selected:
         box.label(text="Online version, selected", icon=ICON_CHECKED)
     elif offline is not None and norm(current) == norm(offline / "MaterialLib.txt"):
         box.label(text="Offline library's, selected", icon=ICON_CHECKED)
@@ -268,9 +271,9 @@ def draw_materiallib(layout, tm_props) -> None:
         row.alert = True
         row.label(text="No MaterialLib.txt (needed for export)", icon=ICON_ERROR)
         if draw_materiallib_warning(box, tm_props):
-            draw_update_check(box, "materiallib")
+            draw_update_check(box, "materiallib", status_prefix)
             return
-    draw_update_check(box, "materiallib")
+    draw_update_check(box, "materiallib", status_prefix)
 
     result = get_update_check_result("materiallib") or {}
     text = ("Update MaterialLib.txt" if online_file is not None and result.get("update")

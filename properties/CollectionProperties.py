@@ -86,16 +86,17 @@ ICON_PHYSICS_BADGE_ENUM_ITEMS = [
     ('TechSuperMagnetic', 'Super Magnetic', "TechSuperMagnetic"),
     ('TechMagnetic',      'Magnetic',       "TechMagnetic, TechMagneticAccel"),
     ('Ice',               'Ice',            "Ice, RoadIce"),
-    ('Snow',              'Snow',           "Snow"),
     ('Water',             'Water',          "Water"),
     ('Wood',              'Wood',           "Wood, SlidingWood"),
     ('Dirt',              'Dirt',           "Dirt, DirtRoad, WetDirtRoad"),
-    ('Sand',              'Sand',           "Sand"),
-    ('GrassPenalty',      'Penalty Grass',  "Grass, WetGrass: the slow grass (Penalty, deco hills)"),
     ('Grass',             'Grass',          "Green: drivable grass (PlatformGrass, CustomGrass)"),
     ('Plastic',           'Plastic',        "Plastic"),
+    ('Tarmac',            'Tarmac',         "Tarmac"),
     ('Asphalt',           'Asphalt',        "Asphalt (RoadTech, PlatformTech), WetAsphalt, RoadSynthetic"),
-    ('Concrete',          'Concrete',       "Concrete, Pavement, PavementStair, Rock, Stone"),
+    ('Concrete',          'Concrete',       "Concrete, Pavement, WetPavement, PavementStair, Rock, Stone"),
+    ('Snow',              'Snow',           "Snow"),
+    ('Sand',              'Sand',           "Sand"),
+    ('GrassPenalty',      'Penalty Grass',  "Grass, WetGrass: the slow grass (Penalty, deco hills)"),
 ]
 
 SCALE_MODE_ENUM_ITEMS = [

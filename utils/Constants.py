@@ -486,7 +486,8 @@ PHYSIC_IDS_TM2020 = [
     "RoadIce",
     "RoadSynthetic",
     "Green",
-    "Plastic"
+    "Plastic",
+    "Tarmac"
 ]
 
 

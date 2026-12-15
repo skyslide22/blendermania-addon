@@ -457,8 +457,9 @@ class TM_OT_CheckAssetUpdates(Operator):
         return {"FINISHED"}
 
 
-def draw_update_check(layout, key):
-    """one status line under a library: newer version available / up to date / error"""
+def draw_update_check(layout, key, prefix=""):
+    """one status line under a library: newer version available / up to date / error.
+    prefix names what the file check is about when that isn't the selected file (e.g. "Online version: ")"""
     result = get_update_check_result(key)
     if result is None:
         return
@@ -466,10 +467,11 @@ def draw_update_check(layout, key):
         layout.label(text=f"Update check failed: {result['error']}", icon="ERROR")
     elif result.get("file"):       # a single file compared by checksum, no version numbers
         if result.get("update"):
-            layout.label(text="Newer version available" if result.get("installed") else "Not downloaded yet",
-                         icon="IMPORT")
+            text = "newer version available" if result.get("installed") else "not downloaded yet"
+            layout.label(text=prefix + text if prefix else text.capitalize(), icon="IMPORT")
         else:
-            layout.label(text="Up to date", icon="CHECKMARK")
+            layout.label(text=prefix + "up to date" if prefix else "Up to date",
+                         icon="INFO" if prefix else "CHECKMARK")
     elif result.get("update"):
         layout.label(text=f"Update available: {result['latest']} (installed {result.get('installed') or '-'})", icon="IMPORT")
     elif result.get("latest"):
