@@ -5,12 +5,13 @@ import webbrowser
 import addon_utils
 from bpy.types import Operator
 from bpy.props import StringProperty, EnumProperty
-
+from ..ui.widgets.progress import ProgressTaskMixin
 from ..utils.Constants      import *
 from ..utils.Functions      import *
 from ..utils.NadeoXML       import (
     add_itemxml_template
 )
+from ..utils.FunctionsV2      import props_to_dict, props_from_dict
 
 # from ..properties.ItemXMLTemplatesProperties import (
 #     ItemXMLTemplate
@@ -69,6 +70,68 @@ class TM_OT_Settings_OpenFolder(Operator):
         
     def execute(self, context):
         open_folder(self.folder)
+        return {"FINISHED"}
+
+
+class TM_OT_Settings_OpenBlendermaniaFolder(Operator):
+    """Open a folder of Items/_Blendermania (created if missing, with its README)"""
+    bl_idname = "view3d.tm_open_blendermania_folder"
+    bl_label = "Open Blendermania folder"
+    bl_description = "Open the folder in the file explorer (Items/_Blendermania, see its README.txt)"
+
+    folder: EnumProperty(items=[
+        ("ROOT", "Blendermania", "Items/_Blendermania: everything the addon writes into Items, README.txt says what is safe to delete"),
+        ("ASSETS", "Assets", "Asset libraries: installs (can be installed again) and your own libraries"),
+        ("CACHE", "Cache", "Safe to delete: rebuilt when needed"),
+        ("GBX_ASSETS", "GbxAssets", "Files exported items reference (light animations, shared parts): NOT safe to delete"),
+    ], default="ROOT")
+
+    @classmethod
+    def description(cls, context, props):
+        return next(i[2] for i in cls.__annotations__["folder"].keywords["items"] if i[0] == props.folder)
+
+    def execute(self, context):
+        from ..utils import Folders
+        path = {"ROOT": Folders.root, "ASSETS": Folders.assets_dir, "CACHE": Folders.cache_dir,
+                "GBX_ASSETS": Folders.gbx_assets_dir}[self.folder]()
+        if path is None:
+            self.report({"ERROR"}, "Game Items folder unknown: select the game / Nadeo.ini first")
+            return {"CANCELLED"}
+        Folders.write_readme()
+        path.mkdir(parents=True, exist_ok=True)
+        open_folder(str(path))
+        return {"FINISHED"}
+
+
+class TM_OT_Settings_ClearCache(Operator):
+    bl_idname = "view3d.tm_clear_cache"
+    bl_label = "Clear Cache"
+    bl_description = ("Delete Items/_Blendermania/Cache (map item list, item icons, items extracted from imported maps, "
+                      "unpacked texture mods). Everything is rebuilt when needed")
+    bl_options = {"REGISTER"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        import shutil
+        from ..utils import Folders
+        path = Folders.cache_dir()
+        if path is None or not path.is_dir():
+            self.report({"INFO"}, "Cache is empty")
+            return {"FINISHED"}
+        size = Folders.folder_size(path)
+        errors = []
+        for entry in path.iterdir():
+            try:
+                shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+            except OSError as e:
+                errors.append(f"{entry.name}: {e}")
+        Folders.invalidate_size_cache()
+        if errors:
+            self.report({"WARNING"}, f"Some files are in use and were kept: {errors[0]}")
+        else:
+            self.report({"INFO"}, f"Cache cleared ({size / 1048576:.1f} MB)")
         return {"FINISHED"}
 
 
@@ -175,19 +238,111 @@ class TM_OT_Settings_UpdateAddon(Operator):
     bl_description = "fetch latest version from github, install, save and restart blender"
     bl_label = "Update addon"
     bl_options = {"REGISTER"}
-        
-    def execute(self, context):
-        if save_blend_file():
-            # if isAddonsFolderLinkedWithDevEnvi():
-            #     makeReportPopup("dev environment, operator not executed", ["enable manually in TM_Settings.py:103"])
-            #     return {"FINISHED"}
 
-            updateAddon()
+    beta: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.beta:
+            return ("Install the newest beta (pre-release), save and restart blender. "
+                    "Beta builds are offered newer betas and full releases from then on")
+        return "fetch latest version from github, install, save and restart blender"
+
+    def execute(self, context):
+        if AddonUpdate.is_dev_install():
+            show_report_popup("Dev environment", ["The addon folder is a git checkout, update it with git"], "ERROR")
+            return {"CANCELLED"}
+        if save_blend_file():
+            updateAddon(self.beta)
         else:
             show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
 
         return {"FINISHED"}
 
+
+
+_ADDON_VERSION_ITEMS = []   # dynamic enum items must stay referenced
+# releases up to this one read releases/latest only: once installed they never offer a beta again
+LAST_VERSION_WITHOUT_BETA_CHANNEL = (4, 5, 6, 1, 0)
+
+
+def _addon_version_items(self, context):
+    _ADDON_VERSION_ITEMS.clear()
+    for release in AddonUpdate.releases:
+        if release.version == AddonUpdate.addon_version:
+            note = " (installed)"
+        elif release.version > AddonUpdate.addon_version:
+            note = ""
+        else:
+            note = " (older)"
+        beta    = " beta" if release.prerelease else ""
+        blender = f"Blender {release.blender_version[0]}.{release.blender_version[1]}" if release.blender_version[0] else "Blender ?"
+        _ADDON_VERSION_ITEMS.append((release.tag, f"{release.label}{note}", f"{release.tag}{beta}, for {blender}"))
+    if not _ADDON_VERSION_ITEMS:
+        _ADDON_VERSION_ITEMS.append(("NONE", "No releases found", "GitHub could not be reached"))
+    return _ADDON_VERSION_ITEMS
+
+
+class TM_OT_Settings_InstallAddonVersion(Operator):
+    bl_idname = "view3d.tm_installaddonversion"
+    bl_description = "Install any released version (also older ones or betas), save and restart blender"
+    bl_label = "Install addon version"
+    bl_options = {"REGISTER"}
+
+    version: bpy.props.EnumProperty(name="Version", items=_addon_version_items)
+
+    def selected(self):
+        return next((r for r in AddonUpdate.releases if r.tag == self.version), None)
+
+    def invoke(self, context, event):
+        if AddonUpdate.is_dev_install():
+            show_report_popup("Dev environment", ["The addon folder is a git checkout, update it with git"], "ERROR")
+            return {"CANCELLED"}
+        if not AddonUpdate.releases_checked:
+            AddonUpdate.check_for_new_release()
+        if not AddonUpdate.releases:
+            show_report_popup("No releases found", ["GitHub could not be reached, try again later"], "ERROR")
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Install & restart")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text=f"Installed: {AddonUpdate.addon_version_label}")
+        layout.prop(self, "version")
+        release = self.selected()
+        if release is None:
+            return
+        col = layout.column(align=True)
+        if release.version == AddonUpdate.addon_version:
+            col.label(text="This version is installed already (reinstalls it)", icon="INFO")
+        elif release.version < AddonUpdate.addon_version:
+            col.label(text="Downgrade: settings added later are lost", icon="ERROR")
+            col.label(text="in blend files you save with the older version.")
+        if release.prerelease:
+            col.label(text="Beta: you get beta updates from then on", icon="EXPERIMENTAL")
+        elif AddonUpdate.is_beta_build:
+            col.label(text="Full release: you leave the beta channel", icon="INFO")
+        if release.version <= LAST_VERSION_WITHOUT_BETA_CHANNEL:
+            col.label(text="This version only updates to full releases", icon="INFO")
+        if release.blender_too_old:
+            col.alert = True
+            col.label(text=f"Needs Blender {release.blender_version[0]}.{release.blender_version[1]}", icon="CANCEL")
+        elif release.blender_version[:2] < bpy.app.version[:2] and release.blender_version[0]:
+            col.label(text=f"Made for Blender {release.blender_version[0]}.{release.blender_version[1]}, may not work", icon="ERROR")
+
+    def execute(self, context):
+        release = self.selected()
+        if release is None:
+            return {"CANCELLED"}
+        if release.blender_too_old:
+            show_report_popup("Blender too old", [f"{release.label} needs Blender "
+                              f"{release.blender_version[0]}.{release.blender_version[1]}"], "ERROR")
+            return {"CANCELLED"}
+        if not save_blend_file():
+            show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
+            return {"CANCELLED"}
+        AddonUpdate.do_update(release=release)
+        return {"FINISHED"}
 
 
 class TM_OT_Settings_UpdateAddonCheckForNewRelease(Operator):
@@ -198,7 +353,7 @@ class TM_OT_Settings_UpdateAddonCheckForNewRelease(Operator):
         
     def execute(self, context):
         AddonUpdate.check_for_new_release()
-        if not AddonUpdate.new_addon_available:
+        if not AddonUpdate.new_addon_available and AddonUpdate.beta is None:
             show_report_popup(
 "No update available")
         return {"FINISHED"}
@@ -319,6 +474,9 @@ def getDefaultSettingsJSON() -> dict:
             SETTINGS_BLENDER_GRID_DIVISION :    "",
             SETTINGS_ITEM_XML_TEMPLATES:        [],
             SETTINGS_NEW_BLEND_PREFERRED_GAME:  "",
+            SETTINGS_MATERIALLIB:                "",
+            SETTINGS_PAK_EXTRACT:                "",
+            SETTINGS_ITEM_PLACEMENT_TEMPLATES:  []
         }
 
     if not file_exist:
@@ -351,7 +509,10 @@ def loadDefaultSettingsJSON() -> None:
     fromjson_grid_size          = data.get(SETTINGS_BLENDER_GRID_SIZE)
     fromjson_grid_division      = data.get(SETTINGS_BLENDER_GRID_DIVISION)
     fromjson_itemxml_templates  = data.get(SETTINGS_ITEM_XML_TEMPLATES, [])
+    fromjson_itemplacement_templates  = data.get(SETTINGS_ITEM_PLACEMENT_TEMPLATES, [])
     fromjson_new_blend_pref_game= data.get(SETTINGS_NEW_BLEND_PREFERRED_GAME)
+    fromjson_material_lib_path  = data.get(SETTINGS_MATERIALLIB)
+    tm_props["ST_pakExtractPath"] = data.get(SETTINGS_PAK_EXTRACT) or tm_props.ST_pakExtractPath  # item access: no save callback
 
     tm_props.ST_author                  = fromjson_author_name   or tm_props.ST_author
     tm_props.LI_blenderGridSize         = fromjson_grid_size     or tm_props.LI_blenderGridSize 
@@ -390,37 +551,103 @@ def loadDefaultSettingsJSON() -> None:
 
     for template_dict in fromjson_itemxml_templates:
         add_itemxml_template(template_dict)
+    # placement templates: local ones are kept apart from the blend file's embedded ones
+    reload_local_placement_templates()
 
+    if is_file_existing(fromjson_material_lib_path):
+        tm_props.ST_materialLibPath = fromjson_material_lib_path
+    elif is_file_existing(tm_props.ST_materialLibPath) is False:
+        tm_props.ST_materialLibPath = DEFAULT_MATERIAL_LIB_FILEPATH_TM2020
+    else:
+        debug("material lib not found from json & blendfile")
+
+
+
+def _json_default(o):
+    try:
+        return list(o)  # mathutils Vector/Color/Matrix, sets, ...
+    except TypeError:
+        return str(o)
+
+
+def reload_local_placement_templates() -> None:
+    """(re)load the local placement templates (utils/TemplateLibrary: %APPDATA%/Blendermania/templates/placement)
+    into the runtime-only window manager collection. Moves the old settings.json templates there once."""
+    from ..utils import TemplateLibrary as TL
+    try:
+        moved = TL.migrate_settings_json_placement(getDefaultSettingsJSON().get(SETTINGS_ITEM_PLACEMENT_TEMPLATES, []))
+        if moved:
+            debug(f"moved {moved} placement template(s) from settings.json to {TL.local_dir(TL.KIND_PLACEMENT)}")
+    except OSError as e:
+        debug(f"moving placement templates failed: {e}")
+    local = bpy.context.window_manager.tm_local_placement_templates
+    local.clear()
+    for entry in TL.local_entries(TL.KIND_PLACEMENT):
+        try:
+            data = TL.read(entry)
+        except (OSError, ValueError) as e:
+            debug(f"placement template {entry.path} unreadable: {e}")
+            continue
+        t = local.add()
+        t.name = entry.name
+        props_from_dict(t.config, data or {})
+
+
+def save_local_placement_template(name: str, config) -> None:
+    """store/overwrite local template `name` (config: PlacementProperties)"""
+    from ..utils import TemplateLibrary as TL
+    TL.save_local(TL.KIND_PLACEMENT, name, props_to_dict(config))
+    reload_local_placement_templates()
+
+
+def remove_local_placement_template(name: str) -> None:
+    from ..utils import TemplateLibrary as TL
+    TL.delete_local(TL.KIND_PLACEMENT, name)
+    reload_local_placement_templates()
 
 
 def saveDefaultSettingsJSON() -> None:
     debug("save default settings.json")
     tm_props = get_global_props()
     old_data = getDefaultSettingsJSON()
-    with open(PATH_DEFAULT_SETTINGS_JSON, "w+") as settingsfile:
-        new_data = {
+    new_data = {
             SETTINGS_AUTHOR_NAME                : tm_props.ST_author or old_data[SETTINGS_AUTHOR_NAME],
             SETTINGS_NADEO_INI_MANIAPLANET      : tm_props.ST_nadeoIniFile_MP or old_data[SETTINGS_NADEO_INI_MANIAPLANET],
             SETTINGS_NADEO_INI_TRACKMANIA2020   : tm_props.ST_nadeoIniFile_TM or old_data[SETTINGS_NADEO_INI_TRACKMANIA2020],
             SETTINGS_BLENDER_GRID_SIZE          : tm_props.LI_blenderGridSize or old_data[SETTINGS_BLENDER_GRID_SIZE],
             SETTINGS_BLENDER_GRID_DIVISION      : tm_props.LI_blenderGridSizeDivision or old_data[SETTINGS_BLENDER_GRID_DIVISION],
             SETTINGS_ITEM_XML_TEMPLATES         : [temp.to_dict() for temp in bpy.context.scene.tm_props_itemxml_templates],
+            SETTINGS_ITEM_PLACEMENT_TEMPLATES   : old_data.get(SETTINGS_ITEM_PLACEMENT_TEMPLATES, []),  # blend templates are not merged into local ones
+
+            SETTINGS_MATERIALLIB                : tm_props.ST_materialLibPath or old_data[SETTINGS_MATERIALLIB],
+            SETTINGS_PAK_EXTRACT                : tm_props.ST_pakExtractPath or old_data.get(SETTINGS_PAK_EXTRACT, ""),
             SETTINGS_NEW_BLEND_PREFERRED_GAME   : get_game()
         }
-        
-            
-        debug("new settings.json data:")
-        debug(new_data, pp=True, raw=True)
-        settingsfile.write(json.dumps(new_data, indent=4, sort_keys=True))
+
+    new_text = json.dumps(new_data, indent=4, sort_keys=True, default=_json_default)
+
+    # compare serialized text (normalizes tuples/lists, key order, missing keys)
+    old_text = None
+    if is_file_existing(PATH_DEFAULT_SETTINGS_JSON):
+        with open(PATH_DEFAULT_SETTINGS_JSON, "r") as settingsfile:
+            old_text = settingsfile.read()
+    if new_text == old_text:
+        debug("settings.json unchanged, skip write")
+        return
+
+    debug("new settings.json data:")
+    debug(new_data, pp=True, raw=True)
+    with open(PATH_DEFAULT_SETTINGS_JSON, "w+") as settingsfile:
+        settingsfile.write(new_text)
 
 
 
 
 
 
-def updateAddon() -> None:
-    """update the addon if a new version exist and restart blender to use new version"""    
-    AddonUpdate.do_update()
+def updateAddon(beta: bool = False) -> None:
+    """update the addon if a new version exist and restart blender to use new version (beta: the opt-in beta)"""
+    AddonUpdate.do_update(beta)
 
 
 

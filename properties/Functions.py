@@ -1,4 +1,3 @@
-from typing import Iterable
 import bpy
 import bpy.utils.previews
 from bpy.props import *
@@ -7,7 +6,9 @@ from ..utils.Dotnet import *
 
 from ..utils.ItemsIcon import generate_world_node
 from ..utils.Functions import *
+from ..utils.FunctionsV2 import *
 from ..utils.Constants import *
+
 
 class EnumProps():
     """this needs to be returned by bpy.props.EnumProperty"""
@@ -110,8 +111,8 @@ def updateINI(prop) -> None:
 def defaultINI(prop) -> str:
     """return nadeo.ini path from envi variable, or empty string"""
     ini = ""
-    if   prop.lower().endswith("TM"): ini = os.getenv("NADEO_INI_PATH_TM") or ""
-    elif prop.lower().endswith("MP"): ini = os.getenv("NADEO_INI_PATH_MP") or ""
+    if   prop.upper().endswith("TM"): ini = os.getenv("NADEO_INI_PATH_TM") or ""
+    elif prop.upper().endswith("MP"): ini = os.getenv("NADEO_INI_PATH_MP") or ""
     
     return ini
 
@@ -369,7 +370,7 @@ def getWayPointVariations() -> list:
 
 def onWaypointUpdate(self,context) -> None:
     redraw_panels(self,context)
-    set_waypointtype_of_selected_collection()
+    set_waypointtype_of_active_collection()
 
 
 def getItemXMLCollections() -> list:
@@ -558,7 +559,87 @@ def getIconWorlds() -> list:
         name = "Stadium Sunrise",
         desc = "TM2020 stadium sunrise",
         icon = "IMAGE_DATA",
+    ).add(
+        id   = "HDRI",
+        name = "HDRI",
+        desc = "Any world HDRI Blender knows: built-in, your own studio lights and installed HDRI extensions",
+        icon = "WORLD_DATA",
     ).to_list()
+
+
+def get_world_studio_lights() -> dict:
+    """name -> file path of every world HDRI in Blender's studio lights (built-in, user, extensions)"""
+    return {sl.name: sl.path for sl in bpy.context.preferences.studio_lights if sl.type == 'WORLD' and sl.path}
+
+
+_view_transform_cache: dict = {}
+_view_transform_items: list = []   # enum items must stay referenced while Blender shows them
+
+def get_view_transforms() -> list:
+    """view transforms of the current color management config and display (Standard, AgX, Filmic, ...)"""
+    import os
+    display = getattr(getattr(bpy.context.scene, "display_settings", None), "display_device", "sRGB")
+    path = os.environ.get("OCIO") or os.path.join(bpy.utils.system_resource("DATAFILES"), "colormanagement", "config.ocio")
+    key = (path, display)
+    if key not in _view_transform_cache:
+        views = []
+        try:
+            import PyOpenColorIO as OCIO   # bundled with Blender; readable in draw (no scene writes)
+            views = list(OCIO.Config.CreateFromFile(path).getViews(display))
+        except Exception:
+            pass
+        if not views:
+            # fallback: an invalid assignment raises a TypeError listing the valid identifiers (not possible in draw)
+            import re
+            try:
+                bpy.context.scene.view_settings.view_transform = "__list__"
+            except TypeError as e:
+                found = re.search(r"not found in \((.*)\)", str(e))
+                views = re.findall(r"'([^']*)'", found.group(1)) if found else []
+            except AttributeError:
+                return ["Standard"]   # draw context, try again later
+        _view_transform_cache[key] = views or ["Standard"]
+    return _view_transform_cache[key]
+
+
+def get_icon_background(self) -> int:
+    if self.CB_icon_transparentBG:
+        return 0
+    if self.LI_icon_world == "STANDARD":
+        return 2   # the standard world is the background color
+    return 1 if self.CB_icon_worldBackground else 2
+
+
+def set_icon_background(self, value: int) -> None:
+    self.CB_icon_transparentBG = value == 0
+    if value:
+        self.CB_icon_worldBackground = value == 1
+
+
+def icon_view_transform_items(self, context) -> list:
+    global _view_transform_items
+    scene_vt = getattr(getattr(context.scene, "view_settings", None), "view_transform", "") if context else ""
+    _view_transform_items = [("__SCENE__", f"Scene ({scene_vt})" if scene_vt else "Scene",
+                              "Use the scene's color management (view transform, look, exposure)")]
+    _view_transform_items += [(v, v, f"Icon colors with the {v} view transform") for v in get_view_transforms()]
+    return _view_transform_items
+
+
+def get_icon_view_transform(self) -> int:
+    """0 = the scene's view transform (stored as an empty name), else 1 + index"""
+    views = get_view_transforms()
+    name = self.ST_icon_viewTransform
+    return views.index(name) + 1 if name in views else 0
+
+
+def set_icon_view_transform(self, value: int) -> None:
+    views = get_view_transforms()
+    self.ST_icon_viewTransform = views[value - 1] if 1 <= value <= len(views) else ""
+
+
+def search_icon_hdris(self, context, edit_text) -> list:
+    text = (edit_text or "").lower()
+    return [name for name in get_world_studio_lights() if text in name.lower()]
 
 
 # obsolete
@@ -582,21 +663,12 @@ def getIconPXdimensions() -> list:
 
 
 def updateWorldBG(s,c) -> None:
-    tm_props    = c.scene.tm_props
-    worlds      = bpy.data.worlds
-    tm_world    = "tm_icon_world"
-    color       = tm_props.NU_icon_bgColor
-
-    if not tm_world in worlds: generate_world_node() 
-
-    def changeColor(color):
-        bpy.data.worlds[tm_world].node_tree.nodes["TM_BACKGROUND"].inputs[0].default_value = color
-
-    try: changeColor(color)
-
-    except KeyError: 
-        generate_world_node()
-        changeColor(color)
+    # only updates the icon world if it exists: the icon render builds it and sets the color itself.
+    # (it used to build the world here, which also made it the scene's world)
+    world = bpy.data.worlds.get("tm_icon_world")
+    node  = world.node_tree.nodes.get("TM_BACKGROUND") if world and world.node_tree else None
+    if node is not None:
+        node.inputs[0].default_value = c.scene.tm_props.NU_icon_bgColor
 
 
 
@@ -630,11 +702,12 @@ def updateMaterialSettings(self, context):
         return
 
     currentColor = matToUpdate.diffuse_color
-    if matToUpdate.use_nodes:
-        if "cus_color" in matToUpdate.node_tree.nodes:
-            currentColor = matToUpdate.node_tree.nodes["cus_color"].outputs[0].default_value
-        else:
-            currentColor = matToUpdate.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value
+    if matToUpdate.use_nodes and matToUpdate.node_tree is not None:
+        nodes = matToUpdate.node_tree.nodes
+        if "cus_color" in nodes:
+            currentColor = nodes["cus_color"].outputs[0].default_value
+        elif "Principled BSDF" in nodes:   # texture sets / custom materials have their own node names
+            currentColor = nodes["Principled BSDF"].inputs["Base Color"].default_value
 
     assignments = [
         ("tm_props.ST_materialAddName"      , "matToUpdate.name"),
@@ -655,10 +728,29 @@ def updateMaterialSettings(self, context):
         except TypeError:
             pass
 
+    # V2 (materiallib) material panel values, only touches the V2 properties
+    if getattr(matToUpdate, "isLibraryMaterial", False):
+        for prop, value in (
+            ("LI_materialCollectionLibrary", matToUpdate.libraryEnvironment or matToUpdate.environment),
+            ("LI_materialLinkLibrary",       matToUpdate.link),
+            ("CB_materialUseCustomColor",    matToUpdate.useColor),
+        ):
+            try:
+                setattr(tm_props, prop, value)
+            except TypeError:
+                pass
+
     if matToUpdate.baseTexture != "":
         tm_props.LI_materialChooseSource = "CUSTOM"
     else:
         tm_props.LI_materialChooseSource = "LINK"
+
+    # Materials V2 type switch follows the selected material
+    asset_props = getattr(matToUpdate, "tm_asset_properties", None)
+    if asset_props is not None and asset_props.is_asset and asset_props.asset_type in ("TEXTURESET", "CUSTOMMATERIAL"):
+        tm_props.LI_materialKind = asset_props.asset_type
+    else:
+        tm_props.LI_materialKind = "LINK"
 
     
     setCurrentMatBackupColor()
@@ -680,9 +772,26 @@ def setCurrentMatBackupColor() -> None:
         old_color = (0,0,0, 1)
         if "cus_color" in mat.node_tree.nodes:
             old_color = mat.node_tree.nodes["cus_color"].outputs[0].default_value
-        else:
+        elif "Principled BSDF" in mat.node_tree.nodes:
             old_color = mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value
         tm_props.NU_materialCustomColorOld = old_color
+
+
+def _set_material_preview_color(mat, color) -> None:
+    """color preview of the material panel; library shaders (TM2020 Material Assets Library) only get the cus_color tint"""
+    asset_props = getattr(mat, "tm_asset_properties", None)
+    if asset_props is not None and asset_props.is_asset and asset_props.asset_type in ("TEXTURESET", "CUSTOMMATERIAL"):
+        return   # own preview from their textures, no color
+    nodes = mat.node_tree.nodes if mat.use_nodes and mat.node_tree else {}
+    if getattr(mat, "libraryAsset", ""):
+        if "cus_color" in nodes:
+            nodes["cus_color"].outputs[0].default_value = color
+        return
+    mat.diffuse_color = color
+    if "cus_color" in nodes:
+        nodes["cus_color"].outputs[0].default_value = color
+    if "Principled BSDF" in nodes:
+        nodes["Principled BSDF"].inputs["Base Color"].default_value = color
 
 
 def applyMaterialLiveChanges() -> None:
@@ -697,11 +806,7 @@ def applyMaterialLiveChanges() -> None:
 
     if mat is not None:
         color = tm_props.NU_materialCustomColor
-        mat.diffuse_color = color
-        if mat.use_nodes:
-            if "cus_color" in mat.node_tree.nodes:
-                mat.node_tree.nodes["cus_color"].outputs[0].default_value = color
-            mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = color
+        _set_material_preview_color(mat, color)
         
         tm_props.NU_materialCustomColorOld = color
 
@@ -718,11 +823,7 @@ def setMaterialCustomColorLiveChanges(self, context) -> None:
 
     if mat is not None:
         color = tm_props.NU_materialCustomColor
-        mat.diffuse_color = color
-        if mat.use_nodes:
-            if "cus_color" in mat.node_tree.nodes:
-                mat.node_tree.nodes["cus_color"].outputs[0].default_value = color
-            mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = color
+        _set_material_preview_color(mat, color)
 
 
 
@@ -738,11 +839,7 @@ def revertMaterialCustomColorLiveChanges() -> None:
 
     if mat is not None:
         old_color = tm_props.NU_materialCustomColorOld
-        mat.diffuse_color = old_color
-        if mat.use_nodes:
-            if "cus_color" in mat.node_tree.nodes:
-                mat.node_tree.nodes["cus_color"].outputs[0].default_value = old_color
-            mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = old_color
+        _set_material_preview_color(mat, old_color)
         tm_props.NU_materialCustomColor = old_color
 
 
@@ -869,6 +966,16 @@ def getMaterialPhysicIds(self=None, context=None)->list:
     except AttributeError:
         return material_physics
     
+    if is_game_trackmania2020():
+        # same list as the Material Type / Physics field of texture sets and custom materials
+        from ..utils.ItemsExportV2Models import MaterialId
+        items = EnumProps()
+        for m in MaterialId:
+            items.add(id=m.value, name=m.value, desc=m.value,
+                      icon="FUND" if m.value in FAVORITE_PHYSIC_IDS else "AUTO")
+        material_physics = items.to_list()
+        return material_physics
+
     physics = []
 
 
@@ -880,11 +987,13 @@ def getMaterialPhysicIds(self=None, context=None)->list:
                 physics.append(phy)
     
     #some physics are not used by nadeo but exist.
-    for missingPhysic in MISSING_PHYSIC_IDS_IN_NADEOLIB: 
-        if missingPhysic not in physics:
+    known = {p.lower() for p in physics}
+    for missingPhysic in MISSING_PHYSIC_IDS_IN_NADEOLIB:
+        if missingPhysic.lower() not in known:
+            known.add(missingPhysic.lower())
             physics.append(missingPhysic)
-    
-    physics.sort()
+
+    physics.sort(key=str.lower)
     physicsWithIcons = EnumProps()
     
     for phy in physics:
@@ -933,6 +1042,40 @@ def getMaterialLinks(self, context)-> list:
     return material_links
 
 
+# V2 (TM2020 materiallib driven) material enums, independent from the legacy material enums above.
+# Lists are cached on module level, Blender needs the strings of enum callbacks to stay alive.
+_material_collections_library = ERROR_ENUM_PROPS
+_material_links_library       = ERROR_ENUM_PROPS
+
+def getMaterialCollectionTypesLibrary(self=None, context=None)->list:
+    global _material_collections_library
+    from ..utils.materialLib import get_materiallibrary_collection_names
+
+    names = get_materiallibrary_collection_names()
+    if not names:
+        return ERROR_ENUM_PROPS
+
+    enum_items = EnumProps()
+    for name in names:
+        try:    icon = get_addon_icon(f"ENVI_{name.upper()}")
+        except  Exception: icon = "NONE"
+        enum_items.add(id=name, name=name, desc=name, icon=icon)
+    _material_collections_library = enum_items.to_list()
+    return _material_collections_library
+
+
+def getMaterialLinksLibrary(self, context)->list:
+    global _material_links_library
+    from ..utils.materialLib import get_materiallibrary_material_names
+
+    names = get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary))
+    if not names:
+        return ERROR_ENUM_PROPS
+
+    _material_links_library = [(name, name, name) for name in names]
+    return _material_links_library
+
+
 def getMaterialGameplayIds(self, context)->None:
     gameplay_id_props_list = EnumProps()
 
@@ -963,6 +1106,10 @@ def get_texture_sources() -> list:
         name = "ModWork",
         desc = "Take textures from active modwork/image folder",
         # icon = "NEWFOLDER"
+    ).add(
+        id   = "MOD",
+        name = "Mod",
+        desc = "Take textures from a texture mod (zip or folder in Skins/Stadium/Mod)",
     ).to_list()
 
 
@@ -1180,6 +1327,21 @@ def get_itemxml_template_names_enum(self, context) -> list:
     return templates.to_list() or ERROR_ENUM_PROPS
 
 
+_placement_template_enum_items: list = []  # Blender does not copy dynamic enum strings, they must stay referenced
+
+def get_item_config_template_names_enum(self, context) -> list:
+    from ..utils.ItemsExportV2Models import list_placement_templates, TEMPLATE_SOURCE_BLEND
+    global _placement_template_enum_items
+    templates = EnumProps()
+    for template_id, source, _ in list_placement_templates():
+        templates.add(
+            id=template_id,
+            name=template_id,
+            desc="Embedded in the blend file" if source == TEMPLATE_SOURCE_BLEND else "Local template",
+        )
+    _placement_template_enum_items = templates.to_list() or ERROR_ENUM_PROPS
+    return _placement_template_enum_items
+
 class MediaTrackerClips:
     current_names:list[str] = []
 
@@ -1215,3 +1377,88 @@ def get_dangerous_manual_manipulation_types():
     for prop in DANGEROUS_MANUAL_MANIPULATION_TYPES:
         props.add(prop, prop.title())
     return props.to_list()
+
+def getCompatiblePatchGroups() -> list:
+    return [
+        (group, group, "")
+        for group in PLACEMENT_KNOWN_PATCH_GROUPS
+    ]
+
+def _alternation(items):
+    return "|".join(re.escape(i) for i in items)
+
+# build after the SPECIAL_NAME_* constants are defined
+_PREFIX_RE = re.compile(rf"^(?:{_alternation(SPECIAL_NAME_PREFIXES)})+", re.IGNORECASE)
+_SUFFIX_RE = re.compile(rf"(?:{_alternation(SPECIAL_NAME_SUFFIXES)})+$", re.IGNORECASE)
+
+
+def toggleNameSpecialPrefix(obj, prefix: str) -> None:
+    name = obj.name
+    had_prefix = name.lower().startswith(prefix.lower())
+    name = _PREFIX_RE.sub("", name)          # strip all special prefixes at the start
+    obj.name = name if had_prefix else prefix + name
+
+
+def toggleNameSpecialSuffix(obj, suffix: str) -> None:
+    name = obj.name
+    had_suffix = name.lower().endswith(suffix.lower())
+    name = _SUFFIX_RE.sub("", name)          # strip all special suffixes at the end
+    obj.name = name if had_suffix else name + suffix
+
+
+def toggle_infix(obj, infix: str) -> None:
+    name = obj.name
+    infix_re = re.compile(re.escape(infix), re.IGNORECASE)
+
+    if infix_re.search(name):
+        obj.name = infix_re.sub("", name)
+    else:
+        m = _PREFIX_RE.match(name)           # insert after any special prefixes
+        pos = m.end() if m else 0
+        obj.name = name[:pos] + infix + name[pos:]
+
+
+_PREFIX_TOKEN_RE = re.compile(_alternation(sorted(SPECIAL_NAME_PREFIXES, key=len, reverse=True)), re.IGNORECASE)
+
+
+def _prefix_run(name: str) -> tuple[str, list[str]]:
+    """the special prefixes at the start of the name: (run, [prefixes in order])"""
+    m = _PREFIX_RE.match(name)
+    run = m.group(0) if m else ""
+    return run, _PREFIX_TOKEN_RE.findall(run)
+
+
+def has_prefix(name: str, prefix: str) -> bool:
+    """prefix anywhere in the special prefixes at the start ("_ignore__socket_X" has both)"""
+    return any(t.lower() == prefix.lower() for t in _prefix_run(name)[1])
+
+
+def set_name_prefix(obj, prefix: str, on: bool) -> None:
+    """add or remove one special prefix to match a flag; other prefixes and infixes stay"""
+    if has_prefix(obj.name, prefix) == bool(on):
+        return
+    run, tokens = _prefix_run(obj.name)
+    rest = obj.name[len(run):]
+    tokens = [prefix] + tokens if on else [t for t in tokens if t.lower() != prefix.lower()]
+    obj.name = "".join(tokens) + rest
+
+
+def set_infix(obj, infix: str, on: bool) -> None:
+    """add or remove an infix to match a flag"""
+    if has_infix(obj.name, infix) != bool(on):
+        toggle_infix(obj, infix)
+
+def has_suffix(name: str, suffix: str) -> bool:
+    return name.lower().endswith(suffix.lower())
+
+def has_infix(name: str, infix: str) -> bool:
+    return infix.lower() in name.lower()
+
+#collection
+def apply_collection_type(collection: bpy.types.Collection, type_id: str) -> None:
+    from ..utils.CollectionTypes import get_type_color_tag
+    color_tag = get_type_color_tag(type_id)
+    if color_tag is not None:
+        collection.color_tag = color_tag
+    else:
+        collection.color_tag = WAYPOINTS[getattr(collection, CollectionProp.WAYPOINT_TYPE, "None")]

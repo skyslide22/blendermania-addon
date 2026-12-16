@@ -53,6 +53,7 @@ from ..utils.Functions import (
     is_game_maniaplanet,
 )
 from .SetIcon import set_icon
+from .Wiki import wiki_url
 
 class ConvertStep():
     def __init__(self, title, additional_infos: tuple=()):
@@ -624,7 +625,7 @@ def _write_convert_report(results: list[ConvertResult]) -> None:
                         <a href="https://discord.com/channels/891279104794574948/921509901077975060" class="btn" target="_blank" id="ask-for-help">
                             Help on Discord
                         </a>
-                        <a href="https://github.com/skyslide22/blendermania-addon/wiki/06.-Converting-Troubleshooting" target="_blank" class="btn" id="documentation">
+                        <a href="{wiki_url("troubleshooting", extended=False)}" target="_blank" class="btn" id="documentation">
                             Open Documentation
                         </a>
                         <a href="#" target="_blank" onclick="focusBlenderAndCloseErrorReport(); return false;" class="btn" id="close-page">

@@ -9,11 +9,15 @@ from ..utils.Functions      import *
 class TM_PT_Items_Export(Panel):
     bl_label   = "Export Items"
     bl_idname  = "TM_PT_Items_Export"
+    bl_order = 30
     bl_context = "objectmode"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
 
     @classmethod
     def poll(self, context):
+        tm_props = get_global_props()
+        if tm_props.CB_blendermaniaV2:
+            return False
         return is_selected_nadeoini_file_name_ok()
 
 

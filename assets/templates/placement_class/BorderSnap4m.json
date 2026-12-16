@@ -1,0 +1,12 @@
+{
+  "SizeGroup": "4x4",
+  "CompatibleGroupsIds": [
+    "Border"
+  ],
+  "AlwaysUp": false,
+  "AlignToInterior": true,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [],
+  "GroupCurPatchLayouts": []
+}

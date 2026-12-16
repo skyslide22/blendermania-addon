@@ -12,6 +12,7 @@ from ..utils.Constants import *
 class TM_OT_Items_ObjectManipulationAddSocketItem(Operator):
     """open convert report"""
     bl_idname = "view3d.tm_createsocketitemincollection"
+    bl_options = {"UNDO"}
     bl_description = f"Create a {SPECIAL_NAME_PREFIX_SOCKET} item"
     bl_icon = 'ADD'
     bl_label = f"Create {SPECIAL_NAME_PREFIX_SOCKET}"
@@ -24,6 +25,7 @@ class TM_OT_Items_ObjectManipulationAddSocketItem(Operator):
 class TM_OT_Items_ObjectManipulationAddTriggerItem(Operator):
     """open convert report"""
     bl_idname = "view3d.tm_createtriggeritemincollection"
+    bl_options = {"UNDO"}
     bl_description = f"Create a {SPECIAL_NAME_PREFIX_TRIGGER} item"
     bl_icon = 'ADD'
     bl_label = f"Create {SPECIAL_NAME_PREFIX_TRIGGER}"
@@ -36,6 +38,7 @@ class TM_OT_Items_ObjectManipulationAddTriggerItem(Operator):
 # later... lightmap ??
 class TM_OT_Items_ObjectManipulationToggleDoublesided(Operator):
     bl_idname = "view3d.tm_toggledoublesided"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_DOUBLESIDED} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_DOUBLESIDED}"
@@ -48,6 +51,7 @@ class TM_OT_Items_ObjectManipulationToggleDoublesided(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleLod1(Operator):
     bl_idname = "view3d.tm_toggleobjectlod1"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_LOD1} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_LOD1}"
@@ -60,6 +64,7 @@ class TM_OT_Items_ObjectManipulationToggleLod1(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleLod0(Operator):
     bl_idname = "view3d.tm_toggleobjectlod0"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_SUFFIX_LOD0} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_SUFFIX_LOD0}"
@@ -72,6 +77,7 @@ class TM_OT_Items_ObjectManipulationToggleLod0(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleItem(Operator):
     bl_idname = "view3d.tm_toggleobjectitem"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_ITEM} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_ITEM}"
@@ -84,6 +90,7 @@ class TM_OT_Items_ObjectManipulationToggleItem(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleIgnore(Operator):
     bl_idname = "view3d.tm_toggleobjectignore"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE}"
@@ -95,6 +102,7 @@ class TM_OT_Items_ObjectManipulationToggleIgnore(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleIconOnly(Operator):
     bl_idname = "view3d.tm_toggleobjecticononly"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_ICON_ONLY} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_ICON_ONLY}"
@@ -107,6 +115,7 @@ class TM_OT_Items_ObjectManipulationToggleIconOnly(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleSocket(Operator):
     bl_idname = "view3d.tm_toggleobjectsocket"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_SOCKET} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_SOCKET}"
@@ -119,6 +128,7 @@ class TM_OT_Items_ObjectManipulationToggleSocket(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleTrigger(Operator):
     bl_idname = "view3d.tm_toggleobjecttrigger"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_TRIGGER} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_TRIGGER}"
@@ -131,6 +141,7 @@ class TM_OT_Items_ObjectManipulationToggleTrigger(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleNotvisible(Operator):
     bl_idname = "view3d.tm_toggleobjectnotvisible"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NOTVISIBLE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NOTVISIBLE}"
@@ -143,6 +154,7 @@ class TM_OT_Items_ObjectManipulationToggleNotvisible(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleNotcollidable(Operator):
     bl_idname = "view3d.tm_toggleobjectnotcollidable"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NOTCOLLIDABLE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NOTCOLLIDABLE}"
@@ -155,30 +167,33 @@ class TM_OT_Items_ObjectManipulationToggleNotcollidable(Operator):
 
 class TM_OT_Items_CollectionManipulationToggleIgnore(Operator):
     bl_idname = "view3d.tm_togglecollectionignore"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE} on selected collection"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_IGNORE}"
    
     def execute(self, context):
         if len(bpy.context.selected_objects) == 1:
-            toggleNameSpecialPrefix(get_active_collection_of_selected_object(), SPECIAL_NAME_PREFIX_IGNORE)
+            toggleNameSpecialPrefix(get_active_item_collection_of_selected_object(), SPECIAL_NAME_PREFIX_IGNORE)
         return {"FINISHED"}
 
 
 class TM_OT_Items_CollectionManipulationToggleNICE(Operator):
     bl_idname = "view3d.tm_togglecollectionnice"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_NICE} on selected collection"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_NICE}"
    
     def execute(self, context):
         if len(bpy.context.selected_objects) == 1:
-            toggleNameSpecialPrefix(get_active_collection_of_selected_object(), SPECIAL_NAME_PREFIX_NICE)
+            toggleNameSpecialPrefix(get_active_item_collection_of_selected_object(), SPECIAL_NAME_PREFIX_NICE)
         return {"FINISHED"}
 
 
 class TM_OT_Items_ObjectManipulationToggleGate(Operator):
     bl_idname = "view3d.tm_toggle_gate"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_PREFIX_GATE} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_PREFIX_GATE}"
@@ -190,6 +205,7 @@ class TM_OT_Items_ObjectManipulationToggleGate(Operator):
 
 class TM_OT_Items_ObjectManipulationToggleOrigin(Operator):
     bl_idname = "view3d.tm_toggle_origin"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_INFIX_ORIGIN} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_INFIX_ORIGIN}"
@@ -201,6 +217,7 @@ class TM_OT_Items_ObjectManipulationToggleOrigin(Operator):
 
 class TM_OT_Items_ObjectManipulationTogglePivot(Operator):
     bl_idname = "view3d.tm_toggle_pivot"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle {SPECIAL_NAME_INFIX_PIVOT} on selected object"
     bl_icon = 'ADD'
     bl_label = f"Toggle {SPECIAL_NAME_INFIX_PIVOT}"
@@ -212,6 +229,7 @@ class TM_OT_Items_ObjectManipulationTogglePivot(Operator):
 
 class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
     bl_idname = "wm.tm_changecollectionscale"
+    bl_options = {"UNDO"}
     bl_description = "Set custom multi scale for collection"
     bl_icon = 'ADD'
     bl_label = "Set custom multi scale for collection"
@@ -219,7 +237,7 @@ class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
     remove_scale: bpy.props.BoolProperty(False)
 
     def execute(self, context):
-        col      = get_active_collection_of_selected_object()
+        col      = get_active_item_collection_of_selected_object()
         tm_props = get_global_props()
 
         scale_from     = tm_props.NU_objMplScaleFrom
@@ -290,7 +308,7 @@ class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
 
         layout.separator(factor=UI_SPACER_FACTOR)
 
-        collection      = get_active_collection_of_selected_object()
+        collection      = get_active_item_collection_of_selected_object()
         generated_files = []
         scale_from      = tm_props.NU_objMplScaleFrom
         scale_to        = tm_props.NU_objMplScaleTo
@@ -341,6 +359,7 @@ class TM_OT_Items_ObjectManipulationChangeCollectionScale(Operator):
 
 class TM_OT_Items_ToggleLightType(Operator):
     bl_idname = "view3d.tm_togglelighttype"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle light type"
     bl_icon = 'ADD'
     bl_label = f"Toggle light type"
@@ -355,6 +374,7 @@ class TM_OT_Items_ToggleLightType(Operator):
 
 class TM_OT_Items_ToggleNightOnly(Operator):
     bl_idname = "view3d.tm_togglenightonly"
+    bl_options = {"UNDO"}
     bl_description = f"Toggle night only"
     bl_icon = 'ADD'
     bl_label = f"Toggle night only"
@@ -370,6 +390,7 @@ class TM_OT_Items_ToggleNightOnly(Operator):
 
 class TM_OT_Items_EditUVMap(Operator):
     bl_idname = "view3d.tm_edituvmap"
+    bl_options = {"UNDO"}
     bl_description = f"Edit uv map"
     bl_icon = 'ADD'
     bl_label = f"Edit uv map"
@@ -378,13 +399,72 @@ class TM_OT_Items_EditUVMap(Operator):
 
     def execute(self, context):
         objectmode()
-        col = get_active_collection_of_selected_object()
+        col = get_active_item_collection_of_selected_object()
         editUVMap(col, self.uv_name)
+        return {"FINISHED"}
+
+
+class TM_OT_Items_EditGroupLightmap(Operator):
+    bl_idname = "view3d.tm_editgrouplightmap"
+    bl_options = {"UNDO"}
+    bl_description = "Select only the nodes of this planned group and edit their lightmap uv map"
+    bl_label = "Edit group lightmap"
+
+    group_index: bpy.props.IntProperty()
+
+    def execute(self, context):
+        from ..utils.FunctionsV2 import get_active_item_collection as get_active_collection_v2
+        from ..properties.PropertyIdentifiers import CollectionProp
+        col = get_active_collection_v2()
+        plan = getattr(col, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if col else None
+        if plan is None or not plan.is_valid or self.group_index >= len(plan.groups):
+            self.report({"WARNING"}, "No valid plan, re-analyze")
+            return {"CANCELLED"}
+
+        group = plan.groups[self.group_index]
+        objs = [n.obj for n in group.nodes if n.obj is not None and n.obj.type == "MESH" and n.obj.visible_get()]
+        if not objs:
+            self.report({"WARNING"}, "Group has no mesh objects")
+            return {"CANCELLED"}
+
+        objectmode()
+        editUVMap(col, UV_LAYER_NAME_LIGHTMAP, objs)
+        return {"FINISHED"}
+    
+class TM_OT_Items_ShowGroupLightmap(Operator):
+    bl_idname = "view3d.tm_showgrouplightmap"
+    bl_options = {"UNDO"}
+    bl_description = "Show the lightmap uv map of this group: selects only its nodes"
+    bl_label = "Show group lightmap"
+
+    group_index: bpy.props.IntProperty()
+
+    def execute(self, context):
+        from ..utils.FunctionsV2 import get_active_item_collection as get_active_collection_v2
+        from ..properties.PropertyIdentifiers import CollectionProp
+        col = get_active_collection_v2()
+        plan = getattr(col, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if col else None
+        if plan is None or not plan.is_valid or self.group_index >= len(plan.groups):
+            self.report({"WARNING"}, "No valid plan, re-analyze")
+            return {"CANCELLED"}
+
+        group = plan.groups[self.group_index]
+        objs = [n.obj for n in group.nodes if n.obj is not None and n.obj.type == "MESH" and n.obj.visible_get()]
+        if not objs:
+            self.report({"WARNING"}, "Group has no mesh objects")
+            return {"CANCELLED"}
+
+        objectmode()
+    
+        showUVMap(col, UV_LAYER_NAME_LIGHTMAP, objs)
+        selectUVMapItems(col, objs)
+
         return {"FINISHED"}
 
 
 class TM_OT_Items_ShowUVMap(Operator):
     bl_idname = "view3d.tm_showuvmap"
+    bl_options = {"UNDO"}
     bl_description = f"Show uv map"
     bl_icon = 'ADD'
     bl_label = f"Show uv map"
@@ -392,13 +472,14 @@ class TM_OT_Items_ShowUVMap(Operator):
     uv_name: bpy.props.StringProperty()
 
     def execute(self, context):
-        col = get_active_collection_of_selected_object()
+        col = get_active_item_collection_of_selected_object()
         showUVMap(col, self.uv_name)
         return {"FINISHED"}
 
 
 class TM_OT_Items_SetItemXMLTemplateOfCollection(Operator):
     bl_idname = "view3d.tm_set_itemxml_template_of_collection"
+    bl_options = {"UNDO"}
     bl_description = f"Change Item xml template of collection"
     bl_icon = 'ADD'
     bl_label = f"Change Item xml template of collection"
@@ -406,7 +487,7 @@ class TM_OT_Items_SetItemXMLTemplateOfCollection(Operator):
     remove_template: bpy.props.BoolProperty(False)
 
     def execute(self, context):
-        col = get_active_collection_of_selected_object()
+        col = get_active_item_collection_of_selected_object()
         template = get_global_props().LI_xml_item_template_to_add
         template = template if not self.remove_template else ""
         set_itemxml_template_of_collection(col, template)
@@ -429,6 +510,7 @@ class TM_OT_Items_SetItemXMLTemplateOfCollection(Operator):
 
 class TM_OT_Items_RenameObject(Operator):
     bl_idname = "wm.tm_renameobject"
+    bl_options = {"UNDO"}
     bl_description = f"Rename"
     bl_icon = 'ADD'
     bl_label = f"Rename"
@@ -532,7 +614,7 @@ def toggleNameSpecialSuffix(obj:object, suffix:str) -> None:
 
 
 def importWaypointHelperAndAddToActiveCollection(obj_type: str) -> None:
-    collection   = get_active_collection_of_selected_object()
+    collection   = get_active_item_collection_of_selected_object()
     fbx_filepath = ""
     pre_selected_objects = bpy.context.selected_objects.copy()
 
@@ -551,7 +633,7 @@ def importWaypointHelperAndAddToActiveCollection(obj_type: str) -> None:
 
     fbx_filepath = fix_slash(fbx_filepath)
     import_at    = bpy.context.selected_objects[0].location
-    collection   = get_active_collection_of_selected_object()
+    collection   = get_active_item_collection_of_selected_object()
 
     deselect_all_objects()
 
@@ -575,8 +657,8 @@ def importFBXFile(filepath):
 
 
 def getCollectionNameWithoutScaleSuffix(coll:bpy.types.Collection) -> str:
-    return coll.name.split("_#SCALE")[0]
-
+        return coll.name.split("_#SCALE")[0]
+        
 
 def setScaledCollectionName(col:bpy.types.Collection, remove:bool=False) -> None: 
     tm_props        = get_global_props()
@@ -624,8 +706,9 @@ def renameObject(obj: bpy.types, name: str) -> None:
 
 
 
-def showUVMap(col: bpy.types.Collection, uv_name: str) -> None:
-    objs = get_meshes_which_require_uvmaps(col)
+def showUVMap(col: bpy.types.Collection, uv_name: str, objs=None) -> None:
+    if objs is None:
+        objs = get_meshes_which_require_uvmaps(col)
 
     if not objs:
         return show_report_popup(f"Uvlayer not found", f"No object has uvlayer with name '{uv_name}'")
@@ -654,8 +737,9 @@ def addBasematerialAndLightmap(obj: bpy.types.Object) -> None:
 
 
 
-def editUVMap(col: bpy.types.Collection, uv_name: str) -> None:
-    objs = get_meshes_which_require_uvmaps(col)
+def editUVMap(col: bpy.types.Collection, uv_name: str, objs=None) -> None:
+    if objs is None:
+        objs = get_meshes_which_require_uvmaps(col)
 
     if not objs:
         return show_report_popup(f"No object selected", f"Select normal mesh objects... ")
@@ -663,6 +747,8 @@ def editUVMap(col: bpy.types.Collection, uv_name: str) -> None:
     deselect_all_objects()
     for obj in objs:
         select_obj(obj)
+    # multi-object edit mode requires an active object that is part of the selection
+    bpy.context.view_layer.objects.active = objs[0]
 
     preferred_workspace_name = "UV Editing"
     workspace = bpy.data.workspaces.get(preferred_workspace_name)
@@ -676,9 +762,22 @@ def editUVMap(col: bpy.types.Collection, uv_name: str) -> None:
             idname=preferred_workspace_name, 
             filepath=workspace_path)
     
-    showUVMap(col, uv_name)
+    showUVMap(col, uv_name, objs)
     editmode()
+    select_all_geometry()  # UV editor only shows selected faces
 
+def selectUVMapItems(col: bpy.types.Collection, objs=None) -> None:
+    if objs is None:
+        objs = get_meshes_which_require_uvmaps(col)
+
+    if not objs:
+        return
+    
+    deselect_all_objects()
+    for obj in objs:
+        select_obj(obj)
+    # multi-object edit mode requires an active object that is part of the selection
+    bpy.context.view_layer.objects.active = objs[0]
 
 
 def set_itemxml_template_of_collection(col: bpy.types.Collection, template: str) -> None:

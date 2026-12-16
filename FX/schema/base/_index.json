@@ -1,0 +1,17 @@
+{
+ "schema_format": 1,
+ "game": "TM2020",
+ "gbxnet_commit": "50d37854865457d3280b27e80b4ec13c2fd2f3ee",
+ "roots": [
+  "CPlugFxSystem"
+ ],
+ "classes": [
+  "CPlugFxSystem",
+  "CPlugParticleEmitterModel",
+  "CPlugParticleEmitterSubModel",
+  "CPlugParticleGpuModel",
+  "CPlugParticleGpuSpawn",
+  "CPlugParticleSplashModel"
+ ],
+ "warnings": []
+}

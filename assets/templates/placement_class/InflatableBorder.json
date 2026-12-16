@@ -1,0 +1,48 @@
+{
+  "SizeGroup": "1x1",
+  "CompatibleGroupsIds": [
+    "Border",
+    "BorderInGround",
+    "BorderOpen"
+  ],
+  "AlwaysUp": true,
+  "AlignToInterior": true,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 0.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "Border"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 0.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.9,
+      "OnlyOnGroups": [
+        "BorderOpen"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 0.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "BorderInGround"
+      ],
+      "Altitude": 0.0
+    }
+  ],
+  "GroupCurPatchLayouts": []
+}

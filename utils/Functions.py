@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from shutil import copyfile
 import shutil
 import glob
@@ -23,6 +24,7 @@ import bpy.utils.previews
 from time import sleep
 import time
 import json
+import os
 
 
 from .Constants import *
@@ -67,21 +69,54 @@ def get_blendermania_dotnet_path() -> str:
     #if BLENDER_INSTANCE_IS_DEV:
     #    return fr"D:\Art\Blender\blendermania-dotnet\blendermania-dotnet\bin\Release\net7.0\win-x64\publish\blendermania-dotnet.exe"
     #else:
-    return get_addon_path() + f"assets/{BLENDERMANIA_DOTNET}.exe"
+
+
+    # 1. explicit override for testing
+    override = os.environ.get("BLENDERMANIA_DOTNET_OVERRIDE_PATH")
+    if override and Path(override).is_file():
+        return Path(override)
+    
+    addon_path = get_addon_assets_path()
+    dotnet_dir = addon_path + "/dotnet"
+    # 2. choose build order; set BLENDERMANIA_DOTNET_DEBUG=1 to prefer debug
+    order = ["debug", "release"] if os.environ.get("BLENDERMANIA_DOTNET_DEBUG") else ["release", "debug"]
+    for config in order:
+        candidate = fix_slash(dotnet_dir + "/" + config + "/blendermania-dotnet.exe")
+        if os.path.isfile(candidate):
+            return candidate
+
+    
+   
+
+    #TODO: tmp
+    # return "F:\\Development\\Projects\\Visual Studio\\Blendermania\\blendermania-dotnet\\publish\\blendermania-dotnet.exe"
+    # return get_addon_path() + f"assets/{BLENDERMANIA_DOTNET}.exe"
 
 def is_blendermania_dotnet_installed() -> bool:
     return is_file_existing(get_blendermania_dotnet_path())
+
+def get_default_material_lib_path() -> str:
+    return get_addon_assets_path() + "materials/MaterialLib.txt"
 
 def get_game() -> str:
     return get_global_props().LI_gameType
 
 def get_documents_path() -> str:
+    # shell API: follows a relocated Documents folder (e.g. F:/WindowsFiles/Documents) and handles non-ascii paths
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:  # 5 = CSIDL_PERSONAL
+            return fix_slash(buf.value)
+    except Exception:
+        pass
+
     process = subprocess.Popen([
         """Powershell.exe""",
         """[environment]::getfolderpath("mydocuments")"""
     ], stdout=subprocess.PIPE)
     result  = process.communicate() # (b"C:\Users\User\Documents\r\n", None)
-    path = result[0].decode("ascii").replace("\r\n",  "") 
+    path = result[0].decode("utf-8", errors="replace").replace("\r\n",  "")
     debug(path)
     return fix_slash(path)
     
@@ -292,9 +327,9 @@ def create_folder_if_necessary(path) -> None:
 
 
 def in_new_thread(func):
-    """decorator, runs func in new thread"""
+    """decorator, runs func in a new daemon thread (a non-daemon thread would block Blender from quitting)"""
     def wrapper(*args, **kwargs):
-        thread = threading.Thread(target=func, args=args, kwargs=kwargs)
+        thread = threading.Thread(target=func, args=args, kwargs=kwargs, daemon=True)
         thread.start()
     return wrapper
 
@@ -307,61 +342,138 @@ def reload_current_blend_file() -> None:
 
 
 
+_RELEASE_TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.?(\d*))?$", re.IGNORECASE)
+
+
+def parse_release_version(tag: str) -> tuple | None:
+    """"v4.6.0-beta.2" -> (4, 6, 0, 0, 2), "v4.6.0" -> (4, 6, 0, 1, 0): sorts a full release after its pre-releases.
+    None for tags that are not addon versions."""
+    match = _RELEASE_TAG_RE.match(tag.strip())
+    if not match:
+        return None
+    major, minor, patch, pre, pre_num = match.groups()
+    if pre:
+        return (int(major), int(minor), int(patch), 0, int(pre_num or 0))
+    return (int(major), int(minor), int(patch), 1, 0)
+
+
+def version_label(version: tuple) -> str:
+    """bl_info version -> release tag without "v": (4, 6, 0, "beta.1") -> "4.6.0-beta.1", (4, 6, 0) -> "4.6.0".
+    A 4th element marks a pre-release build (Blender shows it as 4.6.0.beta.1)."""
+    text = ".".join(str(v) for v in version[:3])
+    if len(version) > 3 and version[3]:
+        text += f"-{version[3]}"
+    return text
+
+
+class AddonRelease:
+    """one GitHub release of the addon"""
+    def __init__(self, version: tuple, tag: str, download_url: str, blender_version: tuple, prerelease: bool):
+        self.version         = version
+        self.tag             = tag
+        self.download_url    = download_url
+        self.blender_version = blender_version
+        self.prerelease      = prerelease
+
+    @property
+    def label(self) -> str:
+        return self.tag.lstrip("vV")
+
+    @property
+    def blender_too_old(self) -> bool:
+        return self.blender_version > bpy.app.version
+
+
 class AddonUpdate:
+    """Update channels: a beta build (bl_info version with a 4th "beta.N" element) is offered the newest release,
+    beta or full; a full build is offered the newest full release and, as opt-in, the newest beta if that is newer
+    still. Any release can be installed from the version list (up- or downgrade). Older addon versions read
+    releases/latest and never see a pre-release."""
     from .. import bl_info
-    addon_version:tuple             = bl_info["version"]
-    new_addon_version:tuple         = (0,0,0)
-    new_addon_blender_version:tuple = (0,0,0)
-    download_url:str                = None
-    
+    addon_version_label:str = version_label(bl_info["version"])
+    addon_version:tuple     = parse_release_version(addon_version_label) or (*bl_info["version"][:3], 1, 0)
+    is_beta_build:bool      = addon_version[3] == 0
+
+    update:AddonRelease = None   # main update (the "Update!" badge)
+    beta:AddonRelease   = None   # opt-in beta for full builds
+    releases:list       = []     # every release, newest first (version list: install any, also downgrade)
+    releases_checked:bool = False
+
+    # kept for existing callers
+    new_addon_available:bool     = False
     current_blender_too_old:bool = False
-    new_addon_available:bool = False
+    new_addon_version:str        = ""
+
+    @staticmethod
+    def parse_releases(releases: list) -> list:
+        """GitHub releases json -> AddonRelease list (drafts, foreign tags and releases without zip skipped)"""
+        result = []
+        for release in releases or []:
+            if not isinstance(release, dict) or release.get("draft"):
+                continue
+            tag     = release.get("tag_name") or ""
+            version = parse_release_version(tag)
+            zips    = [a for a in release.get("assets") or [] if str(a.get("name", "")).lower().endswith(".zip")]
+            if version is None or not zips:
+                continue
+            url   = zips[0]["browser_download_url"]
+            match = re.search(r"(?P<major>\d+)\.(?P<minor>\d+)\.zip$", url, flags=re.IGNORECASE)
+            blender_version = (int(match.group("major")), int(match.group("minor")), 0) if match else (0, 0, 0)
+            # the tag decides beta/full; GitHub's pre-release flag also marks a release as beta
+            if release.get("prerelease") and version[3] == 1:
+                version = (*version[:3], 0, 0)
+            result.append(AddonRelease(version, tag, url, blender_version, version[3] == 0))
+        return result
 
     @classmethod
-    def check_can_update(cls) :
-        cls.new_addon_available     = cls.new_addon_version > cls.addon_version
-        cls.current_blender_too_old = cls.new_addon_blender_version > bpy.app.version
-        pass
+    def choose(cls, releases: list) -> None:
+        cls.releases         = sorted(releases, key=lambda r: r.version, reverse=True)
+        cls.releases_checked = True
+        newer = [r for r in releases if r.version > cls.addon_version]
+        full  = max((r for r in newer if not r.prerelease), key=lambda r: r.version, default=None)
+        best  = max(newer, key=lambda r: r.version, default=None)
+        if cls.is_beta_build:
+            cls.update, cls.beta = best, None
+        else:
+            cls.update = full
+            cls.beta   = best if best is not None and best.prerelease else None
 
+        cls.new_addon_available     = cls.update is not None
+        cls.current_blender_too_old = cls.update is not None and cls.update.blender_too_old
+        cls.new_addon_version       = cls.update.label if cls.update else ""
 
     @classmethod
     def check_for_new_release(cls):
         try:
-            json_string = urllib.request.urlopen(URL_RELEASES).read()
-            json_object = json.loads(json_string.decode('utf-8'))
-            tag_name    = json_object["tag_name"].replace("v", "")
-            
-            cls.new_addon_version = tuple( map( int, tag_name.split(".") ))
-            cls.download_url      = json_object["assets"][0]["browser_download_url"]
-
-            try:
-                pattern = rf"(?P<major>\d+)\.(?P<minor>\d+)\.zip$"
-                match = re.search(pattern, cls.download_url, flags=re.IGNORECASE)
-                major = match.group("major")
-                minor = match.group("minor")
-                cls.new_addon_blender_version = (int(major), int(minor), 0)
-                # cls.new_addon_blender_version = (4, 0, 0)
-            
-            except:
-                cls.new_addon_blender_version = (0, 0, 0)
-        
+            json_string = urllib.request.urlopen(URL_RELEASES, timeout=15).read()
+            releases    = cls.parse_releases(json.loads(json_string.decode("utf-8")))
         except Exception as e:
-            pass
-
-        cls.check_can_update()
-
+            debug(f"checking for addon releases failed: {e}")
+            return
+        cls.choose(releases)
 
 
     # C:\Users\User>curl -I https://api.github.com/users/skyslide22
     # HTTP/1.1 403 rate limit exceeded
     # max 60 calls per hour
+    @staticmethod
+    def is_dev_install() -> bool:
+        """the addon folder is a git checkout (junction to the repo): never overwrite it with a release"""
+        return os.path.exists(get_addon_path() + ".git")
+
     @classmethod
-    def do_update(cls) -> None:
-        debug("Update addon now")
+    def do_update(cls, beta: bool = False, release: AddonRelease = None) -> None:
+        release = release or (cls.beta if beta else cls.update)
+        if release is None:
+            return
+        if cls.is_dev_install():
+            debug(f"addon folder is a git checkout, not installing {release.label}")
+            return
+        debug(f"Update addon now to {release.label}")
         tm_props = get_global_props()
         filename = "blendermania-addon.zip"
         save_to  = get_blender_addons_path() + filename
-        url      = cls.download_url
+        url      = release.download_url
 
         def on_success(msg):
             tm_props.CB_addonUpdateDLRunning = False
@@ -407,7 +519,28 @@ def unzip_new_and_overwite_old_addon(filepath: str) -> None:
         debug(dst, raw=True)
         
         shutil.copytree(src, dst, dirs_exist_ok=True)
+        remove_stale_python_files(src, dst)
         rm_folder(unzipped_at)
+
+
+def remove_stale_python_files(src: str, dst: str) -> None:
+    """after copying a release over the installed addon: delete .py files the release does not have (modules of a
+    newer version after a downgrade, removed modules after an update), so they can't be imported by accident.
+    Only folders the release ships are cleaned; data files (assets, downloads, settings) are never touched."""
+    for root, dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        target_dir = os.path.join(dst, rel)
+        if not os.path.isdir(target_dir):
+            continue
+        shipped = set(files)
+        for name in os.listdir(target_dir):
+            path = os.path.join(target_dir, name)
+            if name.endswith(".py") and name not in shipped and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                    debug(f"removed stale module {os.path.join(rel, name)}")
+                except OSError as e:
+                    debug(f"could not remove stale module {path}: {e}")
 
 
 
@@ -657,13 +790,22 @@ def install_game_assets_library()->None:
     
     tm_props.CB_DL_ProgressShow = True
 
-    extractTo   = get_game_doc_path_items_assets()
+    from .AssetLibraries import addon_assets_library_root, fix_moved_library_images, migrate_addon_assets_library
+    migrate_addon_assets_library(blocking=True)     # old install directly in _BlenderAssets -> own folder
+    extractTo   = fix_slash(str(addon_assets_library_root()))
     filePath    = f"""{extractTo}/assets.zip"""
     progressbar = "NU_DL_Progress"
 
     def on_success():
         tm_props.CB_DL_ProgressRunning = False
         unzip_file_into(filePath,extractTo)
+        try:
+            os.remove(filePath)
+        except OSError:
+            pass
+        # the blend expects the textures next to it (//Textures), they are one level up in _BlenderAssets/Textures
+        for blend in Path(extractTo).glob("*_assets.blend"):
+            fix_moved_library_images(blend)
         def run(): 
             tm_props.CB_DL_ProgressShow = False
         timer(run, 5)
@@ -728,16 +870,9 @@ def install_blendermania_dotnet()->None:
 
 
 def add_assets_library_to_preferences() -> None:
-    shouldCreate = True
-    for lib in bpy.context.preferences.filepaths.asset_libraries:
-        if lib.path == get_game_doc_path_items_assets():
-            shouldCreate = False
-
-    if shouldCreate:
-        bpy.ops.preferences.asset_library_add(directory=get_game_doc_path_items_assets())
-        for lib in bpy.context.preferences.filepaths.asset_libraries:
-            if lib.path == get_game_doc_path_items_assets():
-                lib.name = get_global_props().LI_gameType
+    """register the addon asset library folder (_BlenderAssets/AddonAssetsLibrary) as '<GameType>'"""
+    from .AssetLibraries import addon_assets_library_root, register_library
+    register_library(addon_assets_library_root(), name=get_global_props().LI_gameType, import_method="APPEND_REUSE")
 
     # bpy.context.screen is None when accessing from another thread
     def run_from_blender() -> None:
@@ -855,8 +990,32 @@ def save_blend_file_as(filepath: str) -> bool:
     return bpy.data.is_saved
 
 
+GAME_FOLDER_UNKNOWN_MSG = "Trackmania user folder unknown: select the game (Nadeo.ini) in the Blendermania settings"
+
+
+class GameFolderUnknown(RuntimeError):
+    """the game's user folder (Nadeo.ini UserDir) is not known: every Items/Work/Skins/Maps path would end up
+    at the drive root (e.g. C:/Items), so nothing may be built on it"""
+    def __init__(self, msg: str = GAME_FOLDER_UNKNOWN_MSG):
+        super().__init__(msg)
+
+
+def get_game_doc_path_or_empty() -> str:
+    """game user folder, "" when unknown: only for showing or comparing paths, never to build a path to write to"""
+    root = get_nadeo_init_data(setting="UserDir") or ""
+    return root if os.path.isabs(root) else ""
+
+
+def is_game_doc_path_known() -> bool:
+    return bool(get_game_doc_path_or_empty())
+
+
 def get_game_doc_path() -> str:
-    return get_nadeo_init_data(setting="UserDir")
+    """game user folder; raises GameFolderUnknown instead of returning "" (which would turn paths into C:/Items/...)"""
+    root = get_game_doc_path_or_empty()
+    if not root:
+        raise GameFolderUnknown()
+    return root
 
 
 
@@ -882,11 +1041,20 @@ def get_game_doc_path_maps() -> str:
 
 
 def get_game_doc_path_items_assets() -> str:
-    return fix_slash(get_game_doc_path_items() + "/_BlenderAssets/")
+    """Items/_Blendermania/Assets/ (utils/Folders.py; libraries in the old Items/_BlenderAssets are still used)"""
+    from .Folders import ASSETS, ROOT
+    return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{ASSETS}/")
 
 
 def get_game_doc_path_items_assets_textures() -> str:
-    return fix_slash(get_game_doc_path_items_assets() + "/Textures/")
+    """the addon's default (viewport) textures: Items/_Blendermania/Assets/DefaultTextures/, or the old
+    Items/_BlenderAssets/Textures/ if only that exists"""
+    from .Folders import DEFAULT_TEXTURES, install_dir
+    path = install_dir(DEFAULT_TEXTURES)
+    if path is None:
+        from .Folders import ASSETS, ROOT
+        return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{ASSETS}/{DEFAULT_TEXTURES}/")
+    return fix_slash(str(path) + "/")
 
 
 def get_nadeo_importer_path() -> str:
@@ -965,7 +1133,7 @@ def is_collection_excluded_or_hidden(col) -> bool:
 
 def is_name_visible(subname: str,use_collection: bool) -> bool:
     is_visible = False
-    coll = get_active_collection_of_selected_object()
+    coll = get_active_item_collection_of_selected_object()
     objects = coll.objects if use_collection else bpy.context.view_layer.objects
     for_all = subname == ALL_OBJECTS
     for obj in objects:
@@ -976,7 +1144,7 @@ def is_name_visible(subname: str,use_collection: bool) -> bool:
     
 def is_name_all_selected(subname: str,use_collection: bool) -> bool:
     is_selected = True
-    coll = get_active_collection_of_selected_object()
+    coll = get_active_item_collection_of_selected_object()
     objects = coll.objects if use_collection else bpy.context.view_layer.objects
     for_all = subname == ALL_OBJECTS
     for obj in objects:
@@ -1027,7 +1195,12 @@ def select_obj(obj)->bool:
 
 def deselect_all_objects() -> None:
     """deselects all objects in the scene, works only for visible ones"""
-    bpy.ops.object.select_all(action='DESELECT')
+    selected = getattr(bpy.context, "selected_objects", None)
+    if selected is None:     # context without selection info
+        bpy.ops.object.select_all(action='DESELECT')
+        return
+    for obj in selected:     # only the selected ones: select_all walks every object (slow in big scenes)
+        obj.select_set(False)
 
 def select_all_objects() -> None:
     """selects all objects in the scene, works only for visible ones"""
@@ -1102,7 +1275,7 @@ def get_active_collection() -> object:
     return bpy.context.view_layer.active_layer_collection.collection
 
 
-def get_active_collection_of_selected_object() -> bpy.types.Collection:
+def get_active_item_collection_of_selected_object() -> bpy.types.Collection:
     objs = bpy.context.selected_objects
     col  = None
     if objs:
@@ -1110,7 +1283,6 @@ def get_active_collection_of_selected_object() -> bpy.types.Collection:
         col = obj.users_collection[0]
     return col
         
-
 
 def select_all_objects_in_collection(coll, only_direct_children=False, exclude_infixes=None) -> None:
     """select all objects in a collection, you may use deselectAll() before"""
@@ -1156,8 +1328,14 @@ def get_collection_hierachy(colname: str="", hierachystart: list=[]) -> list:
     # debug(f"hierachy is {hierachy}")
     return hierachy
 
+def strip_ignore_prefix(name: str) -> str:
+    """remove the _ignore_ prefix, it is not part of an exported item/folder name"""
+    while name.lower().startswith(SPECIAL_NAME_PREFIX_IGNORE):
+        name = name[len(SPECIAL_NAME_PREFIX_IGNORE):]
+    return name
+
 def get_coll_relative_path(coll: bpy.types.Collection) -> str:
-    return '/'.join(map(safe_name, get_collection_hierachy(coll.name, [coll.name])))
+    return '/'.join(safe_name(strip_ignore_prefix(n)) for n in get_collection_hierachy(coll.name, [coll.name]))
 
 def get_object_relative_path(obj: bpy.types.Object) -> str:
     return '/'.join(map(safe_name, get_collection_hierachy(obj.users_collection[0].name, [obj.name, obj.users_collection[0].name])))
@@ -1217,6 +1395,7 @@ def get_exportable_collections(objs: List[bpy.types.Object])->set:
             collections.add(col)
     
     return collections
+
 
 
 def get_prefix(name: str) -> str:
@@ -1613,8 +1792,8 @@ def set_active_waypoint() -> None:
     waypoint = get_waypointtype_of_collection(col)
     tm_props = get_global_props()
 
-    if waypoint is not None:
-        tm_props.LI_xml_waypointtype = waypoint
+    #if waypoint is not None:
+     #   tm_props.LI_xml_waypointtype = waypoint
 
 def set_active_map_item_obj() -> None:
     obj = bpy.context.selected_objects[0] if len(bpy.context.selected_objects) > 0 else None
@@ -1624,7 +1803,7 @@ def set_active_map_item_obj() -> None:
 
 
 def set_waypointtype_of_selected_collection() -> None:
-    col      = get_active_collection_of_selected_object()
+    col      = get_active_item_collection_of_selected_object()
     waypoint = get_global_props().LI_xml_waypointtype
     
     col.color_tag = WAYPOINTS[waypoint]
@@ -1646,9 +1825,24 @@ def get_export_path():
     export_work_path        = get_game_doc_path_work_items()
     if tm_props.LI_exportFolderType == "Custom":
         custom_path = tm_props.ST_exportFolder_MP if is_game_maniaplanet() else tm_props.ST_exportFolder_TM
-        export_work_path = fix_slash(get_abs_path(custom_path) + "/")
+        export_work_path = fix_slash(rebase_on_local_work_items(get_abs_path(bpy.path.abspath(custom_path))) + "/")
 
     return export_work_path
+
+
+def rebase_on_local_work_items(path: str) -> str:
+    """The custom export folder is saved in the .blend as an absolute path of the machine that saved it.
+    Map the part after .../Work/Items/ onto this machine's Work/Items, so shared files export into the
+    recipient's game folder instead of re-creating the sender's folders."""
+    if not path:
+        return path
+    norm = fix_slash(path)
+    m = re.search(r"/work/items(/|$)", norm, flags=re.IGNORECASE)
+    if m is None:
+        return path
+    local = get_game_doc_path_work_items().rstrip("/")
+    rebased = local + "/" + norm[m.end():].lstrip("/")
+    return rebased.rstrip("/")
 
 def get_obj_potential_item_path(obj: bpy.types.Object) -> str:
     if len(obj.users_collection) == 0:
@@ -1660,7 +1854,7 @@ def get_obj_potential_item_path(obj: bpy.types.Object) -> str:
 
 def get_waypointtype_of_collection(col: bpy.types.Collection) -> str:
     col_color = col.color_tag
-    waypoint = WAYPOINTS.get(col_color, None)
+    waypoint = WAYPOINTS.get(col_color, None) or "None"
     return waypoint
 
 
@@ -1800,8 +1994,7 @@ def debug_all() -> None:
     full_debug("programFilesX86Path:     ", PATH_PROGRAM_FILES_X86)
     full_debug("path_convertreport:      ", PATH_CONVERT_REPORT)
     separator(1)
-    from .. import bl_info
-    full_debug("addon version:           ", bl_info["version"])
+    full_debug("addon version:           ", AddonUpdate.addon_version_label)
     full_debug("blender version:         ", bpy.app.version)
     full_debug("blender file version:    ", bpy.app.version_file)
     full_debug("blender install path:    ", bpy.app.binary_path)
@@ -1838,22 +2031,21 @@ def debug_all() -> None:
 
     for name in tm_prop_names:
         spaces  = " " * (max_chars - len(name))
-        tm_prop = tm_props.get(name)
+        # Blender 5 keeps addon props as system props (tm_props.get() is always None): read the attribute
+        try:
+            tm_prop = getattr(tm_props, name)
+        except Exception as e:
+            tm_prop = f"<unreadable: {e}>"
 
-        if tm_prop is None: 
-            # tm_props.property_unset(name)
-            tm_prop  = tm_props.bl_rna.properties[ name ].default
-
-        if name.lower().startswith("cb_"):
-            tm_prop = bool(tm_prop)
-        
+        rna_type = tm_props.bl_rna.properties[name].type
+        if rna_type == "POINTER":
+            tm_prop = tm_prop.name if hasattr(tm_prop, "name") else tm_prop
+        elif rna_type == "COLLECTION":
+            tm_prop = f"<{len(tm_prop)} entries>"
+        elif hasattr(tm_prop, "__len__") and not isinstance(tm_prop, str):
+            tm_prop = tuple(tm_prop)   # vector / array props
         elif tm_prop == "":
             tm_prop = '''""'''
-
-
-        if name.lower().startswith("nu_"):
-            if type(tm_prop).__name__ == "IDPropertyArray":
-                tm_prop = tuple(tm_prop)
         
 
         full_debug(f"{name}:{spaces}{tm_prop}")
@@ -1864,7 +2056,10 @@ def debug_all() -> None:
 
     separator(5)
     if nadeo_ini_settings == {}:
-        parse_nadeo_ini_file()
+        try:
+            parse_nadeo_ini_file()
+        except Exception as e:
+            full_debug(f"reading nadeo.ini failed: {e}")
     full_debug("nadeo.ini settings:")
     full_debug(nadeo_ini_settings, pp=True)
 
@@ -2221,3 +2416,50 @@ def load_image_into_blender(texpath: str) -> tuple:
 def add_indents(text: str, tab_count: int = 1) -> str:
     prefix = ("    "*tab_count)
     return prefix + text.replace("\n", "\n"+prefix)
+
+
+
+
+
+
+def is_collection_root(collection: bpy.types.Collection, scene: bpy.types.Scene | None = None) -> bool:
+    """True if collection has no custom parent (directly under Scene Collection)."""
+    if collection is None:
+        return False
+
+    scene = scene or bpy.context.scene
+
+    # Optional: treat Scene Collection itself as root
+    if collection == scene.collection:
+        return True
+
+    return False
+
+    # return collection.name in scene.collection.children
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

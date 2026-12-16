@@ -7,9 +7,10 @@ import json
 
 import xml.etree.ElementTree as ET
 
-from ..properties.PivotsProperties import PivotsProperties
+from ..properties.PlacementProperties import PivotsProperties
 
 from .Models import ExportedItem
+from .LightAnimPreview import base_values
 from .Constants import (
     WAYPOINTS,
     SPECIAL_NAME_INFIX_PIVOT,
@@ -86,11 +87,11 @@ class ItemXMLTemplate(bpy.types.PropertyGroup):
         self.not_on_item = not_on_item
         self.pivot_switch = pivot_switch
         self.pivot_snap_distance = pivot_snap_distance
-        for pivot in pivots:
-            new_pivot = self.pivots.add()
-            new_pivot.NU_pivotX = pivot[0]
-            new_pivot.NU_pivotY = pivot[1]
-            new_pivot.NU_pivotZ = pivot[2]
+        for pivot in (pivots if pivots is not None else [[0, 0, 0]]):
+            self.pivots.add().FV_position = pivot
+            # new_pivot.NU_pivotX = pivot[0]
+            # new_pivot.NU_pivotY = pivot[1]
+            # new_pivot.NU_pivotZ = pivot[2]
 
     def to_json(self):
         debug(self.__dict__)
@@ -112,7 +113,7 @@ class ItemXMLTemplate(bpy.types.PropertyGroup):
             "one_axis_rot": self.one_axis_rot,
             "ghost_mode": self.ghost_mode,
             "not_on_item": self.not_on_item,
-            "pivots": [(p.NU_pivotX, p.NU_pivotY, p.NU_pivotZ) for p in self.pivots],
+            "pivots": [[v for v in p.FV_position] for p in self.pivots],
             "pivot_switch": self.pivot_switch,
             "pivot_snap_distance": self.pivot_snap_distance,
         }
@@ -173,9 +174,7 @@ def add_itemxml_template(existing_template: dict = None) -> None:
 
         for pivot in pivot_props:
             new_pivot = template.pivots.add()
-            new_pivot.NU_pivotX = pivot.NU_pivotX
-            new_pivot.NU_pivotY = pivot.NU_pivotY
-            new_pivot.NU_pivotZ = pivot.NU_pivotZ
+            new_pivot.FV_position = pivot.FV_position
 
         
     else:
@@ -285,7 +284,7 @@ def generate_item_XML(item: ExportedItem) -> str:
             pivots = tm_props_pivots
 
         for pivot in pivots:
-            xml_pivots += gen_pivot_xml(pivot.NU_pivotX, pivot.NU_pivotY, pivot.NU_pivotZ)
+            xml_pivots += gen_pivot_xml(pivot.FV_position[0], pivot.FV_position[1], pivot.FV_position[2])
         
         offset = get_offset_from_item_origin(item.objects)
         
@@ -487,13 +486,14 @@ def generate_mesh_XML(item: ExportedItem) -> str:
         light_radius      = light.data.shadow_soft_size if not global_light_radius else global_light_radius
         light_name        = light.name
         light_type        = light.data.type    
-        light_power       = light.data.energy if not global_light_power else global_light_power
+        base_energy, base_color = base_values(light.data)    # not a running light animation preview's values
+        light_power       = base_energy if not global_light_power else global_light_power
         light_outer_angle = 0 if not light_is_spotlight else (light.data.spot_size / math.pi) * 180
         light_inner_angle = 0 if not light_is_spotlight else light_outer_angle * light.data.spot_blend
         light_night_only  = "true" if light.data.night_only else "false"
-        light_color_r     = bpy.data.objects[light.name].data.color[0] 
-        light_color_g     = bpy.data.objects[light.name].data.color[1] 
-        light_color_b     = bpy.data.objects[light.name].data.color[2] 
+        light_color_r     = base_color[0]
+        light_color_g     = base_color[1]
+        light_color_b     = base_color[2]
         light_color_hex   = rgb_to_hex([light_color_r, light_color_g, light_color_b]) if not global_light_color else rgb_to_hex(global_light_color)
 
 

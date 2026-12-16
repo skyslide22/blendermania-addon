@@ -1,6 +1,8 @@
 
 import bpy
+import os
 import re
+import zipfile
 
 from bpy.types import (Operator)
 
@@ -12,6 +14,7 @@ from ..utils.Constants      import *
 
 class TM_OT_Textures_UpdateTextureSource(Operator):
     bl_idname = "view3d.tm_update_texture_source"
+    bl_options = {"UNDO"}
     bl_description = "Update Texture Source Folder"
     bl_label = "Update Texture Sources"
         
@@ -30,6 +33,10 @@ def update_texture_folder(tex_src:str = ""):
     tex_src_new = tex_src # DEFAULT
     tex_src_type= tm_props.LI_TextureSources
 
+    if tex_src_type != "MOD":
+        from ..utils.TextureMods import restore_original_textures
+        restore_original_textures()      # images a mod changed get their own file back first
+
     if tex_src_type == "CUSTOM":
         tex_src_new = tm_props.ST_TextureSource
         if tex_src_new == "": 
@@ -42,6 +49,23 @@ def update_texture_folder(tex_src:str = ""):
         if not is_folder_existing(tex_src_new):
             show_report_popup("ModWork diabled", ["ModWork folder is disabled, please enable it before you update the texture sources"])
             return
+
+    elif tex_src_type == "MOD":
+        from ..utils.TextureMods import update_textures_from_mod
+        mod = tm_props.ST_TextureMod
+        if not mod or not os.path.exists(bpy.path.abspath(mod)):
+            show_report_popup("No mod selected", ["Select or download a texture mod first"])
+            return
+        try:
+            found, swapped, linked = update_textures_from_mod(mod, tm_props.LI_TextureSourcePreferKind)
+        except (OSError, RuntimeError, zipfile.BadZipFile) as e:
+            show_report_popup("Mod textures failed", [str(e)], "ERROR")
+            return
+        lines = [f"{found} textures in {os.path.basename(mod.rstrip('/'))}", f"{swapped} images now use the mod"]
+        if linked:
+            lines.append(f"{linked} of them belong to linked library materials: shown until the file is reopened")
+        show_report_popup("Mod textures", lines, "INFO" if found else "ERROR")
+        return
 
     elif tex_src_type == "DEFAULT":
         envi = tm_props.LI_materialCollection
@@ -73,7 +97,7 @@ def update_texture_folder(tex_src:str = ""):
 
         new_path = tex_src_new + "\\" + image_name + "." + pref_format.lower()
         if not is_file_existing(new_path):
-            new_path = new_path.split(".")[0] + ".dds"
+            new_path = os.path.splitext(new_path)[0] + ".dds"   # dots in folder names must survive
             if not is_file_existing(new_path):
                 continue 
         

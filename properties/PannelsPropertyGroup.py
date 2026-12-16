@@ -3,9 +3,15 @@ import bpy
 import bpy.utils.previews
 from bpy.props import *
 
+from ..properties.ItemConfigProperties import ItemConfigProperties
+
+from .PlacementProperties   import *
+from .PlacementPatchProperties   import *
 from ..utils.Descriptions   import *
 from .Functions             import *
 from .MapObjectProperties   import *
+from ..utils.Animations import *
+from ..utils.Wiki import NAME_CLASSIC, NAME_EXTENDED, CONVERTER_CLASSIC, CONVERTER_EXTENDED
 
 
 
@@ -23,6 +29,60 @@ def _set_ST_materialAddName_when_select_link(self, context):
     tm_props = get_global_props()
     if tm_props.LI_materialAction == "CREATE":
         self.ST_materialAddName = tm_props.ST_selectedLinkedMat
+
+
+def _sync_material_collection_library(self, context):
+    tm_props = get_global_props()
+    if getattr(self, "LI_materialCollectionLibrary", None):
+        # the link enum index is stored as number, a new collection has a different list -> select its first link
+        from ..utils.materialLib import get_materiallibrary_material_names, sync_link_search_collection
+        names = get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary))
+        if names:
+            try:    self.LI_materialLinkLibrary = names[0]
+            except  TypeError: pass
+        sync_link_search_collection(str(self.LI_materialCollectionLibrary))
+        redraw_all_panels()
+
+def _save_settings(self, context):
+    from ..operators.OT_Settings import saveDefaultSettingsJSON
+    saveDefaultSettingsJSON()
+
+
+def _update_materiallib_path(self, context):
+    from ..utils.materialLib import reset_materiallibrary_cache
+    reset_materiallibrary_cache()
+    gameTypeGotUpdated()
+    _sync_material_collection_library(self, context)
+
+
+def _get_ST_materialLinkSearchLibrary(self) -> str:
+    try:    return str(self.LI_materialLinkLibrary)
+    except  Exception: return ""
+
+
+def _set_ST_materialLinkSearchLibrary(self, value: str) -> None:
+    """V2 link search field: only existing links of the selected collection can be chosen"""
+    from ..utils.materialLib import get_materiallibrary_material_names
+    if value in get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary)):
+        self.LI_materialLinkLibrary = value
+
+
+def _set_ST_materialAddName_when_select_link_library(self, context):
+    tm_props = get_global_props()
+    if tm_props.LI_materialAction == "CREATE":
+        self.ST_materialAddName = str(tm_props.LI_materialLinkLibrary)
+
+
+def _set_CB_cfg_alignToWorldDir_when_set_interior(self, context):
+    tm_props = get_global_props()
+    if tm_props.CB_cfg_alignToInterior is True:
+        tm_props.CB_cfg_alignToWorldDir = False
+
+def _set_CB_cfg_alignToInterior_when_set_world(self, context):
+    tm_props = get_global_props()
+    if tm_props.CB_cfg_alignToWorldDir is True:
+        tm_props.CB_cfg_alignToInterior = False
+
 
 #? CB = CheckBox => BoolProperty
 #? LI = List     => EnumProperty
@@ -49,7 +109,14 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     LI_blenderGridSizeDivision  : EnumProperty(items=getGridDivisionSizes(), default=3, update=apply_custom_blender_grid_size)
     LI_blenderClipStart         : EnumProperty(items=getClipStartSizes(),    default=1, update=apply_custom_blender_clip_start_end)
     LI_blenderClipEnd           : EnumProperty(items=getClipEndSizes(),      default=1, update=apply_custom_blender_clip_start_end)
-    
+
+    # stored flag (kept for saved files): True = Standard workflow, False = Legacy
+    CB_blendermaniaV2           : BoolProperty(  name=NAME_EXTENDED, default=True, description=f"On: {NAME_EXTENDED} ({CONVERTER_EXTENDED}). Off: {NAME_CLASSIC} ({CONVERTER_CLASSIC})", update=lambda s, c: disable_animation_preview())
+    # the checkbox shown in Settings, inverse view of CB_blendermaniaV2
+    CB_legacyWorkflow           : BoolProperty(  name=NAME_CLASSIC, description=f"On: {NAME_CLASSIC}, the original workflow that exports with the {CONVERTER_CLASSIC} (Nadeo's NadeoImporter.exe), UI unchanged. Off (default): {NAME_EXTENDED}, exports with the {CONVERTER_EXTENDED} (variants, tree models, particle FX, assets, attachments)",
+                                                 get=lambda s: not s.CB_blendermaniaV2,
+                                                 set=lambda s, v: setattr(s, "CB_blendermaniaV2", not v))
+
 
     # textures
     CB_modwork_tm_stadium_enabled     : BoolProperty(default=False)
@@ -98,12 +165,22 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     NU_objMplScaleTo        : IntProperty(default=4, min=1, max=20)
     NU_objMplScaleFactor    : IntProperty(default=4, min=1, max=20)
     CB_objMplScaleRecursive : BoolProperty(default=True, description="Affect child collections")
+
+    #scale
+    LI_objMplScaleType : EnumProperty(items=[("Formula", "Formula", ""),("Values", "Values", "")], name="Scale Type", default="Formula")
+
     #visibility and selection controls toggle
     CB_visSel_use_visibility       : BoolProperty(name="", default=False, description="Switch between Visibility and Selection Controls")
 
     #editor trails
     CB_etrail_overwriteOnImport         : BoolProperty(default=True)
     NU_etrail_animationProgress         : FloatProperty(min=0, max=100, default=0, subtype="PERCENTAGE")
+
+
+    # manipulations
+    NU_objMpl_lods_index:       IntProperty()
+    CB_objMpl_show_moving_tex        : BoolProperty(default=False)
+    CB_objMpl_show_moving_tex_anims        : BoolProperty(default=False)
 
     #export
     LI_exportType               : EnumProperty(items=getExportTypes(),        name="Action", default=1)
@@ -116,6 +193,12 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     NU_multiScaleExportFactor   : FloatProperty(name="Steps", min=0, soft_max=8, default=0.25)
     CB_useMultiScaleExport      : BoolProperty(default=True, name="Scale exports", description=DESC_MULTI_SCALE_EXPORT)
     CB_overwriteMultiScaleFactor: BoolProperty(default=False, name="Step factor" , description=DESC_MULTI_SCALE_EXPORT)
+
+    ST_pakExtractPath           : StringProperty(name="Pak Extract", default="", subtype="DIR_PATH", update=_save_settings,
+                                                 description="Folder of an extracted game pak (contains GameData/ and pak.index.json), used to build the internal game asset library")
+    ST_materialLibPath          : StringProperty(name="MaterialLib Path", default=DEFAULT_MATERIAL_LIB_FILEPATH_TM2020,   subtype="FILE_PATH", update=_update_materiallib_path) #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
+
+    LI_exportTargetType         : EnumProperty(items=[(ItemModel.Prefab, "Prefab", "Supports all features. Not editable in MeshModeler."), (ItemModel.MeshModeler, "MeshModeler", "Only Mesh and limited features. Can be edited in MeshModeler.")], name="Target Type", default=ItemModel.Prefab, description="Prefab = All features, MeshModeler = Only limited features, editable in MeshModeler.")
     
     #convert
     NU_convertCount              : IntProperty(min=0,               default=0, update=redraw_panels)
@@ -151,11 +234,68 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     LI_icon_pxDimension     : EnumProperty(items=getIconPXdimensions(),   name="Size")
     NU_icon_padding         : IntProperty(min=0, max=100,     default=80, subtype="PERCENTAGE", update=redraw_panels) 
     NU_icon_bgColor         : FloatVectorProperty(name='BG Color',        subtype='COLOR', min=0, max=1, size=4, default=(1,1,1,1), update=updateWorldBG)
+    # applied only while an icon renders (the scene's own render/world settings are restored afterwards)
+    CB_icon_transparentBG   : BoolProperty(name="Transparent Background", default=False,
+                                           description="Render the icon without background (only for the icon, the scene setting is not changed)")
+    CB_icon_worldBackground : BoolProperty(name="World Background", default=True,
+                                           description="Show the world (HDRI/Trackmania sky) behind the icon, otherwise the background color (lighting stays the world's)")
+    LI_icon_background      : EnumProperty(name="Background", get=get_icon_background, set=set_icon_background, items=[
+                                               ("NONE",  "None",  "Transparent background", "GHOST_DISABLED", 0),
+                                               ("WORLD", "World", "The world (HDRI/sky) behind the item", "WORLD", 1),
+                                               ("COLOR", "Color", "Solid background color, the world still lights the item", "COLOR", 2)],
+                                           description="Icon background (only for the icon, the scene settings are not changed)")
+    ST_icon_hdri            : StringProperty(name="HDRI", default="forest.exr", search=search_icon_hdris, search_options={'SORT'},
+                                             description="World HDRI from Blender's studio lights: the built-in ones, your own and installed HDRI extensions (e.g. BigthirstyTM Studio Lights)")
+    NU_icon_hdriRotation    : FloatProperty(name="Rotation", default=0.0, subtype="ANGLE", description="Rotation of the HDRI around the up axis")
+    ST_icon_viewTransform   : StringProperty(name="Style", default="")   # "" = the scene's, stored by name, edited via LI_icon_viewTransform
+    LI_icon_viewTransform   : EnumProperty(name="Style", items=icon_view_transform_items, get=get_icon_view_transform, set=set_icon_view_transform,
+                                           description="Color view transform of the icon (only for the icon, the scene's color management is not changed). Standard keeps colors as picked, AgX/Filmic tone map and desaturate")
+    NU_icon_hdriStrength    : FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=5.0, description="Light strength of the HDRI")
+    # icon badges: drawn by the converter onto the item's icon (the rendered .tga stays clean), sent as IconBadges in the item config
+    CB_icon_badges          : BoolProperty(name="Badges",      default=True, update=redraw_panels,
+                                           description="Draw small badges onto the item icon showing what's inside the item (waypoint, moving, effect, scale, ...)")
+    CB_icon_badgeWaypoint   : BoolProperty(name="Waypoint",    default=True, description="Top-left: start, finish, checkpoint, multilap, dispenser")
+    CB_icon_badgeVariant    : BoolProperty(name="Variants",    default=True, description="Top row: the item is a variant item")
+    CB_icon_badgeMoving     : BoolProperty(name="Moving",      default=True, description="Top row: the item has moving groups")
+    CB_icon_badgePodium     : BoolProperty(name="Podium",      default=True, description="Top row: the item has podium slots")
+    CB_icon_badgeSpectator  : BoolProperty(name="Spectators",  default=True, description="Top row: the item spawns spectators")
+    CB_icon_badgePlacement  : BoolProperty(name="Placement",   default=True, description="Top row: complex placement (attaches to placement groups or has patch layouts)")
+    CB_icon_badgeParticleFx : BoolProperty(name="Particle FX", default=True, description="Top row: the item has particle effects")
+    CB_icon_badgeLights     : BoolProperty(name="Lights",      default=True, description="Top row: the item has lights (moon = night only)")
+    CB_icon_badgeVegetTree  : BoolProperty(name="Veget Tree",  default=True, description="Top row: the item has vegetation trees")
+    CB_icon_badgeEmbedded   : BoolProperty(name="Embedded",    default=True, description="Top row: the item uses own textures/assets, which get embedded into the map")
+    CB_icon_badgeLods       : BoolProperty(name="LODs",        default=False, description="Top row: the item has LODs")
+    CB_icon_badgeEffect     : BoolProperty(name="Effect",      default=True, description="Bottom-right: gameplay effect of a trigger or surface (turbo, reset, ...)")
+    CB_icon_badgePhysics    : BoolProperty(name="Physics",     default=True, description="Left edge: surface physics, the most special ones of the item first (Auto mode of the collection's Icon panel)")
+    NU_icon_badgePhysicsMax : IntProperty(name="Max Physics",  default=2, min=1, max=4,
+                                          description="How many physics badges Auto mode stacks up the left edge, by priority")
+    CB_icon_badgeGhost      : BoolProperty(name="Ghost",       default=True, description="Bottom-left: nothing of the item collides")
+    CB_icon_badgeScale      : BoolProperty(name="Scale",       default=True, description="Bottom: scale of the item in percent (scaled exports, hidden at 100%)")
     # obsolete
     CB_icon_genIcons        : BoolProperty(name="Generate Icons",         default=True, update=redraw_panels)
 
+    # export validation
+    CB_errorOnMeshesWithoutMaterial : BoolProperty(name="Error on meshes without material",
+        description="Skip an item and show an error when one of its meshes has faces without a material. "
+                    "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
+                    "(origin, pivot, magnet, icon only) need no material and are not checked",
+        default=False)
+    # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
+    # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)
+    LI_movingMissingCollision : EnumProperty(name="Moving Group w/o Collision",
+        description="What the converter does with a moving group that has no collision of its own "
+                    "(no collidable mesh, no collision-only shared part in it). The game needs collision on every moving group",
+        items=[
+            ("NONE",  "Error",       "The item fails: make a mesh collidable or add a collision-only shared part"),
+            ("POINT", "Point",       "Generate one zero-area triangle in the middle of the group's meshes. "
+                                     "Not noticed in game tests, but it is real collision"),
+            ("BELOW", "10 km Below", "Generate one zero-area triangle 10 km below the group's meshes (along the group's own "
+                                     "down axis: a rotating group swings it around). Out of reach, but still real collision"),
+        ],
+        default="NONE")
+
     #uvmaps
-    CB_uv_genLightMap               : BoolProperty(name="Overwrite LightMap",                        default=True,       update=redraw_panels)
+    CB_uv_genLightMap             : BoolProperty(name="Overwrite LightMap",                        default=True,       update=redraw_panels)
     CB_uv_fixLightMap               : BoolProperty(name="Re-generate only when the lightmap uv layer has overlapping islands",                  default=False,       update=redraw_panels)
     NU_uv_angleLimitLM              : FloatProperty(name="Angle Limit",                             default=radians(89.0),    min=0, max=radians(89.0), subtype="ANGLE")
     NU_uv_islandMarginLM            : FloatProperty(name="Island Margin",                           default=0.1,        min=0, max=1)
@@ -210,7 +350,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     CB_xml_pivots               : BoolProperty(name="Pivots (ingame Q Key)",default=True)
     CB_xml_pivotSwitch          : BoolProperty(name="Pivot switch",     default=False)
     NU_xml_pivotSnapDis         : FloatProperty(name="Pivot snap distance", default=0.0,  min=0, soft_max=256, step=100)
-    
+
     CB_xml_format_itemxml   : BoolProperty(name="Pretty Print File",     default=False)
     CB_xml_format_meshxml   : BoolProperty(name="Pretty Print File",     default=False)
 
@@ -219,15 +359,52 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     ST_xml_item_template_add_name   : StringProperty(default="default_template_name")
     CB_xml_ignore_assigned_templates: BoolProperty(name="Ignore the template that has been assigned to the collection(s)", default=False)
 
+    #cfg
+    PT_cfg_export_config      : PointerProperty(type=ItemConfigProperties)
+
+
+    CB_cfg_show_attachmentConfiguration     : BoolProperty(name="Show Attachment Configuration", default=False)
+
+    CB_cfg_showCompatibleGroups     : BoolProperty(name="Show Compatible Groups", description="Show or hide the compatible groups section", default=True,)
+   
+    CB_cfg_showPatchLayouts     : BoolProperty(name="Show Patch Layouts", description="Show or hide the patch layout definitions", default=True,)
+
+    CB_cfg_showValidForGroups     : BoolProperty(name="Show Valid For Groups", description="Show or hide the valid for groups section", default=True,)
+
+    CB_cfg_ignore_assigned_templates: BoolProperty(name="Ignore the template that has been assigned to the collection(s)", default=False)
+    CB_cfg_magnets              : BoolProperty(name="Magnets", default=True)
+
+    #
+    CB_cfg_show_anim_texture_anims      : BoolProperty(name="Show Anim Texture Anims", default=True, description="Show or hide the animation texture animations section")
+    CB_cfg_show_leaf_animation   : BoolProperty(name="Show Leaf Animation", default=True, description="Show or hide the leaf animation settings of tree models")
+    CB_cfg_show_trans_anims      : BoolProperty(name="Show Translation Anims", default=True, description="Show or hide the translation animations section")
+    CB_cfg_show_rot_anims      : BoolProperty(name="Show Rotation Anims", default=True, description="Show or hide the rotation animations section")
+
+
+
     #materials          
     ST_selectedExistingMaterial : StringProperty(name="Material",                 update=updateMaterialSettings)
     #LI_materials                : EnumProperty(name="Material",                   items=getMaterials, update=updateMaterialSettings)
     LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions())
+    LI_materialKind             : EnumProperty(name="Material Type", default="LINK", items=[
+        # display order: Linked (default), Custom, Texture Set; the numbers are the stored values
+        ("LINK", "Linked", "Default. A game material from the material library, optionally with color, physics or "
+                           "gameplay changes. Library materials can also be dragged from the Asset Browser directly", "LINKED", 0),
+        ("CUSTOMMATERIAL", "Custom", "Textures on a Nadeo shading model. Game textures (Internal Game Assets) need no "
+                                     "embedding; own textures do (advanced)", "SHADING_TEXTURE", 2),
+        ("TEXTURESET", "Texture Set", "Tree model material made of Image assets (embedded in maps, advanced)",
+         "OUTLINER_OB_POINTCLOUD", 1),
+    ])
     ST_materialAddName          : StringProperty(name="Name",                     default="")
     LI_materialCollection       : EnumProperty(name="Collection",                 items=getMaterialCollectionTypes(), update=gameTypeGotUpdated)
+    CB_materialUseAssetLibraryShader: BoolProperty(name="Use Asset Library Shader", default=True, description="Copy the shader of the TM2020 Material Assets Library material with the same link (if installed) instead of building the addon shader")
+    LI_materialCollectionLibrary: EnumProperty(name="Environment",               items=getMaterialCollectionTypesLibrary, update=_sync_material_collection_library)
+    LI_materialLinkLibrary      : EnumProperty(name="Link",                      items=getMaterialLinksLibrary, update=_set_ST_materialAddName_when_select_link_library)
     CB_materialUsePhysicsId     : BoolProperty(name="Use PhysicsId",              default=False)
     LI_materialPhysicsId        : EnumProperty(name="PhysicId",                   items=getMaterialPhysicIds)
     CB_materialUseGameplayId    : BoolProperty(name="Use GameplayId",             default=False)
+    CB_materialUseCustomColor   : BoolProperty(name="Use Color",                   default=False)
+    ST_materialLinkSearchLibrary: StringProperty(name="Link", default="", get=_get_ST_materialLinkSearchLibrary, set=_set_ST_materialLinkSearchLibrary)
     LI_materialGameplayId       : EnumProperty(name="GameplayId",                 items=getMaterialGameplayIds)
     LI_materialModel            : EnumProperty(name="Model",                      items=getMaterialModelTypes())
     #LI_materialLink             : EnumProperty(name="Link",                       items=getMaterialLinks)
@@ -247,6 +424,8 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     ST_TextureSource            : StringProperty(name="Texture Source", subtype="DIR_PATH", update=_make_texsrc_abspath)
     LI_TextureSources           : EnumProperty(items=get_texture_sources(), update=redraw_panels)
     LI_TextureSourcePreferKind  : EnumProperty(items=get_texture_sources_prefer_kind(), update=redraw_panels)
+    ST_TextureMod               : StringProperty(name="Mod", subtype="FILE_PATH", description="Texture mod: zip or folder, usually in Skins/Stadium/Mod")
+    ST_TextureModUrl            : StringProperty(name="Mod Url", description="Download url of a texture mod zip (empty: mod of the current map)")
     # cars
     LI_items_cars     : EnumProperty(name="Car",     items=get_car_names())
     LI_items_triggers : EnumProperty(name="Trigger", items=getTriggerNames())

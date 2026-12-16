@@ -1,3 +1,5 @@
+from enum import IntFlag
+
 import bpy
 import math
 import json
@@ -73,9 +75,13 @@ def get_block_dir_for_angle(angle: int) -> int:
 class DotnetExecResult:
     success: bool
     message: str
-    def __init__(self, message: str, success: bool):
+    stdout: str = ""
+    stderr: str = ""
+    def __init__(self, message: str, success: bool, stdout: str = "", stderr: str = ""):
         self.success = success
         self.message = message
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 # Dotnet types
@@ -87,6 +93,32 @@ class DotnetVector3:
 
     def jsonable(self):
         return self.__dict__
+
+
+class DotnetVec2:
+    """GBX.NET Vec2, serialized as [x, y] (see Vec2ArrayConverter)."""
+    def __init__(self, X: float = 0, Y: float = 0) -> None:
+        self.X = X
+        self.Y = Y
+
+    def jsonable(self):
+        return [self.X, self.Y]
+
+
+class DotnetColor:
+    """System.Drawing.Color, components 0..1, serialized as [r, g, b, a] (see ColorArrayConverter)."""
+    def __init__(self, R: float = 0, G: float = 0, B: float = 0, A: float = 1) -> None:
+        self.R = R
+        self.G = G
+        self.B = B
+        self.A = A
+
+    @classmethod
+    def from_seq(cls, values):
+        return cls(*values)
+
+    def jsonable(self):
+        return [self.R, self.G, self.B, self.A]
 
 
 class DotnetInt3:
@@ -203,6 +235,61 @@ class ComplexEncoder(json.JSONEncoder):
             return json.JSONEncoder.default(self, obj)
 
 
+class ItemModel(str, Enum):
+    Prefab = CUSTOM_IMPORTER_ITEM_TYPE_PREFAB
+    MeshModeler = CUSTOM_IMPORTER_ITEM_TYPE_MESH_MODELER
+    
+class OptimizationOptions(IntFlag):
+    None_ = 0
+    PreferNadeoImporterStructure = 1 << 0
+    AllowMerging = 1 << 1
+    ProhibitInstanceSharing = 1 << 2
+
+class ConvertFbxToGbxPayload:
+    _TARGET_TO_INT = {
+        ItemModel.Prefab: 0,
+        ItemModel.MeshModeler: 1,
+    }
+    
+    def __init__(
+        self,
+        FbxPath: str,
+        MaterialLibraryPath: str,
+        ItemOutputPath: str,
+        IconPath: str,
+        Target: ItemModel, 
+        Optimization: OptimizationOptions
+    ):
+        self.FbxPath = FbxPath
+        self.MaterialLibraryPath = MaterialLibraryPath
+        self.ItemOutputPath = ItemOutputPath
+        self.IconPath = IconPath
+        self.Target = Target
+        self.Optimization = Optimization
+
+    def jsonable(self):
+        d = dict(self.__dict__)
+        d["Target"] = self._TARGET_TO_INT[ItemModel(d["Target"])]
+        d["Optimization"] = int(d["Optimization"])  # works if it's an IntEnum or plain int
+        return d
+
+
+
+class ConvertAssetPayload:
+    # must match the AssetType enum order in ConvertAsset.cs
+    _ASSET_TYPE_TO_INT = {"BITMAP": 0}
+
+    def __init__(self, AssetType: str, AssetPath: str, BitmapPayload: dict | None = None):
+        self.AssetType = AssetType
+        self.AssetPath = AssetPath
+        self.BitmapPayload = BitmapPayload
+
+    def jsonable(self):
+        d = dict(self.__dict__)
+        d["AssetType"] = self._ASSET_TYPE_TO_INT[d["AssetType"]]
+        return d
+
+
 # Dotnet commands
 def run_place_objects_on_map(
     map_path: str,
@@ -283,26 +370,158 @@ def run_place_mediatracker_clips_on_map(
                 pass
         return res
 
+def _ensure_output_dir(item_output_path: str) -> None:
+    # TM_GenericMapping FileUtils.ResolveRealPath throws DirectoryNotFoundException
+    # for a not yet existing output folder (first export into a new folder)
+    if not item_output_path:
+        return
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(item_output_path)), exist_ok=True)
+    except OSError:
+        pass
+
+def run_convert_fbx_to_gbx(
+    fbx_path: str,
+    material_library_path: str,
+    item_output_path: str,
+    icon_path: str,
+    target: ItemModel,
+    optimization: OptimizationOptions,
+)-> DotnetExecResult:
+    _ensure_output_dir(item_output_path)
+    payload = ConvertFbxToGbxPayload(
+        fbx_path,
+        material_library_path,
+        item_output_path,
+        icon_path,
+        target,
+        optimization
+    )
+    res = _run_dotnet(CONVERT_FBX_TO_GBX, json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False))
+    return res
+
+def run_plan_fbx_to_gbx(
+    fbx_path: str,
+    material_library_path: str,
+    item_output_path: str,
+    icon_path: str,
+    target: ItemModel,
+    optimization: OptimizationOptions,
+) -> DotnetExecResult:
+    _ensure_output_dir(item_output_path)
+    payload = ConvertFbxToGbxPayload(
+        fbx_path,
+        material_library_path,
+        item_output_path,
+        icon_path,
+        target,
+        optimization
+    )
+    res = _run_dotnet(PLAN_FBX_TO_GBX, json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False))
+    return res
+
+def run_convert_asset(
+    asset_type: str,
+    asset_path: str,
+    bitmap_payload: dict | None = None,
+) -> DotnetExecResult:
+    payload = ConvertAssetPayload(asset_type, asset_path, bitmap_payload)
+    return _run_dotnet(CONVERT_ASSET, json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False))
+
+def run_convert_fx_to_json(gbx_path: str, output_path: str) -> DotnetExecResult:
+    """particle GBX (*.ParticleModel.Gbx / *.FxSys.Gbx) -> "tm-fx/1" json for the FX editor"""
+    payload = {"GbxPath": gbx_path, "OutputPath": output_path}
+    return _run_dotnet(CONVERT_FX_TO_JSON, json.dumps(payload, ensure_ascii=False))
+
+def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str) -> DotnetExecResult:
+    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines"""
+    payload = {
+        "GbxPath": gbx_path,
+        "MaterialLibraryPath": material_library_path,
+        "GlbOutputPath": glb_output_path,
+        "ConfigOutputPath": config_output_path,
+    }
+    return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
+
+def run_sync_map(payload: dict) -> DotnetExecResult:
+    """mirror placements into a map (map export), payload = blendermania-dotnet SyncMapPayload; stdout = json report"""
+    return _run_dotnet_with_payload_file(SYNC_MAP, payload)
+
+def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "") -> DotnetExecResult:
+    """map content as json on stdout (items, manifest, embedded files, clips; blocks on request).
+    extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)"""
+    from .Folders import map_manifests_dir
+    manifests = map_manifests_dir()
+    from .Functions import get_game_doc_path_items
+    payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to,
+               "ItemsDir": get_game_doc_path_items() or "",     # embedded items the user has are not extracted
+               "ManifestDir": str(manifests) if manifests else ""}
+    if not blocks:
+        return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="blendermania-map-", suffix=".json")   # thousands of blocks: via a file
+    os.close(fd)
+    try:
+        payload["OutputPath"] = out
+        res = _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
+        if res.success:
+            with open(out, encoding="utf-8") as f:
+                res.stdout = f.read()
+        return res
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+
+def run_read_item_info(entries: list[dict]) -> DotnetExecResult:
+    """entries: {"Path": Item.Gbx, "IconPath": .webp or ""} -> json {"Items": [...]} on stdout (bbox, waypoint, icon)"""
+    return _run_dotnet_with_payload_file(READ_ITEM_INFO, {"Items": entries})
+
+def run_convert_part(fbx_path: str, material_library_path: str, output_directory: str, part_name: str) -> DotnetExecResult:
+    """shared part fbx (+ config json next to it) -> part files in output_directory; stdout: json [{"Path", "Class"}]"""
+    payload = {"FbxPath": fbx_path, "MaterialLibraryPath": material_library_path,
+               "OutputDirectory": output_directory, "PartName": part_name}
+    return _run_dotnet(CONVERT_PART, json.dumps(payload, ensure_ascii=False))
+
+def _run_dotnet_with_payload_file(command: str, payload: dict) -> DotnetExecResult:
+    """big payloads (thousands of placements) exceed the command line length: pass a temp file"""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="blendermania-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        return _run_dotnet(command, path)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 def _run_dotnet(command: str, payload: str) -> DotnetExecResult:
     dotnet_exe = get_blendermania_dotnet_path()
 
-    process = subprocess.Popen(args=[
-        dotnet_exe,
-        command,
-        payload.strip('"'),
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    
+    try:
+        process = subprocess.Popen(args=[
+            dotnet_exe,
+            command,
+            payload.strip('"'),
+        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:   # exe missing / blocked by antivirus / payload too long for the command line
+        msg = f"Could not start {dotnet_exe}: {err}\nReinstall the addon or the Blendermania dotnet tool (Settings)."
+        return DotnetExecResult(message=msg, success=False, stdout="", stderr=msg)
+
     out, err = process.communicate()
-    
-    out_msg = out.decode("utf-8").strip()
-    err_msg = err.decode("utf-8").strip()
+
+    # console output is not always utf-8 (localized Windows/.NET error texts)
+    out_msg = out.decode("utf-8", errors="replace").strip()
+    err_msg = err.decode("utf-8", errors="replace").strip()
 
     messages = out_msg + ("\n" + err_msg if len(err_msg) > 0 else "")
 
     if process.returncode == DOTNET_RETURN_CODE_SUCCESS:
-        return DotnetExecResult(message=messages, success=True)
+        return DotnetExecResult(message=messages, success=True, stdout=out_msg, stderr=err_msg)
     
     messages = DOTNET_RETURN_CODES.get(process.returncode, "Unknown Error") + "\n" + messages
 
-    return DotnetExecResult(message=messages, success=False)
+    return DotnetExecResult(message=messages, success=False, stdout=out_msg, stderr=err_msg)

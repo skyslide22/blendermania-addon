@@ -1,0 +1,64 @@
+{
+  "SizeGroup": "16x16",
+  "CompatibleGroupsIds": [
+    "Road",
+    "RoadDirt",
+    "RoadIce",
+    "RoadOpen",
+    "RoadWater"
+  ],
+  "AlwaysUp": true,
+  "AlignToInterior": false,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "U",
+      "FillAlign": "Begin",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "U",
+      "FillAlign": "End",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
+      "NormedPos": 0.5,
+      "FillOffsetV": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 1,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "End",
+      "NormedPos": 0.5,
+      "FillOffsetV": 1.0,
+      "OnlyOnGroups": [],
+      "Altitude": 0.0
+    }
+  ],
+  "GroupCurPatchLayouts": []
+}

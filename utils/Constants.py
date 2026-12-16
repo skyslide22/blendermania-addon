@@ -2,6 +2,7 @@ import os
 import json
 
 from .. import bl_info
+from .WikiPages import WIKI_URL, WIKI_TOPICS
 
 MIN_BLENDER_VERSION = bl_info["blender"]
 
@@ -10,6 +11,16 @@ DOTNET_COMMANDS = (
     CONVERT_ITEM_TO_OBJ              := "convert-item-to-obj",
     GET_MEDIATRACKER_CLIPS           := "get-mediatracker-clips",
     PLACE_MEDIATRACKER_CLIPS_ON_MAP  := "place-mediatracker-clips-on-map",
+    CONVERT_FBX_TO_GBX               := "convert-fbx-to-gbx",
+    PLAN_FBX_TO_GBX                  := "plan-fbx-to-gbx",
+    CONVERT_ASSET                    := "convert-asset",
+    CONVERT_FX_TO_JSON               := "convert-fx-to-json",
+    CONVERT_GBX_TO_GLTF              := "convert-gbx-to-gltf",
+    SYNC_MAP                         := "sync-map",
+    READ_MAP                         := "read-map",
+    READ_ITEM_INFO                   := "read-item-info",
+    CONVERT_PART                     := "convert-part",
+
 )
 
 
@@ -32,6 +43,7 @@ MAT_PROPS_AS_JSON = "MAT_PROPS_AS_JSON"
 
 
 # Panel related
+UI_FOLDOUT_INDENT = 1.0
 UI_SPACER_FACTOR = 1.0
 ICON_CHECKED            = "CHECKMARK"
 ICON_UNCHECKED          = "CHECKBOX_DEHLT"
@@ -138,6 +150,19 @@ ICON_OVERWRITE          = "CURRENT_FILE"
 ICON_FILE               = "FILE_BLANK"
 ICON_FILE_NEW           = "FILE_NEW"
 ICON_IMAGE_DATA         = "IMAGE_DATA"
+ICON_ARRAY_ENTRY        = "MOD_ARRAY"
+ICON_CONSTRAINT         = "CONSTRAINT"
+ICON_ORIENTATION_LOCAL  = "ORIENTATION_LOCAL"
+ICON_CON_CHILDOF        = "CON_CHILDOF"
+ICON_FORCE              = "FORCE_FORCE"
+ICON_CURVE_PATH          = "CURVE_PATH"
+ICON_SNAP_NORMAL        = "SNAP_NORMAL"
+ICON_LIGHT                = "LIGHT"
+ICON_SHADOW               = "GHOST_ENABLED"
+ICON_INVERTED             = "IMAGE_ALPHA"
+ICON_SPECULAR            = "NODE_MATERIAL"
+ICON_SOUND_FX            = "PLAY_SOUND"
+
 
 
 ICON_COLOR_RED          = "COLLECTION_COLOR_01"
@@ -148,7 +173,7 @@ ICON_COLOR_BLUE         = "COLLECTION_COLOR_05"
 ICON_COLOR_VIOLET       = "COLLECTION_COLOR_06"
 ICON_COLOR_PINK         = "COLLECTION_COLOR_07"
 ICON_COLOR_BROWN        = "COLLECTION_COLOR_08"
-ICON_COLOR_GRAY         = "COLLECTION_COLOR_09"
+ICON_COLOR_GRAY         = "COLORSET_13_VEC"
 ICON_COLOR_BLACK        = "COLORSET_16_VEC"
 ICON_COLOR_WHITE        = "SNAP_FACE"
 
@@ -162,7 +187,7 @@ MAP_VOLUME_NODES_CUBE_NODE_NAME = "Volume Cube"
 MAP_VOLUME_NODES_SETPOSITION_NODE_NAME = "Set Cube Position"
 
 MAX_EMBED_SIZE_MANIAPLANET = 1024 # kB
-MAX_EMBED_SIZE_TRACKMANIA2020 = 4096 # kB
+MAX_EMBED_SIZE_TRACKMANIA2020 = 7 * 1024 # kB: known limit of TM2020 servers (7 MB); no limit known for maps played offline
 
 # used for visibility/selection
 ALL_OBJECTS             = "__ALL__"
@@ -174,6 +199,9 @@ CHAR_HORIZONTAL = "↔"
 CHAR_BOTTOM_RIGHT = "↘"
 CHAR_BOTTOM_LEFT  = "↙"
 CHAR_TOP          = "↑"
+
+CHAR_RIGHT = "→"
+CHAR_LEFT  = "←"
 
 MSG_ERROR_ABSOLUTE_PATH_ONLY            = "Absolute path only!"
 MSG_ERROR_NADEO_INI_FILE_NOT_SELECTED   = "Select the Nadeo.ini file first!"
@@ -187,20 +215,32 @@ PATH_PROGRAM_DATA          = os.environ.get("ALLUSERSPROFILE").replace("\\", "/"
 PATH_PROGRAM_FILES         = os.environ.get("PROGRAMFILES").replace("\\", "/")      + "/"
 PATH_PROGRAM_FILES_X86     = os.environ.get("PROGRAMFILES(X86)").replace("\\", "/") + "/"
 PATH_CONVERT_REPORT        = PATH_HOME + "convert_report.html"
-PATH_DEFAULT_SETTINGS_JSON = PATH_HOME + "blender_addon_for_tm2020_maniaplanet_settings.json"
+PATH_SETTINGS_FOLDER       = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Blendermania").replace("\\", "/") + "/"
+PATH_DEFAULT_SETTINGS_JSON = PATH_SETTINGS_FOLDER + "settings.json"
+_PATH_LEGACY_SETTINGS_JSON = PATH_HOME + "blender_addon_for_tm2020_maniaplanet_settings.json"
+
+# one-time migration of the old settings file in the home folder
+os.makedirs(PATH_SETTINGS_FOLDER, exist_ok=True)
+if not os.path.isfile(PATH_DEFAULT_SETTINGS_JSON) and os.path.isfile(_PATH_LEGACY_SETTINGS_JSON):
+    import shutil
+    shutil.copy2(_PATH_LEGACY_SETTINGS_JSON, PATH_DEFAULT_SETTINGS_JSON)
 
 
 # Links
 URL_BLENDER_DOWNLOAD = "https://www.blender.org/download/"
-URL_DOCUMENTATION    = "https://github.com/skyslide22/blendermania-addon/wiki/01.-Install-&-Configuration"
+URL_DOCUMENTATION    = f"{WIKI_URL}/Home"  # workflow-specific pages: utils/Wiki.wiki_url(topic)
 URL_BUG_REPORT       = "https://github.com/skyslide22/blendermania-addon"
 URL_DISCORD          = "https://discord.gg/s3WgRBCbG5"
 URL_GITHUB           = "https://github.com/skyslide22/blendermania-addon"
 URL_CHANGELOG        = "https://github.com/skyslide22/blendermania-addon/releases"
-URL_RELEASES         = "https://api.github.com/repos/skyslide22/blendermania-addon/releases/latest"
+# full and pre-releases, newest first (releases/latest skips pre-releases: older addon versions only read that one,
+# so they are never offered a beta)
+URL_RELEASES         = "https://api.github.com/repos/skyslide22/blendermania-addon/releases?per_page=100"
 URL_REGEX            = "https://regex101.com/"
+# maps with custom items/textures need them embedded (the editor embeds only the item gbx, not the files it uses)
+URL_EMBED_ITEMS      = "https://github.com/AchimBunke/EmbedItems/releases"
 
-URL_WORKAROUND_PHYSICID = "https://github.com/skyslide22/blendermania-addon/wiki/06.-Converting-Troubleshooting#physicid-workaround-for-customxxx-materials"
+URL_WORKAROUND_PHYSICID = f"{WIKI_URL}/{WIKI_TOPICS['troubleshooting']['classic']}#physicid-workaround-for-custommodxxx-materials"
 
 # dotnet addon name and version
 BLENDERMANIA_DOTNET = "Blendermania_Dotnet_v1.0.0"
@@ -216,6 +256,76 @@ WEBSPACE_TEXTURES_TM_STADIUM = GITHUB_ASSETS_BASE_URL + "Textures_TrackMania2020
 WEBSPACE_ASSETS_TM_STADIUM   = GITHUB_ASSETS_BASE_URL + "Assets_Library_TrackMania2020-v2.0.0/Assets_Library_TrackMania2020.zip"
 WEBSPACE_ASSETS_MP           = GITHUB_ASSETS_BASE_URL + "Assets_Library_Maniaplanet/Assets_Library_Maniaplanet.zip"
 WEBSPACE_DOTNET_EXECUTABLE   = GITHUB_ASSETS_BASE_URL + BLENDERMANIA_DOTNET+"/"+BLENDERMANIA_DOTNET+".zip"
+
+# Which material source the UI promotes (TM2020):
+#   True  -> the Material Assets Library (BigthirstyTM) is shown first and marked as required
+#   False -> the original addon textures + asset library (WEBSPACE_* above) are shown first, the Material Assets
+#            Library stays available but is marked optional/beta and moved below
+# UI only: an installed Material Assets Library is still used (shaders, texture fallback, MaterialLib.txt).
+PROMOTE_MATERIAL_ASSETS_LIBRARY     = False
+
+# Show "Build from game files" (pak extract -> internal game assets, Package for Release) in the TM Asset tab.
+# Maintainer-only (building a TM2020 Internal Game Assets release), users install the finished release instead.
+SHOW_INTERNAL_ASSETS_BUILD           = False
+
+# TM2020 Material Assets Library (community library by BigthirstyTM, V2 material workflow)
+# offline zip copies (official Install-Library.ps1 or older addon versions) are still used where installed, no download
+MATERIAL_ASSETS_LIB_REPOSITORY      = "BigthirstyTM/TM2020-Material-Assets-Library"
+MATERIAL_ASSETS_LIB_URL             = "https://github.com/" + MATERIAL_ASSETS_LIB_REPOSITORY
+MATERIAL_ASSETS_LIB_NAME            = "TM2020 Material Assets Library"  # asset library name, same as the official installer
+MATERIAL_ASSETS_LIB_BLEND           = "Trackmania2020_assets.blend"
+# Blender 5.3+: the library is a remote asset library extension (materials are downloaded on demand by Blender);
+# MaterialLib.txt for the export is a separate download. Older Blender: an existing offline copy.
+MATERIAL_ONLINE_LIB_MIN_BLENDER     = (5, 3, 0)
+MATERIAL_ONLINE_LIB_SITE            = "https://bigthirstytm.github.io/TM2020-Material-Assets-Library/"
+MATERIAL_ONLINE_LIB_REPO_URL        = MATERIAL_ONLINE_LIB_SITE + "extensions/index.json"
+MATERIAL_ONLINE_LIB_PKG_ID          = "trackmania_2020_materials_library"
+MATERIAL_ONLINE_LIB_NAME            = "Trackmania 2020 - Materials Library"
+MATERIAL_ONLINE_LIB_MATERIALLIB_URL = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib.txt"
+MATERIAL_ONLINE_LIB_MATERIALLIB_SHA = MATERIAL_ONLINE_LIB_SITE + "downloads/MaterialLib-SHA256.txt"
+# optional BigthirstyTM add-on extensions (Blender 5.3+), each in its own extension repository; never auto installed
+BIGTHIRSTY_EXTRAS = (
+    {"key": "studio_lights", "name": "Studio Lights", "repo_name": "TM2020 Studio Lights",
+     "repo_url": MATERIAL_ONLINE_LIB_SITE + "studio-lights/index.json", "pkg_id": "trackmania_2020_studio_lights",
+     "site": MATERIAL_ONLINE_LIB_SITE + "studio-lights/", "size": "~380 MB download, ~670 MB installed",
+     "lines": ("20 Trackmania HDRIs for the viewport",
+               "Material Preview: TM2020_ lights"), "icon": "LIGHT_SUN"},
+    {"key": "materials_toolbox", "name": "Materials Toolbox", "repo_name": "TM2020 Materials Toolbox",
+     "repo_url": MATERIAL_ONLINE_LIB_SITE + "materials-toolbox/index.json", "pkg_id": "materials_toolbox",
+     "site": MATERIAL_ONLINE_LIB_SITE + "materials-toolbox/", "size": "~30 MB download",
+     "lines": ("Foliage preview on terrain materials",
+               "Animations on the preview clock"), "icon": "OUTLINER_OB_FORCE_FIELD"},
+)
+
+# Internal game asset library releases (game bitmaps/images/texture sets, see utils/InternalGameAssets.py).
+# TODO: put the GitHub repository ("owner/name") that hosts the releases here. Release tag: "internal-game-assets-v<version>",
+# assets: release.json + the zip part(s) made by "Package for Release" (TM Asset tab > Internal Game Assets).
+INTERNAL_ASSETS_RELEASE_REPOSITORY   = "AchimBunke/TM_DefaultAssets"
+INTERNAL_ASSETS_RELEASE_TAG_PREFIX   = "internal-game-assets-v"
+INTERNAL_ASSETS_RELEASES_API         = "https://api.github.com/repos/" + INTERNAL_ASSETS_RELEASE_REPOSITORY + "/releases"
+INTERNAL_ASSETS_DOWNLOAD_BASE        = "https://github.com/" + INTERNAL_ASSETS_RELEASE_REPOSITORY + "/releases/download/"
+
+# Game materials with the native "TargetColor" parameter: the converter writes ItemConfig colors as TargetColor,
+# so only these can be colored. Source: tm_native_parameters of the TM2020 Material Assets Library (16 of 847),
+# matched by full link (DLibrary\DLinkFull) so aliases in other MaterialLib collections are covered as well.
+LINKED_MATERIALS_WITH_TARGET_COLOR_LINKFULL = {
+    "stadium\\media\\material_blockcustom\\custombricks",
+    "stadium\\media\\material_blockcustom\\customconcrete",
+    "stadium\\media\\material_blockcustom\\customdirt",
+    "stadium\\media\\material_blockcustom\\customglass",
+    "stadium\\media\\material_blockcustom\\customgrass",
+    "stadium\\media\\material_blockcustom\\customice",
+    "stadium\\media\\material_blockcustom\\custommetal",
+    "stadium\\media\\material_blockcustom\\custommetalpainted",
+    "stadium\\media\\material_blockcustom\\customplastic",
+    "stadium\\media\\material_blockcustom\\customplasticshiny",
+    "stadium\\media\\material_blockcustom\\customrock",
+    "stadium\\media\\material_blockcustom\\customroughwood",
+    "stadium\\media\\material_blockcustom\\customsand",
+    "stadium\\media\\material_blockcustom\\customsnow",
+    "stadium\\media\\modifier\\platformdirt\\decograss",
+    "stadium\\media\\modifier\\platformice\\decograss",
+}
 
 
 # Used for collections in the outliner to define the waypoint type
@@ -254,6 +364,21 @@ WAYPOINTS[WAYPOINT_NAME_CHECKPOINT]  = COLLECTION_COLOR_TAG_BLUE
 WAYPOINTS[WAYPOINT_NAME_STARTFINISH] = COLLECTION_COLOR_TAG_YELLOW 
 WAYPOINTS[WAYPOINT_NAME_FINISH]      = COLLECTION_COLOR_TAG_RED 
 
+WAYPOINT_ORDER = (WAYPOINT_NAME_NONE, *WAYPOINT_VALID_NAMES)
+
+# identifiers of the collection types, everything else about them (label, infix, color, rules) lives in utils/CollectionTypes.py
+COLLECTION_TYPE_DEFAULT = "Default"
+COLLECTION_GROUP_VALID_NAMES = (
+    COLLECTION_GROUP_MOVING := "MovingGroup",
+    COLLECTION_GROUP_CONTAINER := "Container",
+    COLLECTION_GROUP_ATTACHMENTS := "Attachments",
+    COLLECTION_GROUP_ATTACHMENT := "Attachment",
+    COLLECTION_GROUP_VARIANT := "Variant",
+    COLLECTION_GROUP_TREE_MODEL := "TreeModel",
+    COLLECTION_GROUP_MAP := "Map",
+)
+
+
 
 # For waypoint import and live manipulation
 SPECIAL_NAME_PREFIXES = (
@@ -266,12 +391,25 @@ SPECIAL_NAME_PREFIXES = (
     SPECIAL_NAME_PREFIX_ICON_ONLY     := "_icon_only_",
     SPECIAL_NAME_PREFIX_NOTVISIBLE    := "_notvisible_",
     SPECIAL_NAME_PREFIX_NOTCOLLIDABLE := "_notcollidable_",
-    SPECIAL_NAME_PREFIX_MTTRIGGER     := "_mttrigger_"
+    SPECIAL_NAME_PREFIX_MTTRIGGER     := "_mttrigger_",
+
 )
 
 SPECIAL_NAME_INFIXES = (
-    SPECIAL_NAME_INFIX_ORIGIN         := "_origin_",
-    SPECIAL_NAME_INFIX_PIVOT         := "_pivot_"
+    SPECIAL_NAME_INFIX_ORIGIN           := "_origin_",
+    SPECIAL_NAME_INFIX_PIVOT            := "_pivot_",
+    SPECIAL_NAME_INFIX_MAGNET           := "_magnet_",
+    
+    SPECIAL_NAME_INFIX_NOMERGE           := "_noMerge_",
+    SPECIAL_NAME_INFIX_PARTICLEFX        := "_particleFX_",
+
+    SPECIAL_NAME_INFIX_TRIGGERWAYPOINT  := "_triggerWaypoint_",
+    SPECIAL_NAME_INFIX_TRIGGEREFFECT   := "_triggerEffect_",
+    SPECIAL_NAME_INFIX_NOTVISIBLE       := "_notvisible_",
+    SPECIAL_NAME_INFIX_NOTCOLLIDABLE    := "_notcollidable_",
+
+    SPECIAL_NAME_INFIX_MOVINGGROUP    := "_movingGroup_",
+    SPECIAL_NAME_INFIX_CONTAINER      := "_container_",
 )
 
 SPECIAL_NAME_SUFFIXES = (
@@ -305,7 +443,7 @@ GAMETYPE_NAMES = (
 
 
 # Not all physic ids are listed in the NadeoimporterMaterialLib.txt [Maniaplanet && TM2020]
-MISSING_PHYSIC_IDS_IN_NADEOLIB = ["TechSuperMagnetic", "TechMagnetic", "TechMagneticAccel", "Offzone"]
+MISSING_PHYSIC_IDS_IN_NADEOLIB = ["TechSuperMagnetic", "TechMagnetic", "TechMagneticAccel", "OffZone"]
 
 
 # For better and faster selection in the dropdown menu
@@ -350,7 +488,8 @@ PHYSIC_IDS_TM2020 = [
     "RoadIce",
     "RoadSynthetic",
     "Green",
-    "Plastic"
+    "Plastic",
+    "Tarmac"
 ]
 
 
@@ -426,7 +565,7 @@ PANEL_CLASS_COMMON_DEFAULT_PROPS = {
     "bl_space_type":     "VIEW_3D",
     "bl_region_type":    "UI",
     #"bl_context":        "objectmode",
-    "bl_options":        {"DEFAULT_CLOSED"}
+    "bl_options":        {"DEFAULT_CLOSED"},
 }
 
 # Map export
@@ -440,6 +579,15 @@ MAP_OBJECT_TYPES_PROP = (
     (MAP_OBJECT_ITEM, "Item", ""),
 )
 
+EXPORTABLE_OBJECT_TYPES = {
+    EXPORTABLE_OBJECT_MESH := "MESH",
+    EXPORTABLE_OBJECT_LIGHT := "LIGHT"
+}
+
+LIGHT_TYPES = {
+    LIGHT_TYPE_POINT := "POINT",
+    LIGHT_TYPE_SPOT  := "SPOT",
+}
 
 # Custom properties of the materials for iterating & checking
 MATERIAL_CUSTOM_PROPERTIES = [
@@ -489,6 +637,10 @@ SETTINGS_JSON_KEYS = (
     SETTINGS_BLENDER_GRID_SIZE        := "blender_grid_size",
     SETTINGS_BLENDER_GRID_DIVISION    := "blender_grid_division",
     SETTINGS_ITEM_XML_TEMPLATES       := "itemxml_templates",
+    SETTINGS_ITEM_PLACEMENT_TEMPLATES       := "itemplacement_templates",
+    SETTINGS_MATERIALLIB                := "materiallib_path",
+    SETTINGS_PAK_EXTRACT                := "pak_extract_path",
+
     SETTINGS_NEW_BLEND_PREFERRED_GAME := "new_blend_game",
 )
 
@@ -508,6 +660,7 @@ from .Functions import (
     get_addon_assets_path,
     get_addon_path,
     is_file_existing,
+    get_default_material_lib_path
 
 )
 
@@ -520,6 +673,11 @@ ADDON_ITEM_FILEPATH_CAR_MANIAPLANET_LAGOON     = get_addon_assets_path() + "/ite
 ADDON_ITEM_FILEPATH_CAR_MANIAPLANET_CANYON     = get_addon_assets_path() + "/item_cars/CAR_Maniaplanet_CanyonCar_Lowpoly.fbx"
 ADDON_ITEM_FILEPATH_CAR_MANIAPLANET_VALLEY     = get_addon_assets_path() + "/item_cars/CAR_Maniaplanet_ValleyCar_Lowpoly.fbx"
 
+ADDON_ITEM_FILEPATH_SPECTATOR                  = get_addon_assets_path() + "/item_placeholders/Spectator.fbx"
+ADDON_ITEM_FILEPATH_LAMP                       = get_addon_assets_path() + "/item_placeholders/Lamp.fbx"
+
+
+DEFAULT_MATERIAL_LIB_FILEPATH_TM2020 = get_default_material_lib_path()
 
 # check if blender is opened by a dev (from vscode..?)
 BLENDER_INSTANCE_IS_DEV = os.path.exists(get_addon_path() + ".git")
@@ -561,3 +719,45 @@ DANGEROUS_MANUAL_MANIPULATION_TYPES = (
 
 
 
+CUSTOM_IMPORTER_ITEM_TYPES = (
+    CUSTOM_IMPORTER_ITEM_TYPE_PREFAB := "Prefab",
+    CUSTOM_IMPORTER_ITEM_TYPE_MESH_MODELER := "MeshModeler",
+)
+
+
+PLACEMENT_KNOWN_PATCH_GROUPS = [
+    "Border",
+    "BorderDecoWall",
+    "BorderInGround",
+    "BorderMultiSize",
+    "BorderOpen",
+    "BorderOpenCurve1",
+    "BorderPlatform",
+    "BorderPlatformWater",
+    "BorderRallyRoadDirt",
+    "BorderTrackWall",
+    "BorderWaterSmall",
+    "Road",
+    "RoadBump",
+    "RoadDirt",
+    "RoadDirtTilt",
+    "RoadDirtWarp",
+    "RoadIce",
+    "RoadIceTilt",
+    "RoadIceWarp",
+    "RoadNarrowCenter",
+    "RoadNarrowLeft",
+    "RoadNarrowRight",
+    "RoadOpen",
+    "RoadOpenTilt",
+    "RoadOpenWarp",
+    "RoadSlopeHard",
+    "RoadSlopeSoft",
+    "RoadTilt",
+    "RoadWarp",
+    "RoadWater",
+    "StructureSupport",
+]
+
+MAX_TEXTURE_ANIMS = 12
+MAX_ANIMS = 4

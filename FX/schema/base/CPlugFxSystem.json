@@ -1,0 +1,1805 @@
+{
+ "schema_format": 1,
+ "class": "CPlugFxSystem",
+ "kind": "node",
+ "id": "0x0915C000",
+ "game": "TM2020",
+ "source": "Engines/Plug/CPlugFxSystem.chunkl",
+ "chunks": [
+  {
+   "id": "0x0915C000",
+   "offset": "0x000",
+   "version": 2,
+   "attrs": [],
+   "comment": "effect graph and variables",
+   "fields": [
+    {
+     "key": "NodeVersion",
+     "member": "NodeVersion",
+     "scope": "node",
+     "name": "NodeVersion",
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "default": 10,
+     "line": 5
+    },
+    {
+     "key": "Root",
+     "member": "Root",
+     "scope": "node",
+     "name": "Root",
+     "type": "struct",
+     "ref": "CPlugFxSystem.EffectNode",
+     "array": null,
+     "line": 6
+    },
+    {
+     "key": "InputClassId",
+     "member": "InputClassId",
+     "scope": "node",
+     "name": "InputClassId",
+     "type": "int",
+     "bits": 32,
+     "signed": false,
+     "array": null,
+     "line": 7
+    },
+    {
+     "key": "OutputClassId",
+     "member": "OutputClassId",
+     "scope": "node",
+     "name": "OutputClassId",
+     "type": "int",
+     "bits": 32,
+     "signed": false,
+     "array": null,
+     "line": 8
+    },
+    {
+     "key": "VariableVersion",
+     "member": "VariableVersion",
+     "scope": "node",
+     "name": "VariableVersion",
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "default": 55,
+     "line": 11
+    },
+    {
+     "key": "Variables",
+     "member": "Variables",
+     "scope": "node",
+     "name": "Variables",
+     "type": "struct",
+     "ref": "CPlugFxSystem.Variable",
+     "array": "list",
+     "line": 12
+    },
+    {
+     "key": "HasSource",
+     "member": "HasSource",
+     "scope": "node",
+     "name": "HasSource",
+     "type": "bool",
+     "array": null,
+     "line": 14
+    },
+    {
+     "key": "c000_U01",
+     "member": "U01",
+     "scope": "chunk",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "line": 15
+    },
+    {
+     "key": "c000_U02",
+     "member": "U02",
+     "scope": "chunk",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "key",
+      "HasSource"
+     ],
+     "line": 17
+    }
+   ]
+  }
+ ],
+ "archives": {
+  "EffectNode": {
+   "version": null,
+   "caller_version": 10,
+   "fields": [
+    {
+     "key": "Type",
+     "member": "Type",
+     "scope": "archive",
+     "name": "Type",
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "default": -1,
+     "line": 20
+    },
+    {
+     "key": "Name",
+     "member": "Name",
+     "scope": "archive",
+     "name": "Name",
+     "type": "string",
+     "sub": "id",
+     "array": null,
+     "when": [
+      "bin",
+      ">=",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       0
+      ]
+     ],
+     "line": 22
+    },
+    {
+     "key": "Children",
+     "member": "Children",
+     "scope": "archive",
+     "name": "Children",
+     "type": "struct",
+     "ref": "CPlugFxSystem.EffectNode",
+     "array": "list",
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ]
+     ],
+     "line": 24
+    },
+    {
+     "key": "Condition",
+     "member": "Condition",
+     "scope": "archive",
+     "name": "Condition",
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        1
+       ]
+      ]
+     ],
+     "line": 26
+    },
+    {
+     "key": "Child",
+     "member": "Child",
+     "scope": "archive",
+     "name": "Child",
+     "type": "struct",
+     "ref": "CPlugFxSystem.EffectNode",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        1
+       ]
+      ]
+     ],
+     "line": 27
+    },
+    {
+     "key": "SubSystem",
+     "member": "SubSystem",
+     "scope": "archive",
+     "name": "SubSystem",
+     "type": "node",
+     "ref": "CPlugFxSystem",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        2
+       ]
+      ]
+     ],
+     "line": 29
+    },
+    {
+     "key": "VariableName",
+     "member": "VariableName",
+     "scope": "archive",
+     "name": "VariableName",
+     "type": "string",
+     "sub": "id",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        3
+       ]
+      ]
+     ],
+     "line": 31
+    },
+    {
+     "key": "U01",
+     "member": "U01",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        3
+       ]
+      ]
+     ],
+     "line": 32
+    },
+    {
+     "key": "Expression",
+     "member": "Expression",
+     "scope": "archive",
+     "name": "Expression",
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        3
+       ]
+      ]
+     ],
+     "line": 33
+    },
+    {
+     "key": "Emitter",
+     "member": "Emitter",
+     "scope": "archive",
+     "name": "Emitter",
+     "type": "node",
+     "ref": "CPlugParticleEmitterModel",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 35
+    },
+    {
+     "key": "Target",
+     "member": "Target",
+     "scope": "archive",
+     "name": "Target",
+     "type": "string",
+     "sub": "id",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 36
+    },
+    {
+     "key": "U02",
+     "member": "U02",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 37
+    },
+    {
+     "key": "U03",
+     "member": "U03",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 38
+    },
+    {
+     "key": "U04",
+     "member": "U04",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 40
+    },
+    {
+     "key": "U05",
+     "member": "U05",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 41
+    },
+    {
+     "key": "U06",
+     "member": "U06",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 42
+    },
+    {
+     "key": "U07",
+     "member": "U07",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 43
+    },
+    {
+     "key": "U08",
+     "member": "U08",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 45
+    },
+    {
+     "key": "U09",
+     "member": "U09",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 46
+    },
+    {
+     "key": "U10",
+     "member": "U10",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 48
+    },
+    {
+     "key": "U11",
+     "member": "U11",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 50
+    },
+    {
+     "key": "U12",
+     "member": "U12",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 52
+    },
+    {
+     "key": "U14",
+     "member": "U14",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 56
+    },
+    {
+     "key": "U15",
+     "member": "U15",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        4
+       ]
+      ]
+     ],
+     "line": 57
+    },
+    {
+     "key": "Sound",
+     "member": "Sound",
+     "scope": "archive",
+     "name": "Sound",
+     "type": "ref",
+     "ref": "CPlugSound",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 59
+    },
+    {
+     "key": "U16",
+     "member": "U16",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "sub": "id",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 60
+    },
+    {
+     "key": "U17",
+     "member": "U17",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 61
+    },
+    {
+     "key": "U19",
+     "member": "U19",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 64
+    },
+    {
+     "key": "U20",
+     "member": "U20",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 66
+    },
+    {
+     "key": "U21",
+     "member": "U21",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 67
+    },
+    {
+     "key": "U22",
+     "member": "U22",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 69
+    },
+    {
+     "key": "U24",
+     "member": "U24",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       ">=",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        0
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 72
+    },
+    {
+     "key": "U25",
+     "member": "U25",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       "&&",
+       [
+        "bin",
+        ">=",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         0
+        ]
+       ],
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         5
+        ]
+       ]
+      ],
+      [
+       "id",
+       "IsSoundSurface"
+      ]
+     ],
+     "when_unresolved": [
+      "(((Type >= 0) && (Type == 5)) && IsSoundSurface)"
+     ],
+     "line": 74
+    },
+    {
+     "key": "U26",
+     "member": "U26",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       "&&",
+       [
+        "bin",
+        ">=",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         0
+        ]
+       ],
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         5
+        ]
+       ]
+      ],
+      [
+       "id",
+       "IsSoundSurface"
+      ]
+     ],
+     "when_unresolved": [
+      "(((Type >= 0) && (Type == 5)) && IsSoundSurface)"
+     ],
+     "line": 75
+    },
+    {
+     "key": "U27",
+     "member": "U27",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       "&&",
+       [
+        "bin",
+        ">=",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         0
+        ]
+       ],
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         5
+        ]
+       ]
+      ],
+      [
+       "id",
+       "IsSoundSurface"
+      ]
+     ],
+     "when_unresolved": [
+      "(((Type >= 0) && (Type == 5)) && IsSoundSurface)"
+     ],
+     "line": 76
+    },
+    {
+     "key": "U28",
+     "member": "U28",
+     "scope": "archive",
+     "name": null,
+     "type": "string",
+     "array": null,
+     "when": [
+      "bin",
+      "&&",
+      [
+       "bin",
+       "&&",
+       [
+        "bin",
+        ">=",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         0
+        ]
+       ],
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         5
+        ]
+       ]
+      ],
+      [
+       "id",
+       "IsSoundSurface"
+      ]
+     ],
+     "when_unresolved": [
+      "(((Type >= 0) && (Type == 5)) && IsSoundSurface)"
+     ],
+     "line": 77
+    }
+   ]
+  },
+  "Variable": {
+   "version": null,
+   "caller_version": 55,
+   "fields": [
+    {
+     "key": "Name",
+     "member": "Name",
+     "scope": "archive",
+     "name": "Name",
+     "type": "string",
+     "sub": "id",
+     "array": null,
+     "line": 80
+    },
+    {
+     "key": "Type",
+     "member": "Type",
+     "scope": "archive",
+     "name": "Type",
+     "type": "int",
+     "bits": 8,
+     "signed": false,
+     "array": null,
+     "line": 81
+    },
+    {
+     "key": "U01",
+     "member": "U01",
+     "scope": "archive",
+     "name": null,
+     "type": "bool",
+     "array": null,
+     "when": [
+      "bin",
+      "==",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       0
+      ]
+     ],
+     "line": 87
+    },
+    {
+     "key": "U02",
+     "member": "U02",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "||",
+      [
+       "bin",
+       "||",
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         1
+        ]
+       ],
+       [
+        "bin",
+        "==",
+        [
+         "key",
+         "Type"
+        ],
+        [
+         "num",
+         2
+        ]
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        5
+       ]
+      ]
+     ],
+     "line": 89
+    },
+    {
+     "key": "U03",
+     "member": "U03",
+     "scope": "archive",
+     "name": null,
+     "type": "vec",
+     "kind": "int",
+     "size": 3,
+     "array": null,
+     "when": [
+      "bin",
+      "||",
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        3
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        10
+       ]
+      ]
+     ],
+     "line": 91
+    },
+    {
+     "key": "U04",
+     "member": "U04",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 8,
+     "signed": false,
+     "array": null,
+     "when": [
+      "bin",
+      "||",
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        6
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        8
+       ]
+      ]
+     ],
+     "line": 93
+    },
+    {
+     "key": "U05",
+     "member": "U05",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 16,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "||",
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        7
+       ]
+      ],
+      [
+       "bin",
+       "==",
+       [
+        "key",
+        "Type"
+       ],
+       [
+        "num",
+        9
+       ]
+      ]
+     ],
+     "line": 95
+    },
+    {
+     "key": "U06",
+     "member": "U06",
+     "scope": "archive",
+     "name": null,
+     "type": "vec",
+     "kind": "int",
+     "size": 2,
+     "array": null,
+     "when": [
+      "bin",
+      "==",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       11
+      ]
+     ],
+     "line": 97
+    },
+    {
+     "key": "U07",
+     "member": "U07",
+     "scope": "archive",
+     "name": null,
+     "type": "vec",
+     "kind": "int",
+     "size": 4,
+     "array": null,
+     "when": [
+      "bin",
+      "==",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       12
+      ]
+     ],
+     "line": 99
+    },
+    {
+     "key": "U08",
+     "member": "U08",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 8,
+     "signed": false,
+     "array": null,
+     "line": 101
+    },
+    {
+     "key": "U09",
+     "member": "U09",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "==",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       2
+      ]
+     ],
+     "line": 104
+    },
+    {
+     "key": "U10",
+     "member": "U10",
+     "scope": "archive",
+     "name": null,
+     "type": "int",
+     "bits": 32,
+     "signed": true,
+     "array": null,
+     "when": [
+      "bin",
+      "==",
+      [
+       "key",
+       "Type"
+      ],
+      [
+       "num",
+       2
+      ]
+     ],
+     "line": 105
+    }
+   ]
+  }
+ },
+ "enums": {},
+ "gbxnet_commit": "50d37854865457d3280b27e80b4ec13c2fd2f3ee"
+}

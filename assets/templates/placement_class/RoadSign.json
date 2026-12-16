@@ -1,0 +1,225 @@
+{
+  "SizeGroup": "0x0",
+  "CompatibleGroupsIds": [
+    "Border",
+    "BorderOpen",
+    "BorderWaterSmall",
+    "BorderPlatform",
+    "BorderOpenCurve1",
+    "StructureSupport",
+    "BorderPlatformWater",
+    "BorderDecoWall",
+    "BorderTrackWall",
+    "BorderRallyRoadDirt",
+    "BorderMultiSize"
+  ],
+  "AlwaysUp": true,
+  "AlignToInterior": true,
+  "AlignToWorldDir": false,
+  "WorldDir": "0 0 1",
+  "PatchLayouts": [
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "Border",
+        "StructureSupport",
+        "BorderPlatform",
+        "BorderWaterSmall",
+        "BorderPlatformWater",
+        "BorderDecoWall",
+        "BorderTrackWall",
+        "BorderMultiSize"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 16.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "Border",
+        "StructureSupport",
+        "BorderPlatform",
+        "BorderWaterSmall",
+        "BorderPlatformWater",
+        "BorderDecoWall",
+        "BorderTrackWall",
+        "BorderMultiSize"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "Border",
+        "StructureSupport",
+        "BorderPlatform",
+        "BorderWaterSmall",
+        "BorderPlatformWater",
+        "BorderDecoWall",
+        "BorderMultiSize"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "End",
+      "NormedPos": 0.5,
+      "OnlyOnGroups": [
+        "Border",
+        "StructureSupport",
+        "BorderPlatform",
+        "BorderWaterSmall",
+        "BorderPlatformWater",
+        "BorderDecoWall",
+        "BorderMultiSize"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.9,
+      "OnlyOnGroups": [
+        "BorderOpen"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 16.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.9,
+      "OnlyOnGroups": [
+        "BorderOpen"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
+      "NormedPos": 0.9,
+      "OnlyOnGroups": [
+        "BorderOpen"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "End",
+      "NormedPos": 0.9,
+      "OnlyOnGroups": [
+        "BorderOpen"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.915,
+      "OnlyOnGroups": [
+        "BorderWater"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 16.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.915,
+      "OnlyOnGroups": [
+        "BorderWater"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
+      "NormedPos": 0.915,
+      "OnlyOnGroups": [
+        "BorderWater"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "End",
+      "NormedPos": 0.915,
+      "OnlyOnGroups": [
+        "BorderWater"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 8.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.875,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 0,
+      "ItemSpacing": 16.0,
+      "FillDir": "V",
+      "FillAlign": "Center",
+      "NormedPos": 0.875,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "Begin",
+      "NormedPos": 0.875,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    },
+    {
+      "ItemCount": 3,
+      "ItemSpacing": 4.0,
+      "FillDir": "V",
+      "FillAlign": "End",
+      "NormedPos": 0.875,
+      "OnlyOnGroups": [
+        "BorderOpenCurve1"
+      ],
+      "Altitude": 0.0
+    }
+  ],
+  "GroupCurPatchLayouts": []
+}

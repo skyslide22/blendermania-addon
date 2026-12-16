@@ -1,3 +1,4 @@
+import os
 import re
 import bpy
 import json
@@ -31,6 +32,100 @@ def _assign_texture_to_node(texname, node) -> bool:
     else:
         node.mute = True
         return False
+
+def _is_library_material(mat) -> bool:
+    """True for materials created with the new (V2) materiallib material panel"""
+    return bool(getattr(mat, "isLibraryMaterial", False))
+
+def _get_environment(mat) -> str:
+    """V2 materials keep their materiallib collection in libraryEnvironment (not limited to the static legacy enum)"""
+    if _is_library_material(mat) and getattr(mat, "libraryEnvironment", ""):
+        return mat.libraryEnvironment
+    return mat.environment
+
+def _is_data_texture(texKey: str) -> bool:
+    """data maps (roughness/metallic, normal, masks) must not be color managed"""
+    return texKey.endswith(("_R", "_N", "_M", "HueMask"))
+
+def _get_private_non_color_image(texname: str) -> str:
+    """
+    V2 only: returns name of a private Non-Color copy of the given image.
+    A copy is used so the (shared) image of the legacy material system never gets changed.
+    """
+    imgs = bpy.data.images
+    privateName = "V2_" + texname
+
+    if privateName not in imgs:
+        if texname not in imgs:
+            return texname
+        # load from file like any other texture instead of image.copy(), so the DDS gets the same loader path
+        sourcePath = bpy.path.abspath(imgs[texname].filepath)
+        if is_file_existing(sourcePath):
+            privateImg = imgs.load(sourcePath)
+        else:
+            privateImg = imgs[texname].copy()
+        privateImg.name = privateName
+
+    imgs[privateName].colorspace_settings.name = "Non-Color"
+    return privateName
+
+def get_texture_roots() -> list:
+    """
+    Texture roots (trailing slash, <root>/<environment>/<file>), in lookup order:
+    1. addon game textures (Items/_BlenderAssets/Textures, "Install Textures")
+    2. Textures of the installed TM2020 Material Assets Library (same layout, ~99% of the files the addon shaders need)
+    """
+    roots = [get_game_doc_path_items_assets_textures()]
+    try:
+        from .MaterialAssetsLibrary import get_installed_library_path
+        library = get_installed_library_path()
+    except Exception:
+        library = None
+    if library is not None and (library / "Textures").is_dir():
+        roots.append((library / "Textures").as_posix() + "/")
+    return roots
+
+
+def find_texture_folder(environment: str, filenames: list) -> str:
+    """first <root>/<environment>/ containing one of the files, the addon texture folder if none does"""
+    roots = get_texture_roots()
+    for root in roots:
+        folder = root + environment + "/"
+        if any(is_file_existing(folder + name) for name in filenames):
+            return folder
+    return roots[0] + environment + "/"
+
+
+def _find_v2_texture_folder(environment: str, filenames: list, custom_source: str) -> str:
+    """
+    V2 only: returns the folder (with trailing slash) containing one of the given files.
+    Order per texture root (get_texture_roots): <root>/<environment>/, other subfolders of the root; then custom texture source.
+    """
+    roots = get_texture_roots()
+    root = roots[0]
+    debug(f"V2 texture lookup, environment: '{environment}', roots: {roots}")
+
+    folders = []
+    for r in roots:
+        if environment:
+            folders.append(r + environment + "/")
+        try:
+            for entry in sorted(os.listdir(r)):
+                folder = r + entry + "/"
+                if os.path.isdir(folder) and folder not in folders:
+                    folders.append(folder)
+        except OSError:
+            pass
+
+    if custom_source != "":
+        folders.append(custom_source.rstrip("/\\") + "/")
+
+    for folder in folders:
+        if any(is_file_existing(folder + name) for name in filenames):
+            debug(f"V2 texture folder found: {folder}")
+            return folder
+
+    return (root + environment + "/") if environment else root
 
 def _get_mat_dds(tex: str, ddsType: str) -> str:
     Texture = ""
@@ -89,6 +184,41 @@ def create_material_shader(mat: bpy.types.Material) -> None:
 
     _create_default_material_nodes(mat)
 
+def _neutralize_missing_data_textures(mat) -> None:
+    """
+    V2 only: a roughness/metallic (_R) or normal (_N) node without image outputs magenta (1,0,1) or,
+    when muted, passes the UV through. Both end up as strong specular, metallic or wrong normals.
+    Disconnect those outputs from the shader so the Principled BSDF defaults are used instead.
+    """
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    bsdf  = nodes.get("Principled BSDF")
+
+    def _unlink_outputs_of(node_name: str) -> None:
+        node = nodes.get(node_name)
+        if node is None:
+            return
+        for link in [l for l in links if l.from_node == node]:
+            links.remove(link)
+
+    tex_R = nodes.get("tex_R")
+    if tex_R is not None and tex_R.image is None:
+        debug(f"V2: no _R texture for {mat.name}, using neutral roughness/metallic/specular")
+        _unlink_outputs_of("tex_R")
+        _unlink_outputs_of("sep_r")
+        if bsdf is not None:
+            bsdf.inputs["Metallic"].default_value = 0.0
+            for specName in ("Specular IOR Level", "Specular"):
+                if specName in bsdf.inputs:
+                    bsdf.inputs[specName].default_value = 0.0
+                    break
+
+    tex_N = nodes.get("tex_N")
+    if tex_N is not None and tex_N.image is None:
+        debug(f"V2: no _N texture for {mat.name}, normal map disconnected")
+        _unlink_outputs_of("tex_N")
+        _unlink_outputs_of("nor_map")
+
 def _create_material_shader_specific(mat: bpy.types.Material) -> bool:
     matData = MATERIALS_MAP_TM2020[mat.link]
     if matData and matData["Textures"] and len(matData["Textures"].keys()) > 0:
@@ -106,15 +236,28 @@ def _create_material_shader_specific(mat: bpy.types.Material) -> bool:
                 mat.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = (0,0,0, 1)
 
             textures = matData["Textures"][shaderName]
+            is_v2 = _is_library_material(mat)
+            custom_tex_source_folder = get_global_props().ST_TextureSource
+            v2_folder = _find_v2_texture_folder(_get_environment(mat), list(textures.values()), custom_tex_source_folder) if is_v2 else ""
             for texKey, texDDS in textures.items():
-                texPath = get_game_doc_path_items_assets_textures() + mat.environment + "/" + texDDS
-                custom_tex_source_folder = get_global_props().ST_TextureSource
-                if custom_tex_source_folder != "":
+                texPath = find_texture_folder(mat.environment, [texDDS]) + texDDS
+                if is_v2:
+                    # V2: game textures (environment folder first), custom source only as fallback
+                    texPath = v2_folder + texDDS
+                    if not is_file_existing(texPath):  # single file missing there: other texture roots (library)
+                        alt = find_texture_folder(_get_environment(mat), [texDDS]) + texDDS
+                        if is_file_existing(alt):
+                            texPath = alt
+                elif custom_tex_source_folder != "":
                     texPath = custom_tex_source_folder + "/" + texDDS
 
                 texData = load_image_into_blender(texPath)
                 if texData[0] and f"tex{texKey}" in mat.node_tree.nodes:
-                    if _assign_texture_to_node(texData[1], mat.node_tree.nodes[f"tex{texKey}"]):
+                    texImgName = texData[1]
+                    if is_v2 and _is_data_texture(texKey):
+                        texImgName = _get_private_non_color_image(texImgName)
+
+                    if _assign_texture_to_node(texImgName, mat.node_tree.nodes[f"tex{texKey}"]):
                         if texKey == "_N":
                             mat.node_tree.nodes[f"tex{texKey}"].image.colorspace_settings.name = "Non-Color"
             
@@ -122,6 +265,9 @@ def _create_material_shader_specific(mat: bpy.types.Material) -> bool:
                 surfaceColor = mat.surfaceColor
                 surfaceColor = (*surfaceColor, 1)
                 mat.node_tree.nodes["cus_color"].outputs[0].default_value = surfaceColor
+
+            if is_v2:
+                _neutralize_missing_data_textures(mat)
 
             if "uv_scale" in mat.node_tree.nodes and "DefaultUVScale" in matData and matData["DefaultUVScale"] > 0:
                 mat.node_tree.nodes["uv_scale"].inputs["Scale"].default_value = matData["DefaultUVScale"]
@@ -214,11 +360,15 @@ def _create_default_material_nodes(mat: bpy.types.Material)->None:
     debug(f"material is a link: {isLinkedMat}")
 
     if isLinkedMat: 
-        tex = get_game_doc_path_items_assets_textures() + mat.environment + "/" + mat.link
+        tex = find_texture_folder(mat.environment, [mat.link + s for s in ("_D.dds", "D.dds", "_I.dds", "I.dds", ".dds")]) + mat.link
         
         tm_props = get_global_props()
         custom_tex_source_folder = tm_props.ST_TextureSource
-        if custom_tex_source_folder != "":
+        if _is_library_material(mat):
+            # V2: game textures (environment folder first), custom source only as fallback
+            suffixes = ("_D.dds", "D.dds", "_R.dds", "R.dds", "_N.dds", "N.dds", "_I.dds", "I.dds", ".dds")
+            tex = _find_v2_texture_folder(_get_environment(mat), [mat.link + s for s in suffixes], custom_tex_source_folder) + mat.link
+        elif custom_tex_source_folder != "":
             tex = custom_tex_source_folder + "/" + mat.link
     else:
         tex = re.sub(r"_?(i|d)\.dds$", "", mat.baseTexture, flags=re.IGNORECASE)
@@ -257,11 +407,14 @@ def _create_default_material_nodes(mat: bpy.types.Material)->None:
         _assign_texture_to_node(ITextureName, NODE_tex_I)
 
     if RTextureSuccess:
-        _assign_texture_to_node(RTextureName, NODE_tex_R)
+        _assign_texture_to_node(_get_private_non_color_image(RTextureName) if _is_library_material(mat) else RTextureName, NODE_tex_R)
 
     if NTextureSuccess:
-        _assign_texture_to_node(NTextureName, NODE_tex_N)
-        NODE_tex_N.image.colorspace_settings.name = "Non-Color"
+        if _is_library_material(mat):
+            _assign_texture_to_node(_get_private_non_color_image(NTextureName), NODE_tex_N)
+        else:
+            _assign_texture_to_node(NTextureName, NODE_tex_N)
+            NODE_tex_N.image.colorspace_settings.name = "Non-Color"
 
     if HTextureSuccess:
         _assign_texture_to_node(HTextureName, NODE_tex_H)
@@ -306,7 +459,11 @@ def is_material_exportable(mat) -> bool:
     if mat is None:
         return False
 
-    # link or baseTexture needs to have a value
+    # texture set / custom material assets are described by their assets, not by link/baseTexture
+    props = getattr(mat, "tm_asset_properties", None)
+    if props is not None and props.is_asset and props.asset_type in ("TEXTURESET", "CUSTOMMATERIAL"):
+        return True
+
     # if not, material has not been modified with the addon
     if not mat.link and not mat.baseTexture:
         valid = False
@@ -324,13 +481,18 @@ def save_mat_props_json(mat) -> None:
     # material not created with this addon, no need to save it
     if mat is None or mat.name.startswith(("TM_", "MP_")) is False:
         return
+    # texture sets / custom materials keep their data in tm_asset_properties (own preview nodes, no BSDF/cus_color)
+    props = getattr(mat, "tm_asset_properties", None)
+    if props is not None and props.is_asset and props.asset_type in ("TEXTURESET", "CUSTOMMATERIAL"):
+        return
 
     mat.surfaceColor = mat.diffuse_color[:3]
-    if mat.use_nodes:
-        if "cus_color" in mat.node_tree.nodes:
-            mat.surfaceColor = mat.node_tree.nodes["cus_color"].outputs[0].default_value[:3]
-        else:
-            mat.surfaceColor = mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value[:3]
+    if mat.use_nodes and mat.node_tree is not None:
+        nodes = mat.node_tree.nodes
+        if "cus_color" in nodes:
+            mat.surfaceColor = nodes["cus_color"].outputs[0].default_value[:3]
+        elif "Principled BSDF" in nodes:
+            mat.surfaceColor = nodes["Principled BSDF"].inputs["Base Color"].default_value[:3]
 
     #tm_props
     for prop_name in MATERIAL_CUSTOM_PROPERTIES:

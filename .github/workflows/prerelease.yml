@@ -1,0 +1,175 @@
+# Beta releases (plan: ../Plans/GitHubPrerelease_Plan.md)
+#
+# push to `prerelease`      -> next vX.Y.Z-beta.N: build converter + zip, smoke test, GitHub pre-release
+# pull request to it        -> build + smoke test only (result shown on the PR)
+# manual run (Actions tab)  -> same as a push when run on `prerelease` (option: skip tests); other branches: no release
+#
+# X.Y.Z comes from bl_info["version"] in __init__.py. If vX.Y.Z is already released, the run fails:
+# bump bl_info["version"] in a new commit. The beta tag is written into the zip only, never committed.
+# Pre-releases never become "Latest"; addon versions up to 4.5.6 read releases/latest and never see them.
+
+name: Pre-release
+
+on:
+  push:
+    branches: [prerelease]
+  pull_request:
+    branches: [prerelease]
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "Publish without the smoke test (emergency only)"
+        type: boolean
+        default: false
+
+concurrency:
+  # publishing runs queue up (no two runs pick the same beta number); PR runs replace older runs of the same PR
+  group: prerelease-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VERSION: "5.3.1"
+  DOTNET_VERSION: "10.0.x"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  build:
+    name: Version, converter, zip
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prev_tag: ${{ steps.version.outputs.prev_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # tags, for the beta number
+          submodules: recursive   # NICE
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Next beta version
+        id: version
+        run: python .github/scripts/version.py --write
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('tools/blendermania-dotnet/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Publish blendermania-dotnet
+        # Release config publishes into assets/dotnet/release (see the csproj)
+        run: dotnet publish tools/blendermania-dotnet/blendermania-dotnet/blendermania-dotnet.csproj -c Release
+
+      - name: Check converter files
+        shell: pwsh
+        run: |
+          foreach ($f in 'blendermania-dotnet.exe', 'Assimp64.dll', 'Ijwhost.dll', 'liblzo2.dll') {
+            if (-not (Test-Path "assets/dotnet/release/$f")) { Write-Error "assets/dotnet/release/$f missing"; exit 1 }
+          }
+
+      - name: Build addon zip
+        run: python release.py --ci --out dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
+  test:
+    name: Smoke test
+    needs: build
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: addon-zip
+          path: dist
+
+      - name: Cache Blender
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: blender
+          key: blender-${{ env.BLENDER_VERSION }}-windows-x64
+
+      - name: Download Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $v  = "${{ env.BLENDER_VERSION }}"
+          $mm = ($v.Split('.')[0..1]) -join '.'
+          Invoke-WebRequest "https://download.blender.org/release/Blender$mm/blender-$v-windows-x64.zip" -OutFile blender.zip
+          New-Item -ItemType Directory -Force blender | Out-Null
+          tar -xf blender.zip -C blender
+
+      - name: Run smoke test
+        shell: pwsh
+        env:
+          BLENDER_USER_CONFIG: ${{ runner.temp }}/blender-user/config
+          BLENDER_USER_SCRIPTS: ${{ runner.temp }}/blender-user/scripts
+          BLENDER_USER_EXTENSIONS: ${{ runner.temp }}/blender-user/extensions
+        run: |
+          $exe = Get-ChildItem blender -Recurse -Filter blender.exe | Select-Object -First 1
+          $zip = Get-ChildItem dist/*.zip | Select-Object -First 1
+          & $exe.FullName -b --factory-startup --python .github/tests/smoke.py -- $zip.FullName "${{ runner.temp }}/smoke"
+          exit $LASTEXITCODE
+
+  release:
+    name: Publish pre-release
+    needs: [build, test]
+    if: >-
+      ${{ always()
+          && github.event_name != 'pull_request'
+          && github.ref == 'refs/heads/prerelease'
+          && needs.build.result == 'success'
+          && (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.skip_tests)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # commits since the previous tag, for the notes
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: addon-zip
+          path: dist
+
+      - name: Release notes
+        run: >-
+          python3 .github/scripts/changelog.py
+          --prev "${{ needs.build.outputs.prev_tag }}"
+          --tag "${{ needs.build.outputs.tag }}"
+          --repo "${{ github.repository }}"
+          --out notes.md
+
+      - name: Create pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >-
+          gh release create "$TAG" dist/*.zip
+          --prerelease --latest=false
+          --target "$GITHUB_SHA"
+          --title "Blendermania $VERSION"
+          --notes-file notes.md
