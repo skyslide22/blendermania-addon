@@ -44,12 +44,12 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       prev_tag: ${{ steps.version.outputs.prev_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # tags, for the beta number
           submodules: recursive   # NICE
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -57,11 +57,11 @@ jobs:
         id: version
         run: python .github/scripts/version.py --write
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('tools/blendermania-dotnet/**/*.csproj') }}
@@ -81,7 +81,7 @@ jobs:
       - name: Build addon zip
         run: python release.py --ci --out dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: addon-zip
           path: dist/*.zip
@@ -93,18 +93,18 @@ jobs:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: addon-zip
           path: dist
 
       - name: Cache Blender
         id: blender-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: blender
           key: blender-${{ env.BLENDER_VERSION }}-windows-x64
@@ -145,11 +145,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # commits since the previous tag, for the notes
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: addon-zip
           path: dist
