@@ -433,12 +433,15 @@ from collections import Counter
 
 # register classes 
 def _add_nice_view_polls():
-    """NICE is a submodule: its panels get the Views toggle from here (the importer panel only exists with deps)"""
+    """NICE is a submodule (upstream gbx-py, no local commits): its panels get the Views toggle and
+    tab order from here (the importer panel only exists with deps)"""
     from .ui.widgets.panels import add_view_poll, NICE_VIEW_ID
     from .NICE.nice import TM_PT_NICE_installer
+    TM_PT_NICE_installer.bl_order = 80
     add_view_poll(TM_PT_NICE_installer, NICE_VIEW_ID)
     try:
         from .NICE.blender.importer import TM_PT_NICE
+        TM_PT_NICE.bl_order = 80
         add_view_poll(TM_PT_NICE, NICE_VIEW_ID)
     except ModuleNotFoundError:
         pass
