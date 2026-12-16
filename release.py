@@ -6,9 +6,16 @@ import glob
 import ast
 import tempfile
 import datetime
+import argparse
 
 ADDON_DIR = "blendermania-addon" + os.path.sep
 LOCAL = True
+CI = False          # --ci: no nightly timestamp (the CI patches the beta version into bl_info before)
+OUT_DIR = "."       # --out: folder for the zip
+
+# never shipped, even inside whitelisted folders
+EXCLUDED_PARTS = ("__pycache__",)
+EXCLUDED_SUFFIXES = (".pyc", ".pdb")
 
 PATTERNS_TO_RELEASE = [
     # blendermania
@@ -52,11 +59,13 @@ def get_bl_info(tmpdirname):
 def get_release_filename(tmpdirname):
     bl_info = get_bl_info(tmpdirname)
 
-    bmv_major, bmv_minor, bmv_patch = bl_info["version"]
+    bmv_major, bmv_minor, bmv_patch, *pre = bl_info["version"]
     blv_major, blv_minor, _ = bl_info["blender"]
-    nightly = ""
-    if LOCAL:
-        nightly = "-nightly" + datetime.datetime.now(datetime.UTC).strftime("%Y%m%d%H%M%S")
+    # beta builds (version (4, 6, 0, "beta.1")): the GitHub tag must be v4.6.0-beta.1 and the release marked as pre-release
+    prerelease = pre[0] if pre and pre[0] else ""
+    nightly = f"-{prerelease}" if prerelease else ""
+    if LOCAL and not CI:
+        nightly += "-nightly" + datetime.datetime.now(datetime.UTC).strftime("%Y%m%d%H%M%S")
 
     fname = f"blendermania-v{bmv_major}.{bmv_minor}.{bmv_patch}{nightly}-for-blender-{blv_major}.{blv_minor}.zip"
     return fname
@@ -87,7 +96,8 @@ def make_release_zip():
             )
 
         # get release version and clean existing zip
-        release_filename = get_release_filename(tmpdirname)
+        release_filename = os.path.join(OUT_DIR, get_release_filename(tmpdirname))
+        os.makedirs(OUT_DIR, exist_ok=True)
         if os.path.exists(release_filename):
             os.remove(release_filename)
 
@@ -95,10 +105,18 @@ def make_release_zip():
         with zipfile.ZipFile(release_filename, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as f:
             for pattern in PATTERNS_TO_RELEASE:
                 for file in glob.glob(tmpdirname + pattern, recursive=True):
-                    f.write(file, ADDON_DIR + file.removeprefix(tmpdirname))
+                    rel = file.removeprefix(tmpdirname)
+                    if file.endswith(EXCLUDED_SUFFIXES) or any(part in EXCLUDED_PARTS for part in rel.split(os.path.sep)):
+                        continue
+                    f.write(file, ADDON_DIR + rel)
 
     print("\nSuccessful Release! " + release_filename)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ci", action="store_true", help="CI build: no nightly suffix")
+    parser.add_argument("--out", default=".", help="output folder for the zip")
+    args = parser.parse_args()
+    CI, OUT_DIR = args.ci, args.out
     make_release_zip()

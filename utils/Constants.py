@@ -233,7 +233,9 @@ URL_BUG_REPORT       = "https://github.com/skyslide22/blendermania-addon"
 URL_DISCORD          = "https://discord.gg/s3WgRBCbG5"
 URL_GITHUB           = "https://github.com/skyslide22/blendermania-addon"
 URL_CHANGELOG        = "https://github.com/skyslide22/blendermania-addon/releases"
-URL_RELEASES         = "https://api.github.com/repos/skyslide22/blendermania-addon/releases/latest"
+# full and pre-releases, newest first (releases/latest skips pre-releases: older addon versions only read that one,
+# so they are never offered a beta)
+URL_RELEASES         = "https://api.github.com/repos/skyslide22/blendermania-addon/releases?per_page=100"
 URL_REGEX            = "https://regex101.com/"
 # maps with custom items/textures need them embedded (the editor embeds only the item gbx, not the files it uses)
 URL_EMBED_ITEMS      = "https://github.com/AchimBunke/EmbedItems/releases"

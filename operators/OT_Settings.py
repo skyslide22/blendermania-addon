@@ -238,19 +238,111 @@ class TM_OT_Settings_UpdateAddon(Operator):
     bl_description = "fetch latest version from github, install, save and restart blender"
     bl_label = "Update addon"
     bl_options = {"REGISTER"}
-        
-    def execute(self, context):
-        if save_blend_file():
-            # if isAddonsFolderLinkedWithDevEnvi():
-            #     makeReportPopup("dev environment, operator not executed", ["enable manually in TM_Settings.py:103"])
-            #     return {"FINISHED"}
 
-            updateAddon()
+    beta: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.beta:
+            return ("Install the newest beta (pre-release), save and restart blender. "
+                    "Beta builds are offered newer betas and full releases from then on")
+        return "fetch latest version from github, install, save and restart blender"
+
+    def execute(self, context):
+        if AddonUpdate.is_dev_install():
+            show_report_popup("Dev environment", ["The addon folder is a git checkout, update it with git"], "ERROR")
+            return {"CANCELLED"}
+        if save_blend_file():
+            updateAddon(self.beta)
         else:
             show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
 
         return {"FINISHED"}
 
+
+
+_ADDON_VERSION_ITEMS = []   # dynamic enum items must stay referenced
+# releases up to this one read releases/latest only: once installed they never offer a beta again
+LAST_VERSION_WITHOUT_BETA_CHANNEL = (4, 5, 6, 1, 0)
+
+
+def _addon_version_items(self, context):
+    _ADDON_VERSION_ITEMS.clear()
+    for release in AddonUpdate.releases:
+        if release.version == AddonUpdate.addon_version:
+            note = " (installed)"
+        elif release.version > AddonUpdate.addon_version:
+            note = ""
+        else:
+            note = " (older)"
+        beta    = " beta" if release.prerelease else ""
+        blender = f"Blender {release.blender_version[0]}.{release.blender_version[1]}" if release.blender_version[0] else "Blender ?"
+        _ADDON_VERSION_ITEMS.append((release.tag, f"{release.label}{note}", f"{release.tag}{beta}, for {blender}"))
+    if not _ADDON_VERSION_ITEMS:
+        _ADDON_VERSION_ITEMS.append(("NONE", "No releases found", "GitHub could not be reached"))
+    return _ADDON_VERSION_ITEMS
+
+
+class TM_OT_Settings_InstallAddonVersion(Operator):
+    bl_idname = "view3d.tm_installaddonversion"
+    bl_description = "Install any released version (also older ones or betas), save and restart blender"
+    bl_label = "Install addon version"
+    bl_options = {"REGISTER"}
+
+    version: bpy.props.EnumProperty(name="Version", items=_addon_version_items)
+
+    def selected(self):
+        return next((r for r in AddonUpdate.releases if r.tag == self.version), None)
+
+    def invoke(self, context, event):
+        if AddonUpdate.is_dev_install():
+            show_report_popup("Dev environment", ["The addon folder is a git checkout, update it with git"], "ERROR")
+            return {"CANCELLED"}
+        if not AddonUpdate.releases_checked:
+            AddonUpdate.check_for_new_release()
+        if not AddonUpdate.releases:
+            show_report_popup("No releases found", ["GitHub could not be reached, try again later"], "ERROR")
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Install & restart")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text=f"Installed: {AddonUpdate.addon_version_label}")
+        layout.prop(self, "version")
+        release = self.selected()
+        if release is None:
+            return
+        col = layout.column(align=True)
+        if release.version == AddonUpdate.addon_version:
+            col.label(text="This version is installed already (reinstalls it)", icon="INFO")
+        elif release.version < AddonUpdate.addon_version:
+            col.label(text="Downgrade: settings added later are lost", icon="ERROR")
+            col.label(text="in blend files you save with the older version.")
+        if release.prerelease:
+            col.label(text="Beta: you get beta updates from then on", icon="EXPERIMENTAL")
+        elif AddonUpdate.is_beta_build:
+            col.label(text="Full release: you leave the beta channel", icon="INFO")
+        if release.version <= LAST_VERSION_WITHOUT_BETA_CHANNEL:
+            col.label(text="This version only updates to full releases", icon="INFO")
+        if release.blender_too_old:
+            col.alert = True
+            col.label(text=f"Needs Blender {release.blender_version[0]}.{release.blender_version[1]}", icon="CANCEL")
+        elif release.blender_version[:2] < bpy.app.version[:2] and release.blender_version[0]:
+            col.label(text=f"Made for Blender {release.blender_version[0]}.{release.blender_version[1]}, may not work", icon="ERROR")
+
+    def execute(self, context):
+        release = self.selected()
+        if release is None:
+            return {"CANCELLED"}
+        if release.blender_too_old:
+            show_report_popup("Blender too old", [f"{release.label} needs Blender "
+                              f"{release.blender_version[0]}.{release.blender_version[1]}"], "ERROR")
+            return {"CANCELLED"}
+        if not save_blend_file():
+            show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
+            return {"CANCELLED"}
+        AddonUpdate.do_update(release=release)
+        return {"FINISHED"}
 
 
 class TM_OT_Settings_UpdateAddonCheckForNewRelease(Operator):
@@ -261,7 +353,7 @@ class TM_OT_Settings_UpdateAddonCheckForNewRelease(Operator):
         
     def execute(self, context):
         AddonUpdate.check_for_new_release()
-        if not AddonUpdate.new_addon_available:
+        if not AddonUpdate.new_addon_available and AddonUpdate.beta is None:
             show_report_popup(
 "No update available")
         return {"FINISHED"}
@@ -553,9 +645,9 @@ def saveDefaultSettingsJSON() -> None:
 
 
 
-def updateAddon() -> None:
-    """update the addon if a new version exist and restart blender to use new version"""    
-    AddonUpdate.do_update()
+def updateAddon(beta: bool = False) -> None:
+    """update the addon if a new version exist and restart blender to use new version (beta: the opt-in beta)"""
+    AddonUpdate.do_update(beta)
 
 
 

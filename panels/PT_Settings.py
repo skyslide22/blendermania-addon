@@ -67,8 +67,9 @@ class TM_PT_Settings(Panel):
         row.label(text=f"Blender: {blender_version}", icon=ICON_BLENDER)
 
         row = box.row(align=True)
-        row.label(text=f"""Addon: {addon_version}""", icon_value=get_addon_icon("BLENDERMANIA"))
+        row.label(text=f"""Addon: {AddonUpdate.addon_version_label}""", icon_value=get_addon_icon("BLENDERMANIA"))
         row.operator("view3d.tm_checkfornewaddonrelease",   text="", icon=ICON_UPDATE)
+        row.operator("view3d.tm_installaddonversion",       text="", icon="RECOVER_LAST")
         row.operator("view3d.tm_debug_all",                 text="", icon=ICON_DEBUG)
         
 
@@ -78,7 +79,8 @@ class TM_PT_Settings(Panel):
             row = col.row(align=True)
             row.scale_y = 1.5
             row.enabled = tm_props.CB_addonUpdateDLshow is False and not AddonUpdate.current_blender_too_old
-            row.operator("view3d.tm_updateaddonrestartblender", text=f"Update to {AddonUpdate.new_addon_version}", icon=ICON_UPDATE)
+            label = AddonUpdate.new_addon_version + (" (beta)" if AddonUpdate.update.prerelease else "")
+            row.operator("view3d.tm_updateaddonrestartblender", text=f"Update to {label}", icon=ICON_UPDATE)
             row = col.row(align=True)
             # TODO change link
             row.operator("view3d.tm_open_url", text="Open changelog").url = URL_CHANGELOG
@@ -101,6 +103,25 @@ class TM_PT_Settings(Panel):
                              icon=ICON_ERROR
                 ).url = URL_BLENDER_DOWNLOAD
                 
+
+        beta = AddonUpdate.beta
+        if beta is not None:
+            # full build: the newest beta is opt-in, no "Update!" badge
+            col = box.column(align=True)
+            row = col.row(align=True)
+            row.enabled = tm_props.CB_addonUpdateDLshow is False and not beta.blender_too_old
+            row.operator("view3d.tm_updateaddonrestartblender", text=f"Try beta {beta.label}", icon=ICON_UPDATE).beta = True
+            if beta.blender_too_old:
+                row = col.row()
+                row.alert = True
+                row.label(text=f"Beta needs Blender {beta.blender_version[0]}.{beta.blender_version[1]}")
+            if not AddonUpdate.new_addon_available:
+                if tm_props.CB_addonUpdateDLshow:
+                    dl_msg = tm_props.ST_addonUpdateDLmsg
+                    row = col.row(align=True)
+                    row.alert = "error" in dl_msg.lower()
+                    row.prop(tm_props, "NU_addonUpdateDLProgress", text=f"{dl_msg}" if dl_msg else "Download progress")
+                col.operator("view3d.tm_open_url", text="Open changelog").url = URL_CHANGELOG
 
         col = box.column(align=True)
         row = col.row(align=True)

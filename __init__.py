@@ -27,7 +27,7 @@ bl_info = {
     "author"        : "Achioto, skyslide22, juice & schadocalex",
     "description"   : "Makes creating objects for Trackmania more easy and fun!",
     "blender"       : (5, 3, 0),
-    "version"       : (4, 5, 6),
+    "version"       : (4, 5, 6),        # beta build: (4, 6, 0, "beta.1") -> tag v4.6.0-beta.1, marked pre-release
     "location"      : "View3D",
     "warning"       : "",
     "category"      : "Generic",
@@ -206,6 +206,7 @@ classes = (
     TM_OT_Settings_UpdateAddon,
     TM_OT_Settings_UpdateAddonResetSettings,
     TM_OT_Settings_UpdateAddonCheckForNewRelease,
+    TM_OT_Settings_InstallAddonVersion,
     TM_OT_Settings_OpenUrl,
     TM_OT_Settings_OpenFolder,
     TM_OT_Settings_OpenBlendermaniaFolder,
