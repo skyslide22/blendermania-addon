@@ -340,7 +340,8 @@ def draw_internal_assets(layout, scene, show_build: bool = False) -> None:
     from pathlib import Path
     from ..utils.InternalGameAssets import (get_internal_assets_info, is_release_repository_configured,
                                               INTERNAL_ASSETS_LIB_NAME, INTERNAL_ASSETS_BLEND)
-    from ..operators.OT_AssetLibrary import INTERNAL_ASSETS_TASK_KEY, draw_update_check
+    from ..operators.OT_AssetLibrary import (INTERNAL_ASSETS_TASK_KEY, draw_update_check, request_update_check,
+                                             internal_assets_install_mode)
 
     info = get_internal_assets_info()
     col = layout.column(align=True)
@@ -393,7 +394,13 @@ def draw_internal_assets(layout, scene, show_build: bool = False) -> None:
     row = col.row(align=True)
     row.scale_y = 1.2
     row.enabled = is_release_repository_configured()
-    row.operator("tm.install_internal_assets", text="Install Internal Game Assets", icon="IMPORT")
+    if info and not is_running(INTERNAL_ASSETS_TASK_KEY):
+        request_update_check("default")
+    mode, latest = internal_assets_install_mode()
+    text, icon = {"INSTALL": ("Install Internal Game Assets", "IMPORT"),
+                  "UPDATE": (f"Update to {latest}", "IMPORT"),
+                  "REINSTALL": ("Download Again", "FILE_REFRESH")}[mode]
+    row.operator("tm.install_internal_assets", text=text, icon=icon)
     if not is_release_repository_configured():
         col.label(text="No release repository set (utils/Constants.py)", icon=ICON_ERROR)
 

@@ -341,6 +341,29 @@ def reload_current_blend_file() -> None:
     bpy.ops.wm.quit_blender()
 
 
+def restart_blender() -> None:
+    """start a new Blender with the open file (as saved on disk; empty if never saved) and quit this one without
+    asking: unsaved changes are lost, the caller asks first (view3d.tm_addonrestart)"""
+    args = [bpy.app.binary_path]
+    if bpy.data.filepath:
+        args.append(bpy.data.filepath)
+    subprocess.Popen(args)
+    bpy.ops.wm.quit_blender()
+
+
+def restart_after_addon_update() -> None:
+    """addon installed: restart now when nothing is unsaved, else ask (save / don't save / later)"""
+    if not bpy.data.is_dirty:
+        restart_blender()
+        return
+    wm = bpy.context.window_manager
+    window = wm.windows[0] if wm and wm.windows else None
+    if window is None:
+        return
+    with bpy.context.temp_override(window=window, screen=window.screen):
+        bpy.ops.view3d.tm_addonrestart("INVOKE_DEFAULT")
+
+
 
 _RELEASE_TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.?(\d*))?$", re.IGNORECASE)
 
@@ -479,10 +502,7 @@ class AddonUpdate:
             tm_props.CB_addonUpdateDLRunning = False
             unzip_new_and_overwite_old_addon(save_to)
             tm_props.ST_addonUpdateDLmsg = "Done, restarting..."
-            def run(): 
-                reload_current_blend_file()
-                
-            timer(run, 2)
+            timer(restart_after_addon_update, 2)
             debug(f"Downloading & installing addon successful")
 
         def on_error(msg):

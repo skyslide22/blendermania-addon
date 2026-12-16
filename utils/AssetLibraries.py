@@ -429,6 +429,9 @@ def _on_load_post(_dummy):
             for s in bpy.data.scenes:
                 s.tm_is_asset_library = True
     _scan_cache["time"] = 0.0
+    # after the startup re-registration of missing library entries (_deferred_migration), the file's UI is ready
+    if not bpy.app.background and not bpy.app.timers.is_registered(_steer_timer):
+        bpy.app.timers.register(_steer_timer, first_interval=3.0)
 
 
 @persistent
@@ -436,6 +439,63 @@ def _on_save_post(_dummy):
     if bpy.data.filepath:
         declared = any(getattr(s, "tm_is_asset_library", False) for s in bpy.data.scenes)
         write_marker(bpy.data.filepath, declared, _local_asset_index() if declared else None)
+
+
+def _internal_library_names() -> set:
+    """names of the internal game asset library entries (renamed 'X 2' entries included, found by folder)"""
+    from .InternalGameAssets import INTERNAL_ASSETS_LIB_NAME, LEGACY_LIB_NAME, get_built_internal_assets
+    names = {INTERNAL_ASSETS_LIB_NAME, LEGACY_LIB_NAME}
+    root = get_built_internal_assets()
+    if root is not None:
+        target = _norm(root)
+        names |= {l.name for l in _libs() if l.path and _norm(bpy.path.abspath(l.path)) == target}
+    return names
+
+
+def _material_library_ref() -> str:
+    """Asset Browser library to show instead of the internal one: the online material library (BigthirstyTM), else
+    the offline install, else All"""
+    from .Constants import MATERIAL_ASSETS_LIB_NAME
+    from .MaterialAssetsLibrary import get_online_library_entry
+    online = get_online_library_entry()
+    if online is not None:
+        return online.name
+    if any(l.name == MATERIAL_ASSETS_LIB_NAME for l in _libs()):
+        return MATERIAL_ASSETS_LIB_NAME
+    return "ALL"
+
+
+def steer_asset_browsers_off_internal() -> int:
+    """Asset Browsers saved showing the internal game asset library (in the .blend or startup.blend) switch to the
+    material library: the internal one holds the game textures custom materials link to, not materials to use.
+    Only on file load / startup, choosing it by hand afterwards stays. Returns the number of browsers changed."""
+    try:
+        internal = _internal_library_names()
+        target = None
+        changed = 0
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                for space in area.spaces:
+                    if space.type != "FILE_BROWSER" or getattr(space, "browse_mode", "") != "ASSETS":
+                        continue
+                    params = space.params
+                    if params is None or getattr(params, "asset_library_reference", None) not in internal:
+                        continue
+                    target = target or _material_library_ref()
+                    try:
+                        params.asset_library_reference = target
+                    except TypeError:
+                        params.asset_library_reference = "ALL"
+                    changed += 1
+        return changed
+    except Exception as e:
+        print(f"Blendermania: switching Asset Browsers to the material library failed: {e}")
+        return 0
+
+
+def _steer_timer():
+    steer_asset_browsers_off_internal()
+    return None
 
 
 _ensure_retry = {"left": 12}
@@ -481,6 +541,7 @@ def _deferred_migration():
         ask_online_library_once()
     except Exception as e:
         print(f"Blendermania: online material library question failed: {e}")
+    steer_asset_browsers_off_internal()
     return None
 
 
@@ -497,7 +558,7 @@ def register():
 
 
 def unregister():
-    for timer in (_deferred_migration, _ensure_libraries_registered):
+    for timer in (_deferred_migration, _ensure_libraries_registered, _steer_timer):
         if bpy.app.timers.is_registered(timer):
             bpy.app.timers.unregister(timer)
     for handlers, fn in ((bpy.app.handlers.load_post, _on_load_post), (bpy.app.handlers.save_post, _on_save_post)):

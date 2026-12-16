@@ -143,7 +143,20 @@ def get_internal_assets_root() -> Path | None:
 
 
 def get_built_internal_assets() -> Path | None:
-    """folder of the registered internal game asset library, None if not built"""
+    """folder of the internal game asset library, None if not installed: the registered entry, else the install
+    folder on disk (the entry lives only in the user preferences: missing until ensure_registered ran, e.g. in
+    load_post on startup, or when the preferences weren't saved)"""
+    path = _registered_path()
+    if path is not None:
+        return path
+    root = get_internal_assets_root()
+    if root is not None and (root / INTERNAL_ASSETS_BLEND).is_file():
+        return root
+    return None
+
+
+def _registered_path() -> Path | None:
+    """folder of a valid registered library entry only (ensure_registered)"""
     try:
         libs = bpy.context.preferences.filepaths.asset_libraries
     except AttributeError:
@@ -174,7 +187,7 @@ def ensure_registered() -> str | None:
     """startup: the library entry lives only in the user preferences (lost when they weren't saved, with another
     BLENDER_USER_CONFIG, a new Blender version or factory settings) while the installed files stay in Items.
     Re-registers an installed library that has no valid entry; only marks the preferences dirty, never saves them."""
-    if get_built_internal_assets() is not None:
+    if _registered_path() is not None:
         return None
     root = get_internal_assets_root()
     if root is None or not (root / INTERNAL_ASSETS_BLEND).is_file():

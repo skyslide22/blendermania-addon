@@ -874,6 +874,35 @@ def ask_online_library_once() -> None:
         bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
 
 
+_reask_state = {"left": 0}
+
+
+def ask_again_when_online() -> None:
+    """the question dialog was confirmed while Allow Online Access was off: Blender's allow-online popup is shown
+    instead, this shows the question again once online access is on (polls ~3 minutes, then gives up)"""
+    _reask_state["left"] = 180
+    if not bpy.app.timers.is_registered(_reask_poll):
+        bpy.app.timers.register(_reask_poll, first_interval=1.0)
+
+
+def _reask_poll():
+    _reask_state["left"] -= 1
+    try:
+        if get_online_library_entry() is not None or get_installed_library_path() is not None:
+            return None
+        if getattr(bpy.app, "online_access", False):
+            wm = bpy.context.window_manager
+            window = wm.windows[0] if wm and wm.windows else None
+            if window is not None:
+                with bpy.context.temp_override(window=window, screen=window.screen):
+                    bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
+            return None
+    except Exception as e:
+        print(f"Blendermania: online material library question failed: {e}")
+        return None
+    return 1.0 if _reask_state["left"] > 0 else None
+
+
 _materiallib_retry = {"left": 0}
 
 

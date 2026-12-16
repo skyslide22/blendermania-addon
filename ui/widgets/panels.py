@@ -50,15 +50,21 @@ VIEW_REGISTRY = []   # list of panel classes that can be toggled
 
 class ExternalView:
     """toggle for panels registered elsewhere (e.g. NICE, registered late): their poll checks is_hidden(view_id)"""
-    def __init__(self, view_id, view_label, view_group="Core"):
+    def __init__(self, view_id, view_label, view_group="Core", legacy_only=False):
         self.view_id, self.view_label, self.view_group = view_id, view_label, view_group
+        self.legacy_only = legacy_only      # panel only exists in the Legacy workflow: no toggle in Standard
 
 NICE_VIEW_ID = "nice"
-EXTERNAL_VIEWS = [ExternalView(NICE_VIEW_ID, "NICE", "Map & Tools")]
+EXTERNAL_VIEWS = [ExternalView(NICE_VIEW_ID, "NICE", "Map & Tools", legacy_only=True)]
 
-def add_view_poll(panel_cls, view_id):
+def _legacy_active():
+    from ...utils.Wiki import is_extended_active
+    return not is_extended_active()
+
+def add_view_poll(panel_cls, view_id, legacy_only=False):
     """hide a panel registered outside VIEW_REGISTRY via the Views settings (call before it is registered,
-    Blender only calls a poll that exists at registration); keeps the panel's own poll"""
+    Blender only calls a poll that exists at registration); keeps the panel's own poll.
+    legacy_only: also hidden while the Standard workflow is active"""
     if panel_cls.__dict__.get("_view_poll_id") == view_id:     # already wrapped (addon re-registered)
         return
     panel_cls._view_poll_id = view_id
@@ -66,7 +72,7 @@ def add_view_poll(panel_cls, view_id):
     own = own.__func__ if isinstance(own, classmethod) else None
 
     def poll(cls, context):
-        if is_hidden(view_id, context):
+        if is_hidden(view_id, context) or (legacy_only and not _legacy_active()):
             return False
         return own(cls, context) if own else True
     panel_cls.poll = classmethod(poll)
@@ -74,6 +80,11 @@ def add_view_poll(panel_cls, view_id):
 def all_views():
     """everything the Views settings / presets toggle"""
     return [*VIEW_REGISTRY, *EXTERNAL_VIEWS]
+
+def visible_views():
+    """views listed in the Views panel: legacy only ones only while Legacy is active"""
+    legacy = _legacy_active()
+    return [v for v in all_views() if legacy or not getattr(v, "legacy_only", False)]
 
 class ViewPanelMixin:
     view_id = ""          # stable id, never change once released

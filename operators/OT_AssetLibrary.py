@@ -376,9 +376,13 @@ class TM_OT_InstallInternalAssets(_InternalAssetsJob, Operator):
     task_title = "Installing internal game assets"
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_confirm(self, event, title="Install internal game assets?",
-                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces Items/_Blendermania/Assets/InternalGameAssets",
-                                                     confirm_text="Install")
+        mode, latest = internal_assets_install_mode()
+        title, confirm = {"INSTALL": ("Install internal game assets?", "Install"),
+                          "UPDATE": (f"Update internal game assets to {latest}?", "Update"),
+                          "REINSTALL": ("Download internal game assets again?", "Download Again")}[mode]
+        return context.window_manager.invoke_confirm(self, event, title=title,
+                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces the installed internal game assets",
+                                                     confirm_text=confirm)
 
     def start_job(self, context):
         from ..utils.InternalGameAssets import start_release_install
@@ -429,6 +433,55 @@ _update_check_results = {}
 
 def get_update_check_result(key):
     return _update_check_results.get(key)
+
+
+_auto_checked = set()      # keys checked in the background this session (once each)
+
+
+def request_update_check(key):
+    """background check of one library, once per session (panel draw: no network on the main thread).
+    Only with Blender's Allow Online Access on; the refresh button still checks again any time."""
+    if key in _auto_checked or key in _update_check_results or not getattr(bpy.app, "online_access", False):
+        return
+    _auto_checked.add(key)
+    from ..utils import InternalGameAssets
+    if key == "default" and InternalGameAssets.is_release_repository_configured():
+        check = InternalGameAssets.check_for_update
+    else:
+        return
+    done = []
+
+    def run():
+        try:
+            result = check()
+        except Exception as e:  # offline, rate limit
+            result = {"error": str(e) or type(e).__name__}
+        _update_check_results.setdefault(key, result)    # a manual check meanwhile wins
+        done.append(True)
+
+    def poll():     # main thread: redraw once the thread is done
+        if not done:
+            return 0.5
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                area.tag_redraw()
+        return None
+
+    import threading
+    threading.Thread(target=run, daemon=True).start()
+    bpy.app.timers.register(poll, first_interval=0.5)
+
+
+def internal_assets_install_mode():
+    """("INSTALL" | "UPDATE" | "REINSTALL", latest version or None) for the install button: not installed -> install,
+    a newer release known -> update, else (up to date, or not checked yet / check failed) -> download again"""
+    from ..utils.InternalGameAssets import get_internal_assets_info
+    if not get_internal_assets_info():
+        return "INSTALL", None
+    result = get_update_check_result("default") or {}
+    if result.get("update"):
+        return "UPDATE", result.get("latest")
+    return "REINSTALL", result.get("latest")
 
 
 class TM_OT_CheckAssetUpdates(Operator):
@@ -616,8 +669,10 @@ class TM_OT_AskOnlineMaterialLibrary(Operator):
 
     def execute(self, context):
         if not getattr(bpy.app, "online_access", False):
+            from ..utils.MaterialAssetsLibrary import ask_again_when_online
             bpy.ops.extensions.userpref_allow_online_popup("INVOKE_DEFAULT")
-            self.report({"WARNING"}, "Allow Online Access, then use Asset Library > Add Online Library")
+            # the question comes back once online access is on
+            ask_again_when_online()
             return {"CANCELLED"}
         return bpy.ops.tm.add_online_material_library("EXEC_DEFAULT")
 
