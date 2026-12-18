@@ -769,11 +769,49 @@ def updateMaterialSettings(self, context):
     redraw_panels(self,context)
 
 
+# Create and Update share the material fields: the Create inputs are kept while Update shows a material.
+# Restore order matters: the environment refills the link list, a new link rewrites the name (both in Create)
+_CREATE_INPUT_PROPS = (
+    "LI_materialKind", "LI_materialCollectionLibrary", "LI_materialLinkLibrary",
+    "LI_materialCollection", "LI_materialModel", "ST_selectedLinkedMat", "ST_materialBaseTexture",
+    "LI_materialChooseSource", "CB_materialUseAssetLibraryShader",
+    "CB_materialUsePhysicsId", "LI_materialPhysicsId", "CB_materialUseGameplayId", "LI_materialGameplayId",
+    "CB_materialUseCustomColor", "NU_materialCustomColor",
+    "ST_materialAddName",
+)
+_create_inputs: dict = {}                   # in memory only: not saved, gone after a restart
+
+
+def _stash_create_inputs(props) -> None:
+    values = {}
+    for name in _CREATE_INPUT_PROPS:
+        try:
+            value = getattr(props, name)
+        except AttributeError:
+            continue
+        values[name] = tuple(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
+    _create_inputs.clear()
+    _create_inputs.update(values)
+
+
+def _restore_create_inputs(props) -> None:
+    values = _create_inputs
+    for name in _CREATE_INPUT_PROPS:
+        if name in values:
+            try:
+                setattr(props, name, values[name])
+            except (TypeError, ValueError, AttributeError):
+                pass        # enum item gone (other environment / library): keep the current value
+
+
 def onMaterialActionChanged(self, context):
-    """switching to Update: the fields show the selected material (the active object's material if none is
-    selected), not what was typed for Create"""
+    """Update: the fields show the selected material (the active object's material if none is selected);
+    back to Create: the Create inputs typed before come back"""
     if self.LI_materialAction != "UPDATE":
+        _restore_create_inputs(self)
+        redraw_panels(self, context)
         return
+    _stash_create_inputs(self)
     if bpy.data.materials.get(self.ST_selectedExistingMaterial) is None:
         ob = getattr(context, "object", None)
         mat = getattr(ob, "active_material", None) if ob is not None else None
