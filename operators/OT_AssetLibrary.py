@@ -536,6 +536,53 @@ def draw_update_check(layout, key, prefix=""):
 from ..ui.widgets.asset_picker import TM_OT_PickAsset, TM_OT_AssignSelectedAsset, TM_OT_ClearAssetField
 
 
+class TM_OT_MaterialLinkFromAsset(Operator):
+    bl_idname = "tm.material_link_from_asset"
+    bl_label = "Use Selected Asset"
+    bl_description = ("Set Environment and Link from the material selected in the Asset Browser "
+                      "(TM2020 Material Library or a Blendermania linked material; click it there first)")
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    def execute(self, context):
+        from ..ui.widgets.asset_picker import _selected_browser_assets
+        from ..utils.MaterialAssetsLibrary import materiallib_entry_for_asset
+        from ..utils.materialLib import (get_materiallibrary_material_names, is_experimental_material,
+                                         sync_link_search_collection, GROUP_SUPPORTED, GROUP_EXPERIMENTAL)
+        from ..utils.Functions import get_global_props, redraw_all_panels
+
+        assets = [a for a in _selected_browser_assets(context) if a.id_type == "MATERIAL"]
+        if not assets:
+            self.report({"WARNING"}, "Select a material in an Asset Browser first")
+            return {"CANCELLED"}
+        asset = assets[0]
+        found = None
+        local = asset.local_id          # a material of this file: its own link settings
+        if local is not None and getattr(local, "isLibraryMaterial", False) and getattr(local, "link", ""):
+            found = (getattr(local, "libraryEnvironment", "") or "Stadium", local.link)
+        if found is None:
+            found = materiallib_entry_for_asset(asset.name)
+        if found is None:
+            self.report({"ERROR"}, f"'{asset.name}' has no game material in the MaterialLib.txt")
+            return {"CANCELLED"}
+        collection, link = found
+
+        tm_props = get_global_props()
+        current = str(tm_props.LI_materialCollectionLibrary)
+        if link not in get_materiallibrary_material_names(current):     # keep the selection if it holds the link
+            target = GROUP_EXPERIMENTAL if is_experimental_material(link) else GROUP_SUPPORTED
+            if link not in get_materiallibrary_material_names(target):
+                target = collection
+            tm_props.LI_materialCollectionLibrary = target              # its update selects the first link
+        tm_props.LI_materialLinkLibrary = link
+        sync_link_search_collection(str(tm_props.LI_materialCollectionLibrary))
+        if len(assets) > 1:
+            self.report({"WARNING"}, f"{len(assets)} materials selected, using '{asset.name}'")
+        else:
+            self.report({"INFO"}, f"Link: {link}")
+        redraw_all_panels()
+        return {"FINISHED"}
+
+
 class TM_OT_UpdateOnlineMaterialLibrary(Operator):
     bl_idname = "tm.update_online_material_library"
     bl_label = "Update Online Library"
@@ -700,6 +747,7 @@ classes = (
     TM_OT_ClearAssetField,
     TM_OT_AddOnlineMaterialLibrary,
     TM_OT_UpdateOnlineMaterialLibrary,
+    TM_OT_MaterialLinkFromAsset,
     TM_OT_AskOnlineMaterialLibrary,
     TM_OT_BigthirstyExtra,
     TM_OT_DownloadOnlineMaterialLib,

@@ -6,6 +6,7 @@
                             DefaultTextures) and the user's own libraries
         Cache/              safe to delete, rebuilt when needed (MapItemCache, ModCache, GbxImport)
         GbxAssets/          referenced by exported items, NOT safe to delete (LightAnims, ItemParts)
+        BugReports/         zips of the "Create Bug Report" button (utils/BugReport.py), safe to delete
 
 Older versions wrote to Items/_BlenderAssets/... and Items/_Shared/...; nothing is moved (decision 2026-12-13):
 an existing install / library is used where it is (install_dir), new installs and new files go to the new layout.
@@ -22,6 +23,7 @@ ASSETS = "Assets"
 CACHE = "Cache"
 GBX_ASSETS = "GbxAssets"
 MAP_MANIFESTS = "MapManifests"
+BUG_REPORTS = "BugReports"
 
 # sub folders
 INTERNAL_GAME_ASSETS = "InternalGameAssets"
@@ -92,6 +94,10 @@ def cache_dir() -> Path | None:
 
 def gbx_assets_dir() -> Path | None:
     return _under(ROOT, GBX_ASSETS)
+
+
+def bug_reports_dir() -> Path | None:
+    return _under(ROOT, BUG_REPORTS)
 
 
 def map_manifests_dir() -> Path | None:
@@ -199,6 +205,8 @@ Cache/       SAFE TO DELETE at any time, rebuilt when needed.
 GbxAssets/   NOT SAFE TO DELETE: items you exported reference these files.
              LightAnims: light animation images.  ItemParts: shared parts (meshes) of items.
              If deleted, export the items again (maps with embedded items are not affected).
+
+BugReports/  SAFE TO DELETE: zips made with the "Create Bug Report" button.
 
 Older Blendermania versions used Items/_BlenderAssets and Items/_Shared. Libraries and installs there are still
 used, and items exported earlier may still reference files there: only delete them if you know they are unused.

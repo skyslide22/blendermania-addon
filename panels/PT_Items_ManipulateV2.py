@@ -722,6 +722,21 @@ class TM_PT_ItemCollection_Placement(Panel):
             draw_item_placement_template_selection(layout, context, placement_ref, section="Placement Template")
 
 
+def _group_targets(g) -> tuple[list[str], bool]:
+    """names of the objects behind a lightmap group's nodes (the instance empty for instanced nodes) and whether
+    one of them is selected"""
+    names, selected = [], False
+    view_objects = bpy.context.view_layer.objects
+    for n in g.nodes:
+        target = n.instance_obj if n.instance_obj else n.obj
+        if target is None:
+            continue
+        names.append(target.name)
+        if not selected and target.name in view_objects and target.select_get():
+            selected = True
+    return names, selected
+
+
 class TM_PT_ItemCollection_Lightmap(Panel):
     # region bl_
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
@@ -765,8 +780,12 @@ class TM_PT_ItemCollection_Lightmap(Panel):
             row = header_row.row(align=True)
             row.prop(g, "show_expanded", text="", emboss=False,
                         icon='TRIA_DOWN' if g.show_expanded else 'TRIA_RIGHT')
-            row.label(text=f"", icon='GROUP')
-            row.label(text=f"{g.group_type} [{len(g.nodes)}]")
+            # one of its objects selected (outliner / viewport): orange icon (ui text has no colour, the collection
+            # colour icons have) on a framed button; click selects the group's objects
+            targets, selected = _group_targets(g)
+            op = row.operator("view3d.select_node_objects", text=f"{g.group_type} [{len(g.nodes)}]",
+                              icon='COLLECTION_COLOR_02' if selected else 'GROUP', emboss=selected)
+            op.obj_names = "|".join(targets)
            
 
             row = header_row.row(align=True)
@@ -787,13 +806,6 @@ class TM_PT_ItemCollection_Lightmap(Panel):
                     f"Lightmap size of shared part '{g.shared_part}': set it on the part's objects (Override Lightmap "
                     "Size of each object). The part is its own file used by every item that uses it, an override "
                     "here would only belong to this item")
-            else:
-                row.prop(g, "override_lightmap_size", text="", icon=ICON_DAYTIME, toggle=True)
-            if g.override_lightmap_size and not g.shared_part:
-                # own row: in the header the field squeezed the group name and buttons
-                size_row = box.row(align=True)
-                size_row.separator(factor=2)
-                size_row.prop(g, "lightmap_size", text="Override Lightmap Size")
 
             if g.shared_part:
                 # own row: next to the group type and buttons the name did not fit at the default sidebar width
@@ -809,6 +821,14 @@ class TM_PT_ItemCollection_Lightmap(Panel):
 
             if not g.show_expanded:
                 continue
+            if not g.shared_part:
+                # own line: in the header the toggle and field squeezed the group name and buttons
+                size_row = box.row(align=True)
+                size_row.separator(factor=2)
+                size_row.prop(g, "override_lightmap_size", text="Override Lightmap Size", icon=ICON_DAYTIME, toggle=True)
+                field = size_row.row(align=True)
+                field.enabled = g.override_lightmap_size
+                field.prop(g, "lightmap_size", text="")
             uv_overlap = box.column(align=True)
             row = uv_overlap.row(align=True)
             row.separator(factor=2)

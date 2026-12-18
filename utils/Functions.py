@@ -1962,27 +1962,23 @@ def debug(*args, pp=False, raw=False, add_to_list=False, save_list_to=None, clea
 
     if raw:
         base = ""
-    
-    print(base, end="")
-    if add_to_list:
-        debug_list += base
 
+    parts = [base]
     if pp is True:
         for arg in args:
-            pprint.pprint(arg, width=160)
-            if add_to_list:
-                debug_list += pprint.pformat(arg)
+            parts.append(pprint.pformat(arg, width=160) + "\n")
     else:
         for arg in args:
-            
-            text = " " + str(arg) 
-            print(text, end="")
-            if add_to_list:
-                debug_list += text
-    
-    print()
+            parts.append(" " + str(arg))
+    parts.append("\n")
+    out = "".join(parts)
+
+    print(out, end="")
+    if args or base:
+        from . import Log
+        Log.write(out)
     if add_to_list:
-        debug_list += "\n"
+        debug_list += out
 
     if save_list_to is not None:
         with open(fix_slash(save_list_to), "w") as f:

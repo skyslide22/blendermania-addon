@@ -168,18 +168,24 @@ def apply_attachment_preset(attachment: AttachmentProperties, name: str, slot: i
     return True
 
 
-def get_option_dict(option: AttachmentOptionProperties) -> dict[str, str]:
-    """one option (key/value pairs) as written into the config, empty keys/values are skipped"""
-    pairs: dict[str, str] = {}
+def get_option_pairs(option: AttachmentOptionProperties) -> list[list[str]]:
+    """key/value pairs in order, duplicate keys kept (variant tags: MatModifier=Grass, MatModifier=Dirt, ...);
+    empty keys/values are skipped"""
+    pairs: list[list[str]] = []
     for entry in option.entries:
         key = entry.key.strip()
         if not key:
             continue
         if key in ATTACHMENT_INT_KEYS:
-            pairs[key] = format_attachment_slot(entry.intValue)
+            pairs.append([key, format_attachment_slot(entry.intValue)])
         elif entry.value.strip():
-            pairs[key] = entry.value.strip()
+            pairs.append([key, entry.value.strip()])
     return pairs
+
+
+def get_option_dict(option: AttachmentOptionProperties) -> dict[str, str]:
+    """one option (key/value pairs) as written into the config, empty keys/values are skipped"""
+    return dict(get_option_pairs(option))
 
 
 def get_attachment_option_dicts(attachment: AttachmentProperties) -> list[dict[str, str]]:

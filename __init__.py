@@ -79,6 +79,8 @@ from .properties.AssetProperties            import register_asset_properties, un
 from .operators.OT_Map_Manipulate          import *
 from .operators.OT_NinjaRipper             import *
 from .operators.OT_Settings                import *
+from .operators.OT_BugReport               import TM_OT_CreateBugReport
+from .operators.OT_LibraryRepair           import TM_OT_RepairLibraryMaterials
 from .operators.OT_Items_Export            import *
 from .operators.OT_Materials               import *
 from .operators.OT_TextureMods             import TEXTURE_MOD_CLASSES
@@ -213,6 +215,8 @@ classes = (
     TM_OT_Settings_OpenBlendermaniaFolder,
     TM_OT_Settings_ClearCache,
     TM_OT_Settings_DebugAll,
+    TM_OT_CreateBugReport,
+    TM_OT_RepairLibraryMaterials,
     TM_OT_Settings_OpenConvertReport,
     TM_PT_Settings_Experimentals,
     TM_PT_Settings_Views,
@@ -449,6 +453,8 @@ def _add_nice_view_polls():
 
 
 def register():
+    from .utils import Log
+    Log.install(f"Blendermania {AddonUpdate.addon_version_label} | Blender {bpy.app.version_string}")
 
     register_panel_widgets()
 
@@ -672,6 +678,8 @@ def unregister():
     unregister_header_menus()
     from .panels.PT_Animation import unregister_preview_header
     unregister_preview_header()
+    from .utils import Log
+    Log.uninstall()
 
 @persistent
 def on_save_pre(what, idontknow) -> None:

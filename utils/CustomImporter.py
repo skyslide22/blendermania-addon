@@ -39,6 +39,12 @@ class ConvertResult():
         self.config = None
         self.embed_size = 0.0
         self.embed_refs: dict[str, float] = {}
+        # bug reports (last_convert.json): the converter input of this item
+        self.fbx_filepath = ""
+        self.gbx_filepath = ""
+        self.icon_path = ""
+        self.material_lib_path = ""
+        self.target_type = ""
 
 class ItemConvert(threading.Thread):
     def __init__(self, fbxfilepath: str, 
@@ -701,6 +707,11 @@ def _process_convert_queue():
     tm_props.NU_prevConvertDuration = tm_props.NU_convertDurationSinceStart
 
     _write_convert_report(results=_CONVERT_RESULTS)
+    try:
+        from .BugReport import save_last_convert
+        save_last_convert(_CONVERT_RESULTS)
+    except Exception as e:
+        debug(f"saving last convert info for bug reports failed: {e}")
 
     _convert_timer_running = False
     _CONVERT_THREADS.clear()
@@ -892,6 +903,7 @@ def _queue_failed_item(item: ExportedItem, message: str) -> None:
     result = ConvertResult()
     result.name_raw = get_path_filename(item.fbx_path, remove_extension=True)
     result.relative_fbx_filepath = fix_slash("Items/" + item.fbx_path.split("/Work/Items/")[-1])
+    result.fbx_filepath = fix_slash(item.fbx_path)
     result.item_error_message = message
     result.item_returncode = 1
     result.mesh_returncode = 0
@@ -931,6 +943,11 @@ def convert_fbx(item: ExportedItem) -> None:
     result.config                = item.config
     result.embed_size            = conversion.embed_size
     result.embed_refs            = conversion.embed_refs
+    result.fbx_filepath          = conversion.fbx_filepath
+    result.gbx_filepath          = conversion.gbx_item_filepath
+    result.icon_path             = conversion.icon_path or ""
+    result.material_lib_path     = conversion.material_lib_path or ""
+    result.target_type           = str(getattr(conversion.target_type, "value", conversion.target_type) or "")
 
     debug(f"convert done for index {item.assigned_index}, embed size: {result.embed_size}kb")
 

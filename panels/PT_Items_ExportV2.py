@@ -373,6 +373,8 @@ def draw_convert_panel(self:Panel) -> None:
         bcol = row.column(align=True)
         bcol.scale_x = 1.25
         bcol.operator("view3d.tm_open_convert_report", text="Show errors",  icon="HELP")
+        bcol = row.column(align=True)
+        bcol.operator("view3d.tm_create_bug_report", text="", icon="ERROR").items = "FAILED"
  
 
     # OK BUTTON

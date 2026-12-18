@@ -3,6 +3,37 @@ from bpy.props import *
 
 from ..properties.PlacementPatchProperties import CompatiblePatchGroupProperty, PlacementPatchProperties
 from ..properties.Functions import getSimpleGridParams
+from ..utils.Constants import PLACEMENT_SIZE_GROUPS
+
+
+# Size Group dropdown: a view on ST_sizeGroup (the stored string, exported/saved as before)
+_SIZE_NONE, _SIZE_OTHER = 100, 101
+
+def _size_group_items():
+    items = []
+    for i, (name, x, y, z, used_by) in enumerate(PLACEMENT_SIZE_GROUPS):
+        size = f"{x:g} x {y:g} x {z:g} m" if y else f"{x:g} x {z:g} m"
+        desc = f"Footprint {size} (Z across the block's attachment strip; must fit it to snap)"
+        desc += f". Vanilla: {used_by}" if used_by else ". Not used by vanilla items"
+        items.append((name, name, desc, "NONE", i))
+    items.append(("NONE", "None", "No size group: the item never snaps to blocks", "ERROR", _SIZE_NONE))
+    items.append(("OTHER", "Other", "A name that is not in the game's size table: the item never snaps to blocks", "ERROR", _SIZE_OTHER))
+    return items
+
+SIZE_GROUP_ITEMS = _size_group_items()
+_SIZE_INDEX = {s[0]: i for i, s in enumerate(PLACEMENT_SIZE_GROUPS)}
+
+def _get_size_group(self):
+    value = self.ST_sizeGroup
+    if not value:
+        return _SIZE_NONE
+    return _SIZE_INDEX.get(value, _SIZE_OTHER)
+
+def _set_size_group(self, value):
+    if value == _SIZE_NONE:
+        self.ST_sizeGroup = ""
+    elif value != _SIZE_OTHER:               # "Other" keeps the current custom name
+        self.ST_sizeGroup = PLACEMENT_SIZE_GROUPS[value][0]
 
 
 class PivotsProperties(bpy.types.PropertyGroup):
@@ -81,6 +112,8 @@ class PlacementProperties(bpy.types.PropertyGroup):
     CB_attachmentConfiguration     : BoolProperty(name="Attachment Configuration", default=False, description="Enable attachment pattern for item placement onto blocks.")
     
     ST_sizeGroup            : StringProperty(name="Size Group",    default="0x0")
+    LI_sizeGroup            : EnumProperty(name="Size Group", items=SIZE_GROUP_ITEMS, get=_get_size_group, set=_set_size_group,
+                                           description="Item footprint used when attaching to blocks: it must fit the block's attachment strip")
     CB_alwaysUp             : BoolProperty(name="Always Up",    default=False, description="Ensure items are always oriented upright during patch placement.")
     CB_alignToInterior      : BoolProperty(name="Align to Interior", default=False, description="Align items to the interior during patch placement.", update=_set_CB_alignToWorldDir_when_set_interior)
     CB_alignToWorldDir      : BoolProperty(name="Align to World Dir", default=False, description="Align items to the given world direction during patch placement.", update=_set_CB_alignToInterior_when_set_world)

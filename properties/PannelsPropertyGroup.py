@@ -63,7 +63,17 @@ def _get_ST_materialLinkSearchLibrary(self) -> str:
 def _set_ST_materialLinkSearchLibrary(self, value: str) -> None:
     """V2 link search field: only existing links of the selected collection can be chosen"""
     from ..utils.materialLib import get_materiallibrary_material_names
-    if value in get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary)):
+    names = get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary))
+    if value not in names and value:
+        # a Material Library asset dropped from the Asset Browser types its name (TM_RoadTech_asset): its MaterialLib name
+        try:
+            from ..utils.MaterialAssetsLibrary import materiallib_entry_for_asset
+            found = materiallib_entry_for_asset(value)
+        except Exception:
+            found = None
+        if found is not None and found[1] in names:
+            value = found[1]
+    if value in names:
         self.LI_materialLinkLibrary = value
 
 
@@ -385,7 +395,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     #materials          
     ST_selectedExistingMaterial : StringProperty(name="Material",                 update=updateMaterialSettings)
     #LI_materials                : EnumProperty(name="Material",                   items=getMaterials, update=updateMaterialSettings)
-    LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions())
+    LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions(), update=onMaterialActionChanged)
     LI_materialKind             : EnumProperty(name="Material Type", default="LINK", items=[
         # display order: Linked (default), Custom, Texture Set; the numbers are the stored values
         ("LINK", "Linked", "Default. A game material from the material library, optionally with color, physics or "

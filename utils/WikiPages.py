@@ -62,6 +62,9 @@ WIKI_TOPICS = {
     "grouping": {
         "extended": "Standard-05.-Mesh-Grouping"
     },
+    "icons": {
+        "extended": "Standard-74.-Item-Icons-&-Badges"
+    },
     "instances": {
         "extended": "Standard-40.-Collection-Instances"
     },

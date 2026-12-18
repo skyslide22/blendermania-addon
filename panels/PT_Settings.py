@@ -71,6 +71,7 @@ class TM_PT_Settings(Panel):
         row.operator("view3d.tm_checkfornewaddonrelease",   text="", icon=ICON_UPDATE)
         row.operator("view3d.tm_installaddonversion",       text="", icon="RECOVER_LAST")
         row.operator("view3d.tm_debug_all",                 text="", icon=ICON_DEBUG)
+        row.operator("view3d.tm_create_bug_report",         text="", icon="ERROR")
         
 
         if AddonUpdate.new_addon_available:

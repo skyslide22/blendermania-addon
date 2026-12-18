@@ -774,8 +774,13 @@ def props_to_dict(group):
     return out
 
 def props_from_dict(group, d):
+    # a group that redeclares `name` lists it twice; .get() returns the read-only builtin one
+    props = {}
+    for p in group.bl_rna.properties:
+        if p.identifier not in props or props[p.identifier].is_readonly:
+            props[p.identifier] = p
     for pid, val in d.items():
-        prop = group.bl_rna.properties.get(pid)
+        prop = props.get(pid)
         if prop is None or prop.is_readonly and prop.type not in {'POINTER', 'COLLECTION'}:
             continue
         try:

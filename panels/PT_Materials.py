@@ -258,6 +258,12 @@ class TM_PT_Materials(Panel):
         
 
 
+def _material_data_separator(left, right) -> None:
+    """line between the material selection and the data of the selected material (both columns: one line)"""
+    for col in (left, right):
+        col.separator(factor=1.0, type='LINE')
+
+
 def _effective_kind(tm_props, action_is_update: bool) -> str:
     """type switch value; on update the type of the selected material"""
     if not action_is_update:
@@ -354,7 +360,8 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         if action_is_update:
             left.label(text="Material")
             right.prop_search(tm_props, "ST_selectedExistingMaterial", bpy.data, "materials", text="")
-        left.label(text="Name")
+            _material_data_separator(left, right)
+        left.label(text="Blender Name")
         right.prop(tm_props, "ST_materialAddName", text="")
 
         layout.separator(factor=UI_SPACER_FACTOR)
@@ -405,6 +412,14 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         action = tm_props.LI_materialAction
         action_is_update = action == "UPDATE"
 
+        from ..utils.MaterialAssetsLibrary import missing_library_material_count
+        missing = missing_library_material_count()
+        if missing:
+            box = layout.box()
+            box.alert = True
+            box.label(text=f"{missing} material(s) from a missing library file", icon="ERROR")
+            box.operator("view3d.tm_repair_library_materials", icon="FILE_REFRESH")
+
         row = layout.row(align=True)
         left = row.column(align=True)
         left.scale_x = 0.8
@@ -434,8 +449,9 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         if action_is_update:
             left.label(text="Material")
             right.prop_search(tm_props, "ST_selectedExistingMaterial", bpy.data, "materials", text="")
+            _material_data_separator(left, right)
 
-        left.label(text="Name")
+        left.label(text="Blender Name")
         right.prop(tm_props, "ST_materialAddName", text="")
 
         if is_game_trackmania2020() and not action_is_update:
@@ -451,15 +467,18 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
 
             left.label(text="Link")
             collection_name = str(tm_props.LI_materialCollectionLibrary)
+            link_row = right.row(align=True)
             if is_link_search_synced(collection_name):
-                right.row().prop_search(
+                link_row.prop_search(
                     tm_props, "ST_materialLinkSearchLibrary", # value of selection
                     bpy.context.scene, "tm_props_linkedMaterialsLibrary", # list to search in
                     icon=ICON_LINKED,
                     text="")
             else:
                 request_link_search_sync()
-                right.row().prop(tm_props, "LI_materialLinkLibrary", text="")
+                link_row.prop(tm_props, "LI_materialLinkLibrary", text="")
+            # like the asset fields of custom materials: take the material selected in the Asset Browser
+            link_row.operator("tm.material_link_from_asset", text="", icon="EYEDROPPER")
 
             self.draw_library_shader(left, right, tm_props, collection_name)
 

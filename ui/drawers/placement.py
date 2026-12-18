@@ -241,10 +241,11 @@ def draw_item_placement_editor(layout, context, placement, section):
             draw_template_buttons(row, TL.KIND_PLACEMENT_CLASS, text="Insert Attachment Template...")
 
             row = attachment_body.row(align=True)
-            size_group_row = row.row(align=True)
-            size_group_row.enabled = False
-            size_group_row.prop(placement, "ST_sizeGroup", text="Size Group")
+            row.prop(placement, "LI_sizeGroup", text="Size Group")
             row.prop(placement, "CB_alwaysUp", text="Always Up", toggle=True, icon=ICON_AXIS_Z)
+            if placement.LI_sizeGroup in {"NONE", "OTHER"}:
+                shown = f"'{placement.ST_sizeGroup}'" if placement.ST_sizeGroup else "No size group"
+                attachment_body.label(text=f"{shown}: the item will not snap to blocks", icon="ERROR")
             row = attachment_body.row(align=True)
             row.prop(placement, "CB_alignToInterior", text="Align to Interior", icon="NONE", toggle=True)
             row.prop(placement, "CB_alignToWorldDir", text="Align to World Dir", icon="NONE", toggle=True)

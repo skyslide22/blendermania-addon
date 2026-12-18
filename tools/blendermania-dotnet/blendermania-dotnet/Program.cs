@@ -44,6 +44,23 @@ try
         return (int)ExitCodes.InvalidPayload;
     }
 
+    // bug reports: which converter build is installed (no payload)
+    if (command == "version")
+    {
+        static string Ver(Type t) =>
+            t.Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? t.Assembly.GetName().Version?.ToString() ?? "?";
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["Tool"] = Ver(typeof(ExitCodes)),
+            ["TM_CSharpMapping"] = Ver(typeof(TM_GenericMapping.Items.FbxGbxConversion.FbxGbxConversionInput)),
+            ["GBX.NET"] = Ver(typeof(Gbx)),
+            ["Runtime"] = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+        }));
+        return 0;
+    }
+
     var payload = args.ElementAtOrDefault(1);
     if (string.IsNullOrEmpty(payload))
     {

@@ -619,7 +619,8 @@ class AttachmentConfig:
 class VariantConfig:
     # one per Variant collection of an item in variants mode
     Name: str = ""
-    Tags: dict[str, str] = field(default_factory=dict)   # same key/value pairs as an attachment option
+    # [[key, value], ...]: a list, not a dict - the game allows duplicate keys (MatModifier=Grass, MatModifier=Dirt)
+    Tags: list[list[str]] = field(default_factory=list)
     HiddenInManualCycle: bool = False
 
 
