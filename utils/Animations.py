@@ -925,7 +925,7 @@ def register_animation_preview():
                                                         "lights follow the clock (restored when switched off)")
     S.tm_preview_active_collection_only = BoolProperty(
         name="Active Collection Only", default=True, update=_u_scope,
-        description="Preview only the item of the selected active object, else of the active collection (moving parts, particles, tree leaves, "
+        description="Preview only the item of the selected active object, else of the active collection (moving parts, FX, tree leaves, "
                     "UV animations). Scene Collection active = everything")
     bpy.utils.register_class(TM_OT_PreviewInputWatch)
     H = bpy.app.handlers

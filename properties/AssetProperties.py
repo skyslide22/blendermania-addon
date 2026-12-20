@@ -14,9 +14,10 @@ from bpy.props import (
 from bpy.types import PropertyGroup
 from ..properties.PropertyFunctions import enum_items
 from ..utils.ItemsExportV2Models import LegacyGameplayId, MaterialId
-from ..utils.AssetLibraryFunctions import DEFAULT_REL_BITMAP_DIR, heal_image_paths, image_poll, on_image_changed, on_render_prop_changed, poll_asset
+from ..utils.AssetLibraryFunctions import DEFAULT_REL_BITMAP_DIR, heal_image_paths, image_asset_poll, image_poll, on_image_changed, on_render_prop_changed, poll_asset
 from .PropertyIdentifiers import AssetProp
 from ..utils.UvAnimPreview import on_anim_prop_changed
+from ..utils.SoundAssets import MODES as SOUND_MODES, sound_poll
 
 
 ASSET_TYPES = [
@@ -25,6 +26,7 @@ ASSET_TYPES = [
     ("TEXTURESET", "TextureSet", "Material for Tree Models"),
     ("CUSTOMMATERIAL", "Custom Material", "Own or game textures on a Nadeo shading model"),
     ("LIGHTANIM", "Light Animation", "Brightness/colour loop for lights (a color ramp, baked to an image at export)"),
+    ("SOUND", "Sound", "Audio file for FX sound emitters (written as .Sound.Gbx)"),
 ]
 
 # asset types that only reference other assets: no image, no file, nothing to convert
@@ -279,6 +281,65 @@ class AssetCustomMaterialProperties(PropertyGroup):
     uv_anims_index: IntProperty(default=0)
 
 
+class AssetSoundRecord(PropertyGroup):
+    """Record stored on bpy.types.Sound as snd.tm_sound_asset (the audio store, like tm_image_asset)."""
+    is_managed: BoolProperty(default=False)
+    sha256: StringProperty()
+    source_sha256: StringProperty(description="Hash of the imported file (differs from sha256 when it was converted)")
+    rel_path: StringProperty(description="Library-root-relative, forward slashes", default="")
+    original_name: StringProperty(description="Display only", default="")
+    converted: BoolProperty(default=False, description="Converted to a game-ready .wav on import (a generated file)")
+
+
+class AssetSoundVariation(PropertyGroup):
+    """one more audio file of a SOUND asset: the .Sound.Gbx becomes a multi sound (CPlugSoundMulti)"""
+    audio: PointerProperty(type=bpy.types.Sound, name="Audio", poll=sound_poll)
+
+
+SOUND_PICK_MODES = [
+    ("ForceRandom", "Random", "A random file each time the sound plays (game: PartDetached, WheelsHit)"),
+    ("Scale", "By Intensity (U22)",
+     "The sound node's U22 picks: 0 = always the first file, higher = random (tested in game; game: BodyHit)"),
+]
+
+
+class AssetSoundProperties(PropertyGroup):
+    """Settings of a SOUND asset, written into its .Sound.Gbx (not used for copied game sounds)."""
+    audio: PointerProperty(type=bpy.types.Sound, name="Audio", poll=sound_poll)
+    game_sound: StringProperty(
+        name="Game Sound",
+        description="Library-relative path of a copied game .Sound.Gbx. Set = used as it is, no .Sound.Gbx written")
+    mode: EnumProperty(name="Mode", items=SOUND_MODES, default="Spatialised")
+    volume_db: FloatProperty(name="Volume", default=0.0, soft_min=-30.0, soft_max=12.0, subtype="NONE",
+                             description="Volume in dB (game sounds use -11 .. +3 dB)")
+    pitch: FloatProperty(name="Pitch", default=1.0, min=0.1, soft_max=4.0,
+                         description="Playback speed factor (1 = original)")
+    looping: BoolProperty(name="Loop", default=False,
+                          description="Loop the sound while its fx node plays (off = one-shot)")
+    ref_distance: FloatProperty(name="Full Volume Distance", default=24.0, min=0.0, unit="LENGTH",
+                                description="Distance up to which the sound plays at full volume (game default 24 m)")
+    use_max_distance: BoolProperty(name="Max Distance", default=False,
+                                   description="Silent beyond a distance (off = no limit, game default)")
+    max_distance: FloatProperty(name="Max Distance", default=200.0, min=0.0, unit="LENGTH",
+                                description="Distance where the sound is silent")
+    fade_in: FloatProperty(name="Fade In", default=0.0, min=0.0, soft_max=5.0, unit="TIME_ABSOLUTE",
+                           description="Seconds the sound fades in when it starts (tested in game; the game uses it on "
+                                       "loops only)")
+    fade_out: FloatProperty(name="Fade Out", default=0.0, min=0.0, soft_max=5.0, unit="TIME_ABSOLUTE",
+                            description="Seconds the sound fades out when it is stopped: its fx node turns inactive "
+                                        "with Play once off (tested in game: a fade instead of a hard cut)")
+    variations: CollectionProperty(type=AssetSoundVariation, name="Variations",
+                                   description="More audio files: the game plays one of them each time")
+    pick: EnumProperty(name="Pick", items=SOUND_PICK_MODES, default="ForceRandom",
+                       description="How the game picks a file when there are variations")
+    avoid_repeats: BoolProperty(name="Avoid Repeats", default=True,
+                                description="Never the same file twice in a row (game: AvoidDuplicates)")
+    pitch_variance: FloatProperty(name="Random Pitch", default=0.0, min=0.0, max=0.5, subtype="FACTOR",
+                                  description="Random pitch change per play, 0.1 = +-10 % (game sounds: 0 .. 0.15)")
+    volume_variance: FloatProperty(name="Random Volume", default=0.0, min=0.0, max=0.5, subtype="FACTOR",
+                                   description="Random volume change per play (game sounds: 0 .. 0.2)")
+
+
 class AssetImageProperties(PropertyGroup):
     """Record stored on bpy.types.Image as img.tm_image_asset."""
     is_managed: BoolProperty(default=False)
@@ -298,6 +359,10 @@ class AssetProperties(PropertyGroup):
     
     image: PointerProperty(type=bpy.types.Image, name="Image",
                            poll=image_poll, update=on_image_changed)
+    image_asset: PointerProperty(type=bpy.types.Material, name="Image Asset", poll=image_asset_poll,
+                                 update=on_image_changed,
+                                 description="Bitmap only: use the image of an existing Image asset instead of an "
+                                             "imported image (the imported image is used while this is empty)")
 
 
     relative_path: StringProperty(
@@ -312,6 +377,7 @@ class AssetProperties(PropertyGroup):
     imageFile: PointerProperty(type=AssetImgFileProperties)
     texture_set: PointerProperty(type=AssetTextureSetProperties)
     custom_material: PointerProperty(type=AssetCustomMaterialProperties)
+    sound: PointerProperty(type=AssetSoundProperties)
 
     game_path: StringProperty(
         name="Game Path",
@@ -444,6 +510,9 @@ classes = (
     AssetUvAnimProperties,
     AssetCustomMaterialProperties,
     AssetImageProperties,
+    AssetSoundRecord,
+    AssetSoundVariation,
+    AssetSoundProperties,
     AssetProperties,
 )
 
@@ -459,6 +528,7 @@ def register_asset_properties():
         type=bpy.types.Material,
         poll=lambda s, m: getattr(m.tm_asset_properties, AssetProp.IS_ASSET, False))
     bpy.types.Image.tm_image_asset = PointerProperty(type=AssetImageProperties)
+    bpy.types.Sound.tm_sound_asset = PointerProperty(type=AssetSoundRecord)
     bpy.types.Scene.tm_asset_copy_images = BoolProperty(
         name="Copy Images", default=False,
         description="Copy imported images into this library's image store, so they can be changed without touching "
@@ -472,6 +542,7 @@ def unregister_asset_properties():
     unregister_active_sync()
 
     del bpy.types.Scene.tm_asset_copy_images
+    del bpy.types.Sound.tm_sound_asset
     del bpy.types.Image.tm_image_asset
     del bpy.types.Scene.tm_active_material
     del bpy.types.Scene.tm_new_asset_name

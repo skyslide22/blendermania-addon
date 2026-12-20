@@ -115,7 +115,7 @@ WIKI_TOPICS = {
         "extended": "Standard-00.-Overview-&-Migrating-from-Legacy"
     },
     "particle_fx": {
-        "extended": "Standard-51.-Particle-FX"
+        "extended": "Standard-51.-FX"
     },
     "pivots_magnets": {
         "extended": "Standard-22.-Pivots-&-Magnets"

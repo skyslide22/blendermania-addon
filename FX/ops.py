@@ -47,7 +47,7 @@ class TMFX_OT_import(_Base, ImportHelper):
 class TMFX_OT_import_gbx(_Base, ImportHelper):
     """Load a particle GBX from the game (*.ParticleModel.Gbx emitter or *.FxSys.Gbx), e.g. from a pak extract.
     Bitmaps are matched to bitmap assets by name; other references are left empty"""
-    bl_idname, bl_label = "tm_fx.import_gbx", "Import Particle GBX"
+    bl_idname, bl_label = "tm_fx.import_gbx", "Import FX GBX"
     filter_glob: StringProperty(default="*.Gbx;*.gbx", options={"HIDDEN"})
     as_template: BoolProperty(name="Use as template", default=True,
                               description="Changed values are highlighted relative to this file")
@@ -74,7 +74,7 @@ class TMFX_OT_import_gbx(_Base, ImportHelper):
             name = os.path.basename(self.filepath).split(".")[0]
             root = codec.wrap_emitter(schema, root, name)
         elif root.get("$class") != ROOT_CLASS:
-            self.report({"ERROR"}, f"{root.get('$class')} is not a particle emitter or fx system")
+            self.report({"ERROR"}, f"{root.get('$class')} is not a particle emitter or FX system")
             return {"CANCELLED"}
         warnings = [line[len("WARNING: "):] for line in res.stdout.splitlines() if line.startswith("WARNING: ")]
         warnings += bridge.import_document(_s(context), {"vfx": root}, self.as_template)

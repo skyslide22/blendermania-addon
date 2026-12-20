@@ -162,6 +162,66 @@
        "Reset to default (1)"
       ]
      ]
+    },
+    "Sound": {
+     "label": "Sound",
+     "status": "verified",
+     "tooltip": "Sound asset (Asset Library > Sound: own audio or a copied game .Sound.Gbx). Plays while the node is active, i.e. under a Condition node: the condition is the trigger. Positional or 2D depending on the sound's Mode. Tested in game (FxResearch rounds 15-18)."
+    },
+    "U16": {
+     "label": "Joint",
+     "default": "",
+     "status": "guess",
+     "tooltip": "Joint the sound is attached to. Empty = the fx position (items). Nadeo's car fx use wheel joints ('FLWheel')."
+    },
+    "U17": {
+     "label": "Play once",
+     "default": 1,
+     "status": "verified",
+     "choices": [
+      [
+       0,
+       "Repeat while active (0)"
+      ],
+      [
+       1,
+       "Once (1)"
+      ]
+     ],
+     "tooltip": "1 = one-shot: starts when the node becomes active (condition turns true) and plays to the end, even with a 100 ms condition window. 0 = restarts every time it ends while the node stays active and is cut off when it turns inactive (tested in game; windows matched to the sound length still retrigger sometimes). Nadeo: 1 on the water splash one-shots."
+    },
+    "U18": {
+     "default": 0,
+     "status": "guess",
+     "tooltip": "Unknown, 0 in every Nadeo sound node."
+    },
+    "U19": {
+     "label": "Volume",
+     "default": "4",
+     "status": "verified",
+     "tooltip": "Volume expression (tested in game: \"0\" silent, higher = louder; \"4\" = normal, used in items). Nadeo: \"4\", \"2\", \"clamp(len(HorzVel) / 50., 0.5, 1.) * 2\". The preview reads a plain number as volume x value/4."
+    },
+    "U20": {
+     "default": 0,
+     "status": "guess",
+     "tooltip": "Float bits, keep 0. Tested in game: 0 normal; 0.3 / 1 / 3 cut the sound shortly and bring it back, sometimes restarting quieter and fading in (a fade / crossfade time for looping sounds?). Nadeo: 0.3 on the wheel loops, 0 on one-shots."
+    },
+    "U21": {
+     "label": "Pitch",
+     "default": "1",
+     "status": "verified",
+     "tooltip": "Pitch and speed expression together, like a playback rate (tested in game: \"0.5\" = an octave lower and twice as long, \"2\" higher and shorter; \"1\" = normal). Nadeo: \"1\", \"1-0.4*FLWheelImmersionCoef\"."
+    },
+    "U22": {
+     "label": "Intensity",
+     "default": "-1",
+     "status": "verified",
+     "tooltip": "Intensity input of the sound (expression). Picks the audio file of a multi sound whose Pick is 'By Intensity': 0 = the first file, higher = a random one (tested). No audible effect on a sound with one file. Nadeo: \"-1\" or an impact strength."
+    },
+    "U24": {
+     "default": 4,
+     "status": "guess",
+     "tooltip": "Unknown, keep 4. 0 / 1 / 4 / 8 sound the same in items (tested). 4 in every Nadeo sound node."
     }
    }
   },
@@ -248,7 +308,8 @@
   "InputClassId": {
    "default": 4294967295,
    "status": "guess",
-   "tooltip": "Expression context class (ExtraContextClassId?). 0xFFFFFFFF = none (Time still works). Nadeo uses 789434368 (0x2F0D8000) for UISequence / DecorationColorHSL; in items DecorationColorHSL.x gave plain red (not available)."
+   "tooltip": "Inputs the expressions can read besides Time. 789434368 (0x2F0D8000) = arena state, from Nadeo's podium sparkler: gives UISequence for conditions like UISequence == 'Podium' / 'Playing' / 'Finish' / 'Intro' / 'EndRound' (tested in items; 'UIInteraction' crashes the editor). DecorationColorHSL gave plain red in items. 4294967295 = none: only Time.",
+   "label": "Input context"
   },
   "OutputClassId": {
    "default": 4294967295,

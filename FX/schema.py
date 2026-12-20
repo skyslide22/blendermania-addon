@@ -41,7 +41,10 @@ STATUSES = ("verified", "named", "guess", "unknown")
 #: Only named node members: the converter writes those as file references
 #: (``node.References.<Member>``), anonymous chunk members can not hold one and stay .Gbx paths.
 #: Materials/shaders are plain path strings until custom particle materials are needed.
-ASSET_REFS = {"CPlugBitmap": "BITMAP"}
+ASSET_REFS = {"CPlugBitmap": "BITMAP", "CPlugSound": "SOUND"}
+#: refs on archive structs that are assets too: EffectNode.Sound (the converter sets its file reference like on
+#: nodes, tested in game: FxResearch round 18)
+ARCHIVE_ASSET_REFS = {"CPlugSound"}
 SCALAR_TYPES = {"int", "float", "bool", "string", "enum"}
 
 
@@ -109,7 +112,8 @@ class Field:
     @property
     def asset_type(self) -> Optional[str]:
         """Addon asset type for ref fields that are authored as asset (see ASSET_REFS), else None."""
-        if self.type == "ref" and self.scope == "node" and not self.array:
+        if self.type == "ref" and not self.array and (
+                self.scope == "node" or (self.scope == "archive" and self.ref in ARCHIVE_ASSET_REFS)):
             return ASSET_REFS.get(self.ref)
         return None
 

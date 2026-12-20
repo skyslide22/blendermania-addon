@@ -180,6 +180,8 @@ class TM_OT_ImportImage(Operator, ImportHelper):
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
 
+        if props.asset_type == "BITMAP" and props.image_asset is not None:
+            props.image_asset = None    # an imported image replaces the Image asset reference
         props.image = img           # update callback re-syncs the preview
         assign_image(mat, img)      # explicit, in case the value did not change
 
@@ -194,6 +196,171 @@ class TM_OT_ImportImage(Operator, ImportHelper):
             self.report({"INFO"}, f"{how if created else 'Reused existing'}: {rel}")
         props.exported_path = str(blend_dir() / rel)
         return {"FINISHED"}
+
+
+def _active_sound_asset(context):
+    mat = active_asset(context)
+    if mat is None or mat.library is not None or mat.tm_asset_properties.asset_type != "SOUND":
+        return None
+    return mat
+
+
+class TM_OT_ImportAudio(Operator, ImportHelper):
+    bl_idname = "tm.import_audio"
+    bl_options = {"UNDO"}
+    bl_label = "Import Audio"
+    bl_description = ("Pick an audio file for the active sound asset. A 16-bit mono 44.1 kHz .wav is stored as it is "
+                      "(edit it later in place), anything else (mp3, ogg, flac, stereo...) is converted to one")
+
+    filter_glob: StringProperty(default="*.wav;*.ogg;*.mp3;*.flac;*.aif;*.aiff;*.m4a", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_audio_file
+        mat = _active_sound_asset(context)
+        props = mat.tm_asset_properties
+        try:
+            snd, created, converted = import_audio_file(self.filepath)
+        except Exception as e:
+            self.report({"ERROR"}, f"Could not import audio: {e}")
+            return {"CANCELLED"}
+        props.sound.audio = snd
+        props.sound.game_sound = ""
+        props.exported_path = ""
+        rel = snd.tm_sound_asset.rel_path
+        if converted:
+            self.report({"INFO"}, f"Converted to a game-ready wav: {rel}")
+        else:
+            self.report({"INFO"}, f"{'Stored' if created else 'Reused existing'}: {rel}")
+        return {"FINISHED"}
+
+
+class TM_OT_AddSoundVariation(Operator, ImportHelper):
+    bl_idname = "tm.add_sound_variation"
+    bl_options = {"UNDO"}
+    bl_label = "Add Variation"
+    bl_description = ("Add more audio files to the active sound asset: the game plays one of them each time "
+                      "(written as multi sound). Stored / converted like Import Audio")
+
+    filter_glob: StringProperty(default="*.wav;*.ogg;*.mp3;*.flac;*.aif;*.aiff;*.m4a", options={"HIDDEN"})
+    files: bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})
+    directory: StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        mat = _active_sound_asset(context)
+        return mat is not None and not mat.tm_asset_properties.sound.game_sound
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_audio_file
+        mat = _active_sound_asset(context)
+        s = mat.tm_asset_properties.sound
+        paths = [str(Path(self.directory) / f.name) for f in self.files if f.name] or [self.filepath]
+        added = 0
+        for path in paths:
+            try:
+                snd, _created, _converted = import_audio_file(path)
+            except Exception as e:
+                self.report({"ERROR"}, f"Could not import {Path(path).name}: {e}")
+                continue
+            if snd == s.audio or any(v.audio == snd for v in s.variations):
+                continue
+            s.variations.add().audio = snd
+            added += 1
+        mat.tm_asset_properties.exported_path = ""
+        self.report({"INFO"}, f"{added} variation(s) added")
+        return {"FINISHED"} if added else {"CANCELLED"}
+
+
+class TM_OT_RemoveSoundVariation(Operator):
+    bl_idname = "tm.remove_sound_variation"
+    bl_options = {"UNDO"}
+    bl_label = "Remove Variation"
+    bl_description = "Remove this audio file from the sound asset (the file stays in the library)"
+
+    index: bpy.props.IntProperty(default=-1, options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        s = _active_sound_asset(context).tm_asset_properties.sound
+        if not 0 <= self.index < len(s.variations):
+            return {"CANCELLED"}
+        s.variations.remove(self.index)
+        return {"FINISHED"}
+
+
+class TM_OT_ImportGameSound(Operator, ImportHelper):
+    bl_idname = "tm.import_game_sound"
+    bl_options = {"UNDO"}
+    bl_label = "Add Game Sound"
+    bl_description = ("Pick a game .Sound.Gbx (e.g. from a pak extract). It is copied into the library with the audio "
+                      "files it references and used as it is (its own volume / distance settings)")
+
+    filter_glob: StringProperty(default="*.Sound.Gbx;*.sound.gbx", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_game_sound
+        mat = _active_sound_asset(context)
+        props = mat.tm_asset_properties
+        try:
+            rel, missing = import_game_sound(self.filepath)
+        except Exception as e:
+            self.report({"ERROR"}, f"Could not copy the game sound: {e}")
+            return {"CANCELLED"}
+        props.sound.game_sound = rel
+        props.sound.audio = None
+        props.exported_path = ""
+        if missing:
+            self.report({"WARNING"}, f"Copied {rel}, but these files were not found next to it: {', '.join(missing)}")
+        else:
+            self.report({"INFO"}, f"Copied {rel}")
+        return {"FINISHED"}
+
+
+class TM_OT_PlaySoundAsset(Operator):
+    bl_idname = "tm.play_sound_asset"
+    bl_label = "Play"
+    bl_description = "Play / stop the active sound asset (volume and pitch applied, not positional)"
+
+    @classmethod
+    def poll(cls, context):
+        mat = active_asset(context)
+        return mat is not None and mat.tm_asset_properties.asset_type == "SOUND"
+
+    def execute(self, context):
+        from ..utils import SoundAssets
+        mat = active_asset(context)
+        key = ("asset", mat.name_full)
+        if SoundAssets.is_playing(key):
+            SoundAssets.stop(key)
+            return {"FINISHED"}
+        if not SoundAssets.play_asset(key, mat, intensity=1.0):
+            self.report({"WARNING"}, "Nothing to play (no audio, or Blender can't read it)")
+            return {"CANCELLED"}
+        _redraw_while_playing(key)
+        return {"FINISHED"}
+
+
+def _redraw_while_playing(key) -> None:
+    """keeps the Play / Stop button current: redraws the sidebars until the sound has ended"""
+    def tick():
+        from ..utils import SoundAssets
+        for win in bpy.context.window_manager.windows:
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+        return 0.25 if SoundAssets.is_playing(key) else None
+    bpy.app.timers.register(tick, first_interval=0.25)
 
 
 class TM_OT_ExportAssetLibrary(ProgressTaskMixin, Operator):
@@ -760,6 +927,11 @@ classes = (
     TM_OT_RenameMaterialAsset,
     TM_OT_RemoveMaterialAsset,
     TM_OT_ImportImage,
+    TM_OT_ImportAudio,
+    TM_OT_AddSoundVariation,
+    TM_OT_RemoveSoundVariation,
+    TM_OT_ImportGameSound,
+    TM_OT_PlaySoundAsset,
     TM_OT_ExportAssetLibrary,
     TM_OT_CopyAssetErrors,
     TM_OT_OpenLibraryFolder,

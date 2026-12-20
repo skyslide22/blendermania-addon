@@ -680,6 +680,12 @@ def _asset_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConf
                                      "Open Library .blend, then TM Asset > Export > Export All)")
                 else:
                     _drop(asset_mat, "Texture.Gbx not exported yet (Export All in its .blend)")
+        elif props.asset_type == "SOUND":
+            path = str(blend_dir(asset_mat) / gbx_rel_path(asset_mat))
+            asset = AssetConfig(Id=asset_mat.name, Path=path, Type=AssetType.Sound)
+            if not os.path.isfile(path):
+                _drop(asset_mat, "Sound.Gbx not exported yet (Asset Library > Export in its .blend)")
+                return None
         else:
             return None
     except (RuntimeError, ValueError) as e:
@@ -689,7 +695,7 @@ def _asset_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConf
         asset = AssetConfig(
             Id=asset_mat.name,
             Path=props.exported_path,
-            Type=AssetType.ImgFile if props.asset_type == "IMAGE" else AssetType.Bitmap,
+            Type={"IMAGE": AssetType.ImgFile, "SOUND": AssetType.Sound}.get(props.asset_type, AssetType.Bitmap),
         )
     # resolve links (Documents/Trackmania -> real folder): the converter writes the item to its real path, and a
     # gbx reference can only be made relative if the asset path is on the same real drive/folder tree

@@ -218,6 +218,7 @@ class AssetType(str, Enum):
     Bitmap = "Bitmap"
     GameTexture = "GameTexture"   # path inside the game data (custom materials), nothing is shipped
     Part = "Part"                 # shared part file (Items/_Blendermania/GbxAssets/ItemParts/...), see utils/SharedParts.py
+    Sound = "Sound"               # .Sound.Gbx referenced by particle fx sound emitters (asset type SOUND)
 
 class MaterialConfigType(str, Enum):
     Link = "Link"
@@ -626,7 +627,7 @@ class VariantConfig:
 
 @dataclass
 class ParticleFxConfig:
-    # one per particle fx empty (FX package); placed at the fbx node named Name (object name, contains _particleFX_)
+    # one per particle fx empty (FX package); placed at the fbx node named Name (object name, contains _FX_)
     Name: str = ""
     Variant: str | None = None       # variant (ItemConfig.Variants[].Name) it belongs to, None: part of every variant
     Fx: dict[str, Any] = field(default_factory=dict)   # tm-fx/1 document, root CPlugFxSystem (FX.api.export_fx)

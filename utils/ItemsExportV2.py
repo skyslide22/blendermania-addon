@@ -179,7 +179,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         fx_errors = get_particle_fx_issues(objs)
         if fx_errors:
-            show_report_popup("Invalid particle fx", (
+            show_report_popup("Invalid FX", (
                 f"<{coll.name}> skipped:",
                 *(f"  - {msg}" for msg in fx_errors),
             ))

@@ -32,7 +32,7 @@ KIND_PARTICLE_FX = "particle_fx"
 KIND_LIGHT_ANIMATION = "light_animation"
 
 KIND_LABELS = {KIND_PLACEMENT: "Placement Parameters", KIND_PLACEMENT_CLASS: "Attachment (Placement Class)",
-               KIND_PARTICLE_FX: "Particle FX", KIND_LIGHT_ANIMATION: "Light Animation"}
+               KIND_PARTICLE_FX: "FX", KIND_LIGHT_ANIMATION: "Light Animation"}
 
 FILE_FORMAT = "blendermania-template/1"
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

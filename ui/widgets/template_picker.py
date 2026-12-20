@@ -74,7 +74,7 @@ def _local_data(kind: str, context):
     if kind == TL.KIND_PARTICLE_FX:
         s = _fx_settings(context)
         if s is None:
-            return None, "Select a particle fx empty"
+            return None, "Select an FX empty"
         from ...FX import bridge
         return bridge.export_document(s), ""
     if kind == TL.KIND_LIGHT_ANIMATION:
@@ -116,7 +116,7 @@ class TM_OT_TemplatePick(Operator):
             if v is not None:
                 _target[key] = v
         if self.kind == TL.KIND_PARTICLE_FX and _fx_settings(context) is None:
-            self.report({"ERROR"}, "Select a particle fx empty")
+            self.report({"ERROR"}, "Select an FX empty")
             return {"CANCELLED"}
         context.window_manager.invoke_search_popup(self)
         return {"RUNNING_MODAL"}

@@ -1,0 +1,54 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Sound once on condition",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 1,
+        "Name": "Every 3 s",
+        "Condition": "frac(Time/3000)*3000 < 100",
+        "Child": {
+         "$struct": "CPlugFxSystem.EffectNode",
+         "props": {
+          "Type": 5,
+          "Name": "Sound",
+          "Sound": "",
+          "U16": "",
+          "U17": 1,
+          "U18": 0,
+          "U19": "4",
+          "U20": 0,
+          "U21": "1",
+          "U22": "-1",
+          "U24": 4
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

@@ -175,6 +175,8 @@ FUNCTIONS = {
     "val_follow": (2, 4, lambda cur, target, *rest: target),
     "angle_follow": (2, 4, lambda cur, target, *rest: target),
     "normalize_angle": (1, 1, lambda a, r: math.atan2(math.sin(a), math.cos(a))),
+    # item fx have no events: IsEvent('...') is always true in items (tested: Checkpoint, Waypoint, Trigger, Finish)
+    "IsEvent": (1, 1, lambda a, r: 1.0),
 }
 _RANDOM = {"rand", "rand01"}
 _BINARY = {
@@ -198,8 +200,10 @@ GAME_FUNCTIONS = {
     "min", "max", "clamp", "sat", "lerp", "pow", "sqrt", "sqr", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
     "frac", "abs", "sign", "dot", "cross", "len", "normalize", "yaw", "comp", "rad2deg", "deg2rad", "rand", "rand01",
     "smoothstep", "select", "mod", "div", "not", "and", "normalize_angle", "val_follow", "angle_follow",
-    "float2", "float3", "float4",
+    "float2", "float3", "float4", "IsEvent",
 }
+# UISequence values that crash: 'UIInteraction' crashed the editor right after validation (tested, FxEvents2)
+CRASHING_SEQUENCES = ("UIInteraction",)
 # Context inputs that need no InputClassId (Time in ms). Other names must be variables of the fx system.
 GAME_INPUTS = {"Time"}
 # Inputs of the Nadeo podium / decoration context (InputClassId 0x2F0D8000)
@@ -409,7 +413,13 @@ def check_expr(text, variables=(), context=False) -> tuple[list, list]:
               for n in sorted(p.names - known)]
     if stack > MAX_STACK:
         errors.append(f"'{text[:40]}...' is nested {stack} deep (max {MAX_STACK}: crashes the game)")
-    return errors, [f"'{text}': {w}" for w in p.problems]
+    for seq in CRASHING_SEQUENCES:
+        if f"'{seq}'" in text:
+            errors.append(f"'{text}': UISequence '{seq}' crashes the editor (tested)")
+    warnings = [f"'{text}': {w}" for w in p.problems]
+    if "IsEvent" in p.functions:
+        warnings.append(f"'{text}': IsEvent() is always true in items (items get no events, tested)")
+    return errors, warnings
 
 
 def truthy(v) -> bool:

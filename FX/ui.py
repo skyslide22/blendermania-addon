@@ -33,7 +33,8 @@ def draw_field(layout, pg, f, settings, path):
     if t == "opaque":
         layout.label(text=f"{f.label}: not editable ({f.ref}), omitted", icon="LOCKED")
     elif f.asset_type:
-        row = draw_asset_field(layout, pg, f.key, f.asset_type, text=label, icon="TEXTURE")
+        row = draw_asset_field(layout, pg, f.key, f.asset_type, text=label,
+                               icon="SOUND" if f.asset_type == "SOUND" else "TEXTURE")
         if bridge.is_changed(settings, path, pg, f):
             _op(row, "tm_fx.reset", "", "LOOP_BACK", path=path, key=f.key)
     elif t in ("node", "struct") and f.boxed:   # optional single child stored as 0..1 collection
@@ -163,8 +164,8 @@ class _Panel:
 
 
 class TMFX_PT_main(_Panel, bpy.types.Panel):
-    """Particle fx of the active empty, written to ItemConfig.ParticleFx on export"""
-    bl_label, bl_idname = "Particle FX", "TMFX_PT_main"
+    """FX system (particles, sounds, conditions) of the active empty, written to ItemConfig.ParticleFx on export"""
+    bl_label, bl_idname = "FX", "TMFX_PT_main"
     bl_parent_id = "TM_PT_ObjectManipulationsV2"
     bl_order = 15
 

@@ -277,12 +277,14 @@ class ConvertFbxToGbxPayload:
 
 class ConvertAssetPayload:
     # must match the AssetType enum order in ConvertAsset.cs
-    _ASSET_TYPE_TO_INT = {"BITMAP": 0}
+    _ASSET_TYPE_TO_INT = {"BITMAP": 0, "SOUND": 1}
 
-    def __init__(self, AssetType: str, AssetPath: str, BitmapPayload: dict | None = None):
+    def __init__(self, AssetType: str, AssetPath: str, BitmapPayload: dict | None = None,
+                 SoundPayload: dict | None = None):
         self.AssetType = AssetType
         self.AssetPath = AssetPath
         self.BitmapPayload = BitmapPayload
+        self.SoundPayload = SoundPayload
 
     def jsonable(self):
         d = dict(self.__dict__)
@@ -424,8 +426,9 @@ def run_convert_asset(
     asset_type: str,
     asset_path: str,
     bitmap_payload: dict | None = None,
+    sound_payload: dict | None = None,
 ) -> DotnetExecResult:
-    payload = ConvertAssetPayload(asset_type, asset_path, bitmap_payload)
+    payload = ConvertAssetPayload(asset_type, asset_path, bitmap_payload, sound_payload)
     return _run_dotnet(CONVERT_ASSET, json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False))
 
 def run_convert_fx_to_json(gbx_path: str, output_path: str) -> DotnetExecResult:
@@ -441,6 +444,10 @@ def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_outpu
         "GlbOutputPath": glb_output_path,
         "ConfigOutputPath": config_output_path,
     }
+    from .Folders import gbx_assets_sub
+    extract = gbx_assets_sub("ImportedSounds")    # sounds embedded in the item's fx -> own .Sound.Gbx (Sound assets)
+    if extract is not None:
+        payload["ExtractDirectory"] = str(extract)
     return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
 
 def run_sync_map(payload: dict) -> DotnetExecResult:

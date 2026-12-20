@@ -18,7 +18,37 @@ def _settings(obj):
 def export_fx(obj, asset_ref=None):
     """``{"format", "vfx"}`` document. ``asset_ref(material) -> asset id`` registers the
     bitmap assets of the item (see ItemConfigBuilder._asset_ref); default: material name."""
-    return bridge.export_document(_settings(obj), asset_ref)
+    doc = bridge.export_document(_settings(obj), asset_ref)
+    _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
+    return doc
+
+
+def _empty_sound(node) -> bool:
+    p = node.get("props") if isinstance(node, dict) else None
+    return isinstance(p, dict) and p.get("Type") == 5 and not p.get("Sound")
+
+
+def _drop_empty_sounds(node) -> int:
+    """remove sound emitter nodes without a sound (templates leave the sound to pick; an empty sound node was never
+    tested in game). A Condition whose child is such a node gets an empty group. Returns the number removed."""
+    p = node.get("props") if isinstance(node, dict) else None
+    if not isinstance(p, dict):
+        return 0
+    n = 0
+    kids = p.get("Children")
+    if isinstance(kids, list):
+        keep = [k for k in kids if not _empty_sound(k)]
+        n += len(kids) - len(keep)
+        p["Children"] = keep
+        for k in keep:
+            n += _drop_empty_sounds(k)
+    child = p.get("Child")
+    if _empty_sound(child):
+        p["Child"] = {"$struct": "CPlugFxSystem.EffectNode", "props": {"Type": 0, "Name": "", "Children": []}}
+        n += 1
+    elif isinstance(child, dict):
+        n += _drop_empty_sounds(child)
+    return n
 
 
 def import_fx(obj, data, as_template=False) -> list:
@@ -42,10 +72,11 @@ def get_fx_issues(obj) -> list:
     root = doc["vfx"]["props"].get("Root") or {}
     if root.get("props", {}).get("Type", -1) < 0:
         issues.append(f"<{obj.name}>: root effect node has no type")
+    from .schema import ASSET_REFS
     for mat in bridge.used_assets(s.vfx, ROOT_CLASS):
         props = mat.tm_asset_properties
-        if props.asset_type != "BITMAP":
-            issues.append(f"<{obj.name}>: asset <{mat.name}> is not a bitmap asset")
+        if props.asset_type not in ASSET_REFS.values():
+            issues.append(f"<{obj.name}>: asset <{mat.name}> is no bitmap or sound asset")
     issues += [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[0]]
     return list(dict.fromkeys(issues))
 
@@ -102,7 +133,12 @@ def fx_report(obj) -> tuple[list, list]:
 def get_fx_warnings(obj) -> list:
     """Expressions the game ignores (no crash, but the node does nothing) and variables that can not hold a number."""
     try:
-        return [f"<{obj.name}>: {m}" for m in expression_problems(export_fx(obj)["vfx"])[1]]
+        doc = bridge.export_document(_settings(obj))
+        empty = _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
+        out = [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[1]]
+        if empty:
+            out.append(f"<{obj.name}>: {empty} sound node(s) without a sound: left out on export (pick a Sound asset)")
+        return out
     except Exception:
         return []
 

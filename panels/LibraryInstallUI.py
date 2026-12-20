@@ -42,7 +42,7 @@ INTERNAL_ASSETS_INFO = (
     "",
     "Custom materials: game images are referenced inside the game,",
     "----> nothing is embedded and nothing has to be exported. Ready to use.",
-    "Bitmaps (particle fx, tree leaves) and texture sets (trees) use copies under Items:",
+    "Bitmaps (FX, tree leaves) and texture sets (trees) use copies under Items:",
     "----> they ARE embedded in maps, and bitmaps need their Texture.Gbx:",
     "----> open the library .blend once and run TM Asset > Export > Export All",
     "",
@@ -386,7 +386,7 @@ def draw_internal_assets(layout, scene, show_build: bool = False) -> None:
             note = col.box().column(align=True)
             note.scale_y = 0.8
             note.label(text=f"Bitmaps: {gbx}/{bitmaps} Texture.Gbx exported", icon=ICON_INFO)
-            note.label(text="Only needed for particle fx / trees")
+            note.label(text="Only needed for FX / trees")
             note.label(text="(library .blend: TM Asset > Export All)" if not is_open
                        else "(TM Asset > Export > Export All)")
 

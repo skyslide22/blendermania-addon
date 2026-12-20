@@ -51,7 +51,7 @@ def pg_class(cname: str):
 
 
 def is_fx_node(obj) -> bool:
-    """Empty marked as particle fx node (name infix ``_particleFX_``)."""
+    """Empty marked as particle fx node (name infix ``_FX_``)."""
     return obj is not None and obj.type == "EMPTY" and bool(getattr(obj, ObjectProp.PARTICLE_FX, False))
 
 

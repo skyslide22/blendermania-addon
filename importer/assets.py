@@ -340,6 +340,77 @@ def resolve_bitmap_asset(asset: dict, warn) -> bpy.types.Material | None:
     return None
 
 
+# -----------------------------
+# sounds (.Sound.Gbx): particle fx sound emitters
+# -----------------------------
+def _sound_assets():
+    for mat in bpy.data.materials:
+        props = getattr(mat, "tm_asset_properties", None)
+        if props is not None and props.is_asset and props.asset_type == "SOUND":
+            yield mat
+
+
+def sound_asset_key(mat) -> str:
+    """file the exporter references for this Sound asset (ItemConfigBuilder._asset_ref)"""
+    from ..utils.AssetLibraryFunctions import blend_dir, gbx_rel_path
+    try:
+        return asset_key({"Type": "Sound", "Path": str(blend_dir(mat) / gbx_rel_path(mat))})
+    except Exception:
+        s = mat.tm_asset_properties.sound
+        path = s.game_sound if s.game_sound and os.path.isabs(s.game_sound) else mat.tm_asset_properties.exported_path
+        return asset_key({"Type": "Sound", "Path": path}) if path else ""
+
+
+def find_loaded_sound(key: str):
+    return next((m for m in _sound_assets() if sound_asset_key(m) == key), None)
+
+
+def resolve_sound_asset(asset: dict, warn) -> bpy.types.Material | None:
+    """Sound asset material for a Sound AssetConfig: a loaded one, else one of the asset library .blend above the
+    file, else a new Sound asset in this file that uses the .Sound.Gbx as it is (unlike a Texture.Gbx, a .Sound.Gbx
+    is complete: its settings are in the file)."""
+    key = asset_key(asset)
+    found = find_loaded_sound(key)
+    if found is not None:
+        return found
+    path = asset_file_path(asset)
+    if not path:
+        warn(f"sound without path ({asset.get('Id')})")
+        return None
+    for blend in _library_blends_above(Path(path)):
+        if os.path.normcase(str(blend)) == os.path.normcase(bpy.data.filepath or ""):
+            continue
+        try:
+            with bpy.data.libraries.load(str(blend), link=True) as (src, _dst):
+                names = list(src.materials)
+        except OSError:
+            continue
+        before = set(bpy.data.materials)
+        _link_materials(blend, names)
+        found = find_loaded_sound(key)
+        _drop_unused_links(before, keep=found)
+        if found is not None:
+            return found
+    if not os.path.isfile(path):
+        warn(f"sound file missing: {path}")
+        return None
+    return _new_sound_asset(asset.get("Id") or Path(path).name.split(".")[0], path)
+
+
+def _new_sound_asset(asset_id: str, path: str) -> bpy.types.Material:
+    """local Sound asset that uses an existing .Sound.Gbx as it is (absolute path, no library needed)"""
+    from ..utils.AssetLibraryFunctions import sync_preview
+    name = asset_id if asset_id.upper().startswith("SND_") else f"SND_{asset_id}"
+    mat = bpy.data.materials.new(name)
+    props = mat.tm_asset_properties
+    props.is_asset = True
+    props.asset_type = "SOUND"
+    props.sound.game_sound = path
+    props.exported_path = path
+    sync_preview(mat)
+    return mat
+
+
 def _default_bitmap_with_file_name(file_name: str):
     """internal game asset library bitmap whose Texture.Gbx has the same file name (BMP_<stem>, BMP_<env>_<stem>)"""
     from ..ui.widgets.asset_picker import _internal_library_materials

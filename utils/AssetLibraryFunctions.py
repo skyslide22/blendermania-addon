@@ -20,7 +20,9 @@ DEFAULT_REL_BITMAP_DIR = "Texture"
 DEFAULT_REL_IMAGE_DIR = "Texture/Image"     # managed image store (relative to library root)
 
 # VERIFY these extensions. IMAGE is a guess.
-GBX_EXT = {"BITMAP": ".Texture.Gbx"}
+GBX_EXT = {"BITMAP": ".Texture.Gbx", "SOUND": ".Sound.Gbx"}
+# asset type -> default folder of its written gbx (relative to the library root)
+GBX_DIR = {"BITMAP": DEFAULT_REL_BITMAP_DIR, "SOUND": "Sound"}
 # Prefix that turns a library-relative path into the path stored in gbx files.
 GAME_PREFIX = ""
 
@@ -79,6 +81,17 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def asset_image(props):
+    """Image of an Image/Bitmap asset: a Bitmap's referenced Image asset wins, else its own imported image."""
+    if props is None:
+        return None
+    if props.asset_type == "BITMAP":
+        ref = props.image_asset
+        if ref is not None and ref.tm_asset_properties.image is not None:
+            return ref.tm_asset_properties.image
+    return props.image
+
+
 def resolve_image_file(img):
     """Absolute file for a record. rel_path is library-root-relative (no '//' prefix)."""
     return blend_dir(img) / img.tm_image_asset.rel_path
@@ -110,10 +123,12 @@ def gbx_rel_path(mat):
     p = mat.tm_asset_properties
     if p.asset_type not in GBX_EXT:
         return ""
+    if p.asset_type == "SOUND" and p.sound.game_sound:
+        return p.sound.game_sound                     # copied game sound: used as it is, nothing written
     rel = p.relative_path.strip().replace("\\", "/").lstrip("/")
     if not rel:
         safe = re.sub(r"[^\w.\-]", "_", mat.name)
-        rel = f"{DEFAULT_REL_BITMAP_DIR}/{safe}{GBX_EXT[p.asset_type]}"
+        rel = f"{GBX_DIR[p.asset_type]}/{safe}{GBX_EXT[p.asset_type]}"
     if ".." in Path(rel).parts:
         raise ValueError(f"'{mat.name}': path must not contain '..': {rel}")
     return rel
@@ -135,8 +150,9 @@ def _node(nt, idname, name, loc):
 def _channel_image(image_asset, texture_asset):
     """Image for one TextureSet channel: the Image asset wins, else the Bitmap asset's image."""
     for m in (image_asset, texture_asset):
-        if m is not None and m.tm_asset_properties.image is not None:
-            return m.tm_asset_properties.image
+        img = asset_image(m.tm_asset_properties) if m is not None else None
+        if img is not None:
+            return img
     return None
 
 
@@ -373,6 +389,19 @@ def _sync_image_preview(mat):
         L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
 
+def _sync_flat_preview(mat, color):
+    """plain coloured preview for asset types without an image (sound)"""
+    nt = mat.node_tree
+    if "GBX_Flat" not in nt.nodes:
+        nt.nodes.clear()
+    em = _node(nt, "ShaderNodeEmission", "GBX_Flat", (0, 0))
+    out = _node(nt, "ShaderNodeOutputMaterial", "GBX_Output", (250, 0))
+    em.inputs["Color"].default_value = (*color, 1.0)
+    nt.links.clear()
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    mat.diffuse_color = (*color, 1.0)
+
+
 from .LightAnimations import sync_lightanim_preview   # no cycle: LightAnimations imports this module lazily
 
 # asset type -> preview builder(mat). Add new asset types here; unknown types use the image preview.
@@ -382,6 +411,7 @@ PREVIEW_BUILDERS = {
     "TEXTURESET": _sync_textureset_preview,
     "CUSTOMMATERIAL": _sync_custommaterial_preview,
     "LIGHTANIM": sync_lightanim_preview,
+    "SOUND": lambda mat: _sync_flat_preview(mat, (1.0, 0.45, 0.05)),
 }
 
 
@@ -416,10 +446,22 @@ def on_render_prop_changed(self, context):
 
 
 def on_image_changed(self, context):
-    """update= callback for AssetProperties.image (self is the AssetProperties group)."""
+    """update= callback for AssetProperties.image / image_asset (self is the AssetProperties group)."""
     mat = self.id_data
-    if isinstance(mat, bpy.types.Material):
-        assign_image(mat, self.image)
+    if not isinstance(mat, bpy.types.Material):
+        return
+    assign_image(mat, asset_image(self))
+    if self.asset_type == "IMAGE":                    # bitmaps referencing this image asset show it too
+        for m in bpy.data.materials:
+            p = m.tm_asset_properties
+            if m.library is None and p.is_asset and p.asset_type == "BITMAP" and p.image_asset == mat:
+                assign_image(m, asset_image(p))
+
+
+def image_asset_poll(self, mat):
+    """Image assets a Bitmap can reference (any but its own material)"""
+    p = mat.tm_asset_properties
+    return p.is_asset and p.asset_type == "IMAGE" and mat != self.id_data
 
 
 # --------------------------------------------------------------------------
@@ -640,6 +682,8 @@ def remove_asset_data(mat, delete_files=False):
     if mat.asset_data:
         mat.asset_clear()
     bpy.data.materials.remove(mat)
+    from .SoundAssets import purge_unused_sounds
+    purge_unused_sounds(delete_files)
     return purge_unused_images(delete_files)
 
 
@@ -664,7 +708,47 @@ def collect_export_data(assets, config_fns, verify=True):
                                "config": fn(p) if fn else {}})
             continue
 
-        img = p.image
+        if p.asset_type == "SOUND":
+            from .SoundAssets import sound_source_file
+            try:
+                gbx_rel = gbx_rel_path(mat)
+                src = sound_source_file(mat)
+            except (RuntimeError, ValueError) as e:
+                problems.append(str(e))
+                continue
+            if p.sound.game_sound:
+                if not (blend_dir(mat) / gbx_rel).is_file():
+                    problems.append(f"'{mat.name}': game sound file missing: {gbx_rel}")
+                    continue
+            elif src is None:
+                problems.append(f"'{mat.name}': no audio assigned")
+                continue
+            elif not src.is_file():
+                problems.append(f"'{mat.name}': audio file missing: {src}")
+                continue
+            if not p.sound.game_sound:
+                from .SoundAssets import variation_files
+                gone = [f for f in variation_files(mat) if not f.is_file()]
+                if gone:
+                    problems.append(f"'{mat.name}': variation audio missing: {gone[0]}")
+                    continue
+                from .SoundAssets import stereo_files
+                stereo = stereo_files(mat)
+                if stereo:
+                    problems.append(f"'{mat.name}': {stereo[0].name} is stereo: the game plays stereo 3D sounds silent. "
+                                    "Import it again (converts to mono) or set Mode to 2D")
+                    continue
+            key = os.path.normcase(gbx_rel)
+            if key in seen and not p.sound.game_sound:
+                problems.append(f"'{mat.name}' and '{seen[key]}' write the same file: {gbx_rel}")
+                continue
+            seen[key] = mat.name
+            out_assets.append({"name": mat.name, "type": "SOUND", "image_id": "",
+                               "gbx_out": str(blend_dir(mat) / gbx_rel), "gbx_game_path": GAME_PREFIX + gbx_rel,
+                               "config": {}})
+            continue
+
+        img = asset_image(p)
         if img is None or not img.tm_image_asset.is_managed:
             problems.append(f"'{mat.name}': no image assigned")
             continue
@@ -735,6 +819,7 @@ CATALOGS = {
     "TEXTURESET": "Textures/TextureSets",
     "CUSTOMMATERIAL": "Materials/CustomMaterials",
     "LIGHTANIM": "Lights/Animations",
+    "SOUND": "Sounds",
 }
 
 HEADER = (

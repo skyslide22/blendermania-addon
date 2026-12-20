@@ -72,8 +72,19 @@ SHAPES = [("POINT", "Point", "Spawn at the empty"),
 ATLAS = [("LIFE", "Over life", "Step through the atlas cells over the particle life"),
          ("RANDOM", "Random", "One random atlas cell per particle"),
          ("FIRST", "First cell", "Always the first (top left) cell")]
-SCOPES = [("ACTIVE", "Active", "Only the active particle fx empty"),
-          ("ALL", "All", "Every visible particle fx empty of the scene")]
+# UISequence value the preview simulates ('' = map editor, where the game sets no phase); set from the preview settings
+UI_SEQUENCE = [""]
+GAME_PHASES = [("EDITOR", "Editor", "As in the map editor and its test drive: no game phase (UISequence == 'Playing' "
+                "is false, != 'Podium' is true)"),
+               ("Playing", "Playing", "Driving in play mode (UISequence 'Playing')"),
+               ("Intro", "Intro", "Map intro before the start (UISequence 'Intro')"),
+               ("Finish", "Finish", "After crossing the finish (UISequence 'Finish')"),
+               ("EndRound", "End Round", "End of the round (UISequence 'EndRound')"),
+               ("Podium", "Podium", "Podium after the race (UISequence 'Podium')")]
+
+
+SCOPES = [("ACTIVE", "Active", "Only the active FX empty"),
+          ("ALL", "All", "Every visible FX empty of the scene")]
 
 
 def _redraw(self=None, context=None):
@@ -98,8 +109,8 @@ def preview_time_s(scene) -> float:
 
 
 class FXPreview(bpy.types.PropertyGroup):
-    show: BoolProperty(name="Particles", default=False, update=_toggled,
-                       description="Draw an approximate particle preview in the viewport (overlay, adds nothing to the scene)")
+    show: BoolProperty(name="FX Preview", default=False, update=_toggled,
+                       description="Preview FX in the viewport: approximate particles (overlay, adds nothing to the scene) and sounds while the clock runs")
     scope: EnumProperty(name="Show", items=SCOPES, default="ACTIVE", update=_redraw)   # unused, kept for saved files
     shape: EnumProperty(name="Shape", items=SHAPES, default="POINT", update=_redraw)
     radius: FloatProperty(name="Spawn size", default=0.5, min=0.0, update=_redraw, description="Preview only")
@@ -125,6 +136,12 @@ class FXPreview(bpy.types.PropertyGroup):
                                    "with IntensityPower as curve exponent; IntensityVariation varies the brightness")
     max_particles: IntProperty(name="Max particles", default=2000, min=10, soft_max=10000, update=_redraw,
                                description="Per GPU model / tree model, keeps the viewport responsive")
+    game_phase: EnumProperty(name="Game Phase", items=GAME_PHASES, default="EDITOR", update=_redraw,
+                             description="Game phase the preview simulates for FX that read UISequence (Input Context "
+                                         "arena state): e.g. Podium to see a podium effect")
+    sound: BoolProperty(name="FX Sound", default=True,
+                        description="While the preview clock runs, play sound emitter nodes when their conditions "
+                                    "turn true (Play once) or while they are true. Not positional")
     # veget tree propagation
     show_trees: BoolProperty(name="Tree Leaves", default=False, update=_toggled,
                              description="Draw the falling leaves of every visible tree model with Leaf Animation enabled (overlay)")
@@ -321,7 +338,8 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     period = m.get("loop_period", 0.0)
 
     mkey = m.get("_simkey")
-    key = (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS))
+    key = (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS),
+           UI_SEQUENCE[0])     # the game phase changes what conditions on UISequence emit
     entry = _SIM_CACHE.get(key)
     if entry is None:
         if len(_SIM_CACHE) >= _SIM_CACHE_MAX:
@@ -617,7 +635,8 @@ def _apply_node_values(dst: dict, vals: dict | None, m: dict) -> dict:
 def _asset_image(mat):
     """Source image of an Image/Bitmap asset material, or None."""
     props = getattr(mat, "tm_asset_properties", None)
-    return props.image if props is not None and props.is_asset else None
+    from ..utils.AssetLibraryFunctions import asset_image
+    return asset_image(props) if props is not None and props.is_asset else None
 
 
 def _bitmap_image(gm):
@@ -713,19 +732,23 @@ def build_program(settings, node_path: str, node) -> dict:
     return prog
 
 
-_ENV_CACHE = {}         # (program env_key, time_ms) -> variables after the updates (no rand only)
+_ENV_CACHE = {}         # (program env_key, time_ms, game phase) -> variables after the updates (no rand only)
+def _phase_value(p) -> str:
+    v = getattr(p, "game_phase", "EDITOR")
+    return "" if v == "EDITOR" else v
 
 
 def _variables_at(prog, time_ms, rnd) -> dict:
     """variables after all UpdateVar nodes at ``time_ms``"""
     ck = None
     if rnd is None and "env_key" in prog:
-        ck = (prog["env_key"], time_ms)
+        ck = (prog["env_key"], time_ms, UI_SEQUENCE[0])
         hit = _ENV_CACHE.get(ck)
         if hit is not None:
             return dict(hit)
     env = dict(prog["variables"])
     env["Time"] = time_ms
+    env["UISequence"] = UI_SEQUENCE[0]
     types = prog.get("types", {})
     for conds, name, e in prog["updates"]:
         if name not in types:
@@ -1072,6 +1095,7 @@ def _draw():
     if p is None or not (p.show or p.show_trees) or rv3d is None:
         return
     t = preview_time_s(scene)
+    UI_SEQUENCE[0] = _phase_value(p)
     pd ={k: getattr(p, k) for k in ("shape", "radius", "rate", "speed", "spread", "gravity",
                                       "atlas", "fade", "max_particles", "use_spawn", "leaf_fall_speed", "leaf_spin", "leaf_life", "leaf_rate")}
     view_inv = rv3d.view_matrix.inverted()
@@ -1085,7 +1109,9 @@ def _draw():
         shader.uniform_float("ViewProjectionMatrix", rv3d.perspective_matrix)
         emitters = {}                      # fx node -> its emitters (an item and its placements draw the same node)
         groups = {}                        # emitters with the same look share one batch (100 emitters = 1 draw)
+        fx_obs = []
         for ob, mw in (_fx_objects(context, p) if p.show else ()):
+            fx_obs.append(ob)
             key = ob.as_pointer()
             if key not in emitters:
                 emitters[key] = _emitter_looks(ob, p.use_expressions)
@@ -1096,6 +1122,8 @@ def _draw():
                 atlas = (m["TextureAtlasDimX"], m["TextureAtlasDimY"])
                 gk = (image.as_pointer() if image is not None else 0, atlas, tuple(tint), alpha_scale, bool(m.get("glow")))
                 groups.setdefault(gk, (image, []))[1].append(parts)
+        if p.show:
+            _sound_tick(context, p, fx_obs, t)
         for (_img, atlas, tint, alpha_scale, glow), (image, plist) in groups.items():
             parts = plist[0] if len(plist) == 1 else tuple(np.concatenate(cols) for cols in zip(*plist))
             quads = _build(parts, atlas, tint, alpha_scale, view_rot, view_pos)
@@ -1186,6 +1214,8 @@ class TMFX_PT_preview(bpy.types.Panel):
         col.prop(p, "atlas")
         col.prop(p, "fade")
         col.prop(p, "max_particles")
+        col.prop(p, "sound")
+        col.prop(p, "game_phase")
         lay.label(text=f"{n} GPU model(s) in this effect", icon="PARTICLES")
         if legacy_data():
             lay.operator(TMFX_OT_preview_cleanup.bl_idname, icon="TRASH")
@@ -1224,6 +1254,119 @@ def draw_tree_preview(layout, context, collection=None):
     col.label(text="Play / time: Blendermania > Preview panel", icon="PLAY")
 
 
+# ------------------------------------------------------------------ sound emitters (EffectNode Type 5)
+_SOUNDS = {}            # fx node pointer -> (cache key, [(node path, program, sound asset material, play once)])
+_SOUND_STATE = {"t": None, "active": {}}   # last preview time (s) + which sound nodes were active then
+
+
+def _sound_nodes(settings) -> list:
+    """(node, node path) of every sound emitter node, in tree order"""
+    out = []
+
+    def walk(node, path):
+        t = _node_type(node)
+        if t == 5:
+            out.append((node, path))
+        if t == 0:
+            for i, c in enumerate(getattr(node, "Children", ())):
+                walk(c, f"{path}.Children[{i}]")
+        elif t == 1:
+            for i, c in enumerate(getattr(node, "Child", ())):
+                walk(c, f"{path}.Child[{i}]")
+    try:
+        walk(bridge.resolve(settings, "vfx.Root"), "vfx.Root")
+    except (AttributeError, IndexError, KeyError):
+        pass
+    return out
+
+
+def _sound_programs(ob) -> list:
+    from . import api
+    key = api.fx_cache_key(ob)
+    hit = _SOUNDS.get(ob.as_pointer())
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    settings = getattr(ob, OBJECT_ATTR)
+    out = []
+    for node, path in _sound_nodes(settings):
+        mat = getattr(node, "Sound", None)
+        if mat is None:
+            continue
+        out.append((path, build_program(settings, path, node), mat, int(getattr(node, "U17", 1)) == 1,
+                    (_number(getattr(node, "U19", "4"), 4.0) / 4.0, _number(getattr(node, "U21", "1"), 1.0),
+                     _intensity(getattr(node, "U22", "-1")))))
+    _SOUNDS[ob.as_pointer()] = (key, out)
+    return out
+
+
+def _number(text, default: float) -> float:
+    """a plain number expression ("4", "0.5"); anything else (a real expression) -> default"""
+    try:
+        return max(0.0, float(str(text).strip()))
+    except ValueError:
+        return default
+
+
+def _intensity(text) -> float:
+    """U22 (intensity input) as plain number, -1 when it is a real expression"""
+    try:
+        return float(str(text).strip())
+    except ValueError:
+        return -1.0
+
+
+def _clock_running(context) -> bool:
+    scene = context.scene
+    if getattr(scene, "tm_preview_use_timeline", False):
+        return bool(context.screen and context.screen.is_animation_playing)
+    return bool(getattr(scene, "tm_preview_playing", False))
+
+
+def _sound_tick(context, p, objects, t: float) -> None:
+    """start / stop sounds for preview time ``t`` (s). Called from the draw callback, once per new time."""
+    from ..utils import SoundAssets
+    st = _SOUND_STATE
+    if st["t"] == t:
+        return                              # another viewport already handled this time
+    last, st["t"] = st["t"], t
+    if not p.sound or not _clock_running(context):
+        if st["active"]:
+            SoundAssets.stop_all("fx")
+            st["active"] = {}
+        return
+    jumped = last is None or t < last or t - last > 0.5     # scrub / loop / start: only take the state, play nothing
+    seen = set()
+    for ob in objects:
+        if ob.as_pointer() in seen:
+            continue                        # an item and its placements: play once
+        seen.add(ob.as_pointer())
+        for path, prog, mat, once, gains in _sound_programs(ob):
+            key = ("fx", ob.as_pointer(), path)
+            try:
+                active = evaluate_program(prog, t * 1000.0, None) is not None
+            except Exception:
+                active = False
+            was = st["active"].get(key, False)
+            st["active"][key] = active
+            if jumped:
+                if not active:
+                    SoundAssets.stop(key)
+                continue
+            if once:
+                if active and not was:
+                    _play_sound_asset(key, mat, gains)
+            elif active and not SoundAssets.is_playing(key):
+                _play_sound_asset(key, mat, gains)       # repeats while active (game: restarts when it ends)
+            elif not active and was:
+                SoundAssets.stop(key, mat.tm_asset_properties.sound.fade_out)   # cut / faded when inactive
+
+
+def _play_sound_asset(key, mat, gains=(1.0, 1.0, -1.0)) -> None:
+    """``gains``: node volume factor (U19 / 4), pitch (U21) and intensity (U22), as plain numbers"""
+    from ..utils import SoundAssets
+    SoundAssets.play_asset(key, mat, *gains)
+
+
 _CLASSES = (FXPreview, TMFX_OT_preview_cleanup, TMFX_PT_preview)
 _handle = {"draw": None}
 
@@ -1240,6 +1383,9 @@ def _fx_reloaded(*_args):
     from . import api
     api.on_reload()
     _LOOKS.clear()
+    _SOUNDS.clear()
+    from ..utils import SoundAssets
+    SoundAssets.stop_all("fx")
     clear_simulation_cache()
 
 
