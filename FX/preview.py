@@ -230,6 +230,7 @@ def _row(q: dict, m: dict) -> tuple:
 
 def clear_simulation_cache():
     _SIM_CACHE.clear()
+    _ENV_CACHE.clear()
 
 
 def _particle(i, m, p, seed, spawn, rate, life_max, prog, period, steps):
@@ -309,7 +310,9 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     if pool and pool >= rate * life_max:
         pool = 0                           # the pool never fills up: no effect
     history = life_max * (3.0 if pool else 1.0)   # the pool needs earlier particles to know what is alive
-    first = max(0, math.floor((t - history) * rate))
+    # pre-warm by negative indices (born before 0 s), never by shifting t: a shift of LifeMax put every emitter of a
+    # system at its own time (a smoke trail 3.5 s ahead of the rocket next to it)
+    first = math.floor((t - history) * rate)
     last = math.floor(t * rate)
     limit = p["max_particles"] * (20 if pool else 1)
     if last - first > limit:
@@ -317,7 +320,8 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     prog = m.get("program")
     period = m.get("loop_period", 0.0)
 
-    key = (seed, _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS))
+    mkey = m.get("_simkey")
+    key = (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS))
     entry = _SIM_CACHE.get(key)
     if entry is None:
         if len(_SIM_CACHE) >= _SIM_CACHE_MAX:
@@ -661,9 +665,18 @@ def _compile_all(texts):
 def build_program(settings, node_path: str, node) -> dict:
     """Expressions that drive one emitter node: variable updates of the whole system (with their conditions),
     the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth."""
-    variables = {}
+    variables, types = {}, {}
     for v in getattr(settings.vfx, "Variables", ()):
-        variables[v.Name] = _float_bits(getattr(v, "U02", 0)) if _node_type(v) == 2 else 0.0
+        t = _node_type(v)
+        types[v.Name] = t
+        if t == 2:
+            variables[v.Name] = _float_bits(getattr(v, "U02", 0))      # range U09/U10: not enforced in game
+        elif t == 1:
+            variables[v.Name] = float(getattr(v, "U02", 0))
+        elif t == 0:
+            variables[v.Name] = 1.0 if getattr(v, "U01", False) else 0.0
+        else:
+            variables[v.Name] = 0.0
     updates = []
     try:
         root = bridge.resolve(settings, "vfx.Root")
@@ -686,7 +699,7 @@ def build_program(settings, node_path: str, node) -> dict:
             c = fxexpr.compile_expr(anc.Condition)
             conds.append(c if c is not None else fxexpr.compile_expr("0"))   # broken condition: never true
     g = lambda k: fxexpr.compile_expr(getattr(node, k, ""))
-    prog = {"variables": variables, "updates": updates, "conds": conds,
+    prog = {"variables": variables, "types": types, "updates": updates, "conds": conds,
             "rate": g("U05"), "local": g("U02"), "world": g("U03"), "dov": g("U09"),
             "hue": g("U14"), "light": g("U15"), "ambient": g("U07")}
     exprs = [e for e in (prog["rate"], prog["local"], prog["world"], prog["dov"], prog["hue"], prog["light"],
@@ -694,16 +707,46 @@ def build_program(settings, node_path: str, node) -> dict:
     prog["dynamic"] = bool(updates) or any(not e.const for e in exprs)
     # without rand the values only depend on Time: the simulation may share them within a short time step
     prog["random"] = any("rand" in e.text for e in exprs) or any("rand" in e.text for _c, _n, e in updates)
+    # the variable updates are the same for every emitter of the system: their results are shared per time
+    prog["env_key"] = (tuple(sorted(variables.items())), tuple(sorted(types.items())),
+                       tuple((tuple(c.text for c in cs), n, e.text) for cs, n, e in updates))
     return prog
+
+
+_ENV_CACHE = {}         # (program env_key, time_ms) -> variables after the updates (no rand only)
+
+
+def _variables_at(prog, time_ms, rnd) -> dict:
+    """variables after all UpdateVar nodes at ``time_ms``"""
+    ck = None
+    if rnd is None and "env_key" in prog:
+        ck = (prog["env_key"], time_ms)
+        hit = _ENV_CACHE.get(ck)
+        if hit is not None:
+            return dict(hit)
+    env = dict(prog["variables"])
+    env["Time"] = time_ms
+    types = prog.get("types", {})
+    for conds, name, e in prog["updates"]:
+        if name not in types:
+            continue        # undeclared target: the exporter refuses it (crashes the game)
+        if all(fxexpr.truthy(c.eval(env, rnd)) for c in conds):
+            v = e.eval(env, rnd)
+            if types[name] == 0:              # bool variable: 6 reads back as 1 (tested: a Type 0 variable can't hold 6)
+                v = 1.0 if fxexpr.truthy(v) else 0.0
+            elif types[name] == 1 and not isinstance(v, (tuple, str)):
+                v = float(int(v))
+            env[name] = v
+    if ck is not None:
+        if len(_ENV_CACHE) > 50000:
+            _ENV_CACHE.clear()
+        _ENV_CACHE[ck] = dict(env)
+    return env
 
 
 def evaluate_program(prog: dict, time_ms: float, rnd) -> dict | None:
     """node values at ``time_ms`` (None when a condition is false); vectors stay in TM axes"""
-    env = dict(prog["variables"])
-    env["Time"] = time_ms
-    for conds, name, e in prog["updates"]:
-        if all(fxexpr.truthy(c.eval(env, rnd)) for c in conds):
-            env[name] = e.eval(env, rnd)
+    env = _variables_at(prog, time_ms, rnd)
     for c in prog["conds"]:
         if not fxexpr.truthy(c.eval(env, rnd)):
             return None
@@ -904,6 +947,19 @@ def _hue_rgb(m: dict, hue: float, light: float) -> tuple:
     return colorsys.hls_to_rgb(m.get("Hue", 0.0) % 1.0, 0.6, 0.5)
 
 
+def _hls_rgb(h, light, sat):
+    """colorsys.hls_to_rgb for numpy arrays ``h``, ``light`` (n,) and a scalar saturation"""
+    h = np.mod(h, 1.0)
+    m2 = np.where(light <= 0.5, light * (1.0 + sat), light + sat - light * sat)
+    m1 = 2.0 * light - m2
+
+    def v(x):
+        x = np.mod(x, 1.0)
+        return np.where(x < 1 / 6, m1 + (m2 - m1) * x * 6.0,
+                        np.where(x < 0.5, m2, np.where(x < 2 / 3, m1 + (m2 - m1) * (2 / 3 - x) * 6.0, m1)))
+    return np.stack((v(h + 1 / 3), v(h), v(h - 1 / 3)), axis=1)
+
+
 def particle_colour(m: dict, rows, f):
     """(n, 3) RGB multipliers of the particles ``rows`` (simulate) at life fraction ``f`` (in-game tests, approximations):
     - UseEmitterHue + UseHueShift: node LinearHue01 / HueLightness (outside [0;1] -> hue 0 = red, lightness 0.5)
@@ -912,8 +968,12 @@ def particle_colour(m: dict, rows, f):
     - node LAmbient (U07): 0 dark, 1 normal, 3 bright"""
     n = len(rows)
     if m.get("use_hue_shift"):
-        rgb = np.array([_hue_rgb(m, h, li) for h, li in zip(rows[:, PCOL["node_hue"]], rows[:, PCOL["node_light"]])],
-                       dtype=np.float64).reshape(n, 3)
+        if m.get("use_emitter_hue"):          # same as _hue_rgb, vectorized
+            hue, light = rows[:, PCOL["node_hue"]], rows[:, PCOL["node_light"]]
+            out = (hue < 0.0) | (hue > 1.0)
+            rgb = _hls_rgb(np.where(out, 0.0, hue), np.clip(np.where(out, 0.5, light), 0.0, 1.0), 1.0)
+        else:
+            rgb = np.tile(np.array(_hue_rgb(m, 0.0, 0.0), dtype=np.float64), (n, 1))
     else:
         rgb = np.ones((n, 3))
     if m.get("energy"):
@@ -927,7 +987,7 @@ def particle_colour(m: dict, rows, f):
 def _fx_parts(ob, m, p, t, seed, mw=None):
     """particle columns (see _build) of one emitter of fx node ``ob``, None without visible particles"""
     mw = ob.matrix_world if mw is None else mw
-    rows, age = simulate(m, p, t + max(0.01, m["LifeMax"]), seed)   # pre-warmed: running at the first frame
+    rows, age = simulate(m, p, t, seed)   # pre-warmed: particles born before 0 s are simulated too
     if not len(age):
         return None
     rot = np.array(mw.to_3x3().normalized())
@@ -969,8 +1029,26 @@ def _batch(shader, image, quads):
         batch_for_shader(shader, "TRIS", {"pos": pos, "uv": uv, "col": col}).draw(shader)
 
 
+_LOOKS = {}             # (fx node pointer, use_expressions) -> (api.fx_cache_key, looks)
+
+
 def _emitter_looks(ob, use_expressions) -> list:
-    """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``"""
+    """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``, cached until the
+    fx data changes (rebuilding and compiling every emitter on each frame cost ~30 ms for 100 emitters)"""
+    from . import api
+    ck = (ob.as_pointer(), bool(use_expressions))
+    key = api.fx_cache_key(ob)
+    hit = _LOOKS.get(ck)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    if len(_LOOKS) > 256:
+        _LOOKS.clear()
+    out = _build_looks(ob, use_expressions)
+    _LOOKS[ck] = (key, out)
+    return out
+
+
+def _build_looks(ob, use_expressions) -> list:
     settings = getattr(ob, OBJECT_ATTR)
     out = []
     for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
@@ -981,6 +1059,7 @@ def _emitter_looks(ob, use_expressions) -> list:
         alpha_scale = 1.0 if image is not None else 0.6
         if m.get("distortion"):
             alpha_scale *= 0.25            # heat haze: only a faint hint, the blur is not drawn
+        m["_simkey"] = _value_key(m)       # simulation cache key, computed once (not per frame)
         out.append((seed, m, image, tint, alpha_scale))
     return out
 
@@ -1005,16 +1084,24 @@ def _draw():
         shader.bind()
         shader.uniform_float("ViewProjectionMatrix", rv3d.perspective_matrix)
         emitters = {}                      # fx node -> its emitters (an item and its placements draw the same node)
+        groups = {}                        # emitters with the same look share one batch (100 emitters = 1 draw)
         for ob, mw in (_fx_objects(context, p) if p.show else ()):
             key = ob.as_pointer()
             if key not in emitters:
                 emitters[key] = _emitter_looks(ob, p.use_expressions)
             for seed, m, image, tint, alpha_scale in emitters[key]:
-                quads = _build(_fx_parts(ob, m, pd, t, seed, mw), (m["TextureAtlasDimX"], m["TextureAtlasDimY"]),
-                               tint, alpha_scale, view_rot, view_pos)
-                gpu.state.blend_set("ADDITIVE" if m.get("glow") else "ALPHA")   # additive glow (sparks)
-                _batch(shader, image, quads)
-            gpu.state.blend_set("ALPHA")
+                parts = _fx_parts(ob, m, pd, t, seed, mw)
+                if parts is None or not len(parts[0]):
+                    continue
+                atlas = (m["TextureAtlasDimX"], m["TextureAtlasDimY"])
+                gk = (image.as_pointer() if image is not None else 0, atlas, tuple(tint), alpha_scale, bool(m.get("glow")))
+                groups.setdefault(gk, (image, []))[1].append(parts)
+        for (_img, atlas, tint, alpha_scale, glow), (image, plist) in groups.items():
+            parts = plist[0] if len(plist) == 1 else tuple(np.concatenate(cols) for cols in zip(*plist))
+            quads = _build(parts, atlas, tint, alpha_scale, view_rot, view_pos)
+            gpu.state.blend_set("ADDITIVE" if glow else "ALPHA")   # additive glow (sparks)
+            _batch(shader, image, quads)
+        gpu.state.blend_set("ALPHA")
         for seed, (col, tree, anchor) in enumerate(tree_models(context) if p.show_trees else ()):
             tv = _tree_values(tree)
             origin = anchor.translation   # leaves fall in world -Z down to the tree's height
@@ -1078,7 +1165,8 @@ class TMFX_PT_preview(bpy.types.Panel):
         lay = self.layout
         lay.label(text="Overlay only, not the game.", icon="INFO")
         lay.label(text="Play / time: Blendermania > Preview panel", icon="PLAY")
-        if p.show and not gpu_models(settings_of(context)):
+        n = len(_emitter_looks(context.object, p.use_expressions)) if context.object is not None else 0   # cached
+        if p.show and not n:
             lay.label(text="No GPU model in this effect: add an Emitter in Structure", icon="ERROR")
         col = lay.column(align=True)
         col.enabled = p.show
@@ -1098,7 +1186,6 @@ class TMFX_PT_preview(bpy.types.Panel):
         col.prop(p, "atlas")
         col.prop(p, "fade")
         col.prop(p, "max_particles")
-        n = len(gpu_models(settings_of(context)))
         lay.label(text=f"{n} GPU model(s) in this effect", icon="PARTICLES")
         if legacy_data():
             lay.operator(TMFX_OT_preview_cleanup.bl_idname, icon="TRASH")
@@ -1141,15 +1228,42 @@ _CLASSES = (FXPreview, TMFX_OT_preview_cleanup, TMFX_PT_preview)
 _handle = {"draw": None}
 
 
+@bpy.app.handlers.persistent
+def _fx_changed(scene, depsgraph=None):
+    from . import api
+    if depsgraph is not None:
+        api.on_depsgraph_update(scene, depsgraph)
+
+
+@bpy.app.handlers.persistent
+def _fx_reloaded(*_args):
+    from . import api
+    api.on_reload()
+    _LOOKS.clear()
+    clear_simulation_cache()
+
+
+_HANDLERS = (("depsgraph_update_post", _fx_changed), ("load_post", _fx_reloaded), ("undo_post", _fx_reloaded),
+             ("redo_post", _fx_reloaded))
+
+
 def register():
     for c in _CLASSES:
         bpy.utils.register_class(c)
+    for name, fn in _HANDLERS:
+        hs = getattr(bpy.app.handlers, name)
+        if fn not in hs:
+            hs.append(fn)
     setattr(bpy.types.Scene, PREVIEW_ATTR, PointerProperty(type=FXPreview))
     if not bpy.app.background:
         _handle["draw"] = bpy.types.SpaceView3D.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW")
 
 
 def unregister():
+    for name, fn in _HANDLERS:
+        hs = getattr(bpy.app.handlers, name)
+        if fn in hs:
+            hs.remove(fn)
     if _handle["draw"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_handle["draw"], "WINDOW")
         _handle["draw"] = None

@@ -52,13 +52,13 @@
      "default": "float3(0)",
      "label": "Local offset",
      "status": "verified",
-     "tooltip": "LocalOffsetExpr: float3 position offset that rotates with the item, tested in game. Nadeo end sparklers: float3(0,0,5) / float3(0,0,10)."
+     "tooltip": "LocalOffsetExpr: float3 offset in item axes (Trackmania axes: x, up, -Blender y), rotates with the item. Read when a particle spawns: particles stay where they were born, so an animated offset leaves a trail (tested). Nadeo end sparklers: float3(0,0,5). Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "U03": {
      "default": "float3(0,0,0)",
      "label": "World offset",
      "status": "verified",
-     "tooltip": "WorldOffsetExpr: float3 position offset in world axes (ignores the item rotation), tested in game. Animated offsets work, e.g. float3(cos(Time/700)*5,0,sin(Time/700)*5)."
+     "tooltip": "WorldOffsetExpr: float3 offset in world axes (ignores the item rotation), tested in game. Animated offsets work, e.g. float3(cos(Time/700)*5,0,sin(Time/700)*5); read per spawned particle. Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "U04": {
      "default": "1",
@@ -70,7 +70,7 @@
      "default": "1",
      "label": "Spawn rate multiplier",
      "status": "verified",
-     "tooltip": "SpawnFreqModifierExpr: multiplies the rate, <= 0 stops emission, tested in game. Nadeo sparklers pulse with cos(Time/500). Expression; Time is in milliseconds."
+     "tooltip": "SpawnFreqModifierExpr: multiplies the rate, <= 0 stops emission, tested in game. Nadeo sparklers pulse with cos(Time/500); sat((3900 - c)/100) emits only while c < 3900. Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "U06": {
      "default": "1",
@@ -94,7 +94,7 @@
      "default": "float3(0,0,-1)",
      "label": "Direction (DOV)",
      "status": "verified",
-     "tooltip": "DOVExpr: float3 forward direction of the emitter; particles travel along -DOV (default float3(0,0,-1) emits towards +Z), tested in game. Rotating it works, e.g. float3(cos(Time/400),0,sin(Time/400))."
+     "tooltip": "DOVExpr: float3 forward direction of the emitter; particles travel along -DOV (default float3(0,0,-1) emits towards +Z), tested in game. Read per spawned particle (a rotating DOV makes spiral arms). Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "U10": {
      "default": "1",
@@ -138,20 +138,30 @@
     },
     "Condition": {
      "status": "verified",
-     "tooltip": "Expression; the child runs while it is true ('Time < 0' hid the emitter, 'Time >= 0' showed it, tested in game). Nadeo: UISequence == 'Podium'."
+     "tooltip": "Expression; the child runs while it is true (tested). Work: < > <= >= == !=, and(a,b), not(a), (a) || (b), (a) && (b), a plain number. Do NOT work: !a, 'a and b'; '2 < 3 && 1 < 2' is wrong without brackets (&&/|| bind tighter than comparisons). Nadeo: UISequence == 'Podium'. Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "VariableName": {
      "status": "verified",
-     "tooltip": "Variable (declared in the system's Vars) that this node assigns, tested in game."
+     "tooltip": "Variable this node assigns. It MUST be declared in the system's Variables: an UpdateVar on an undeclared name crashed the game (tested)."
     },
     "Expression": {
      "status": "verified",
-     "tooltip": "Value assigned to the variable every update, e.g. cos(Time/250). Functions: min max select lerp pow sqrt sqr clamp sat sin cos tan frac abs sign dot cross len normalize rand(min,max) rand01 smoothstep(a) atan2 ..."
+     "tooltip": "Value assigned to the variable every frame (tested). Variables can read each other; node order did not matter visibly (b = a + 4 placed before a = 2 still gave 6), assignments after the emitter work too. Tested functions: frac sat sqr lerp(a,b,f) select(cond,a,b) mod(a,b) % min max clamp(a,min,max) pow sqrt abs sign sin cos deg2rad comp(v,n) v.y smoothstep(a) (one argument); a comparison used as a number = 1/0. select(a,b,cond) gives 0. Nesting 128 deep works, 256 crashed. Expression rules (tested in game): - and / group RIGHT to left (8-4-2 = 6, 24/4/2 = 12, 12/8*4 = 0.375), * binds tighter than + -, && and || bind tighter than comparisons: write (a < b) && (c < d). Use brackets. Unknown functions (fmod, cond) and undeclared names CRASH the game. Time is in ms; it matches moving groups only in the editor: in play mode its offset to the race / moving-group clock differs on every play, and a placement's Phase Offset does not shift it (tested), so fx cannot follow moving parts in play mode."
     },
     "U01": {
      "label": "Reset to default if inactive",
-     "status": "guess",
-     "tooltip": "Name from the game (ResetToDefaultIfInactive), order guessed."
+     "status": "verified",
+     "tooltip": "ResetToDefaultIfInactive, tested in game: 1 = the variable falls back to its default while this node does not run (e.g. its Condition is false); 0 = it keeps the last assigned value.",
+     "choices": [
+      [
+       0,
+       "Keep last value (0)"
+      ],
+      [
+       1,
+       "Reset to default (1)"
+      ]
+     ]
     }
    }
   },
@@ -162,18 +172,74 @@
    ],
    "fields": {
     "Type": {
-     "status": "guess",
-     "tooltip": "2 = float (Nadeo Hue). Nadeo also uses 6 (Freq)."
+     "status": "verified",
+     "default": 2,
+     "choices": [
+      [
+       0,
+       "Bool (0)"
+      ],
+      [
+       1,
+       "Int (1)"
+      ],
+      [
+       2,
+       "Float (2)"
+      ],
+      [
+       3,
+       "Float3? (3)"
+      ],
+      [
+       5,
+       "Type 5"
+      ],
+      [
+       6,
+       "Enum8? (6)"
+      ],
+      [
+       7,
+       "Type 7"
+      ],
+      [
+       8,
+       "Type 8"
+      ],
+      [
+       9,
+       "Type 9"
+      ],
+      [
+       10,
+       "Int3? (10)"
+      ],
+      [
+       11,
+       "Float2? (11)"
+      ],
+      [
+       12,
+       "Float4? (12)"
+      ]
+     ],
+     "tooltip": "Value type (NPlugExpr::EType). 2 = float: use it for numbers (tested). 1 = int works. 0 = bool: assigning 6 reads back as 0/1, so a float expression stored in a Type 0 variable breaks (tested). Other numbers: names from the file layout only. Nadeo uses 2 (Hue) and 6 (Freq)."
     },
     "U02": {
      "label": "Default value (float bits)",
-     "status": "guess",
-     "tooltip": "Float stored as integer bits for float variables: 1061645451 = 0.779 (Nadeo Hue default)."
+     "status": "verified",
+     "tooltip": "Float stored as integer bits for Type 2 (1061645451 = 0.779, 1082130432 = 4.0). Used while nothing assigns the variable (tested)."
     },
     "U10": {
-     "label": "Range (float bits)",
-     "status": "guess",
-     "tooltip": "Float stored as integer bits; Nadeo: 1065353216 = 1.0."
+     "label": "Max (float bits, not enforced)",
+     "status": "verified",
+     "tooltip": "Type 2 only. Nadeo Hue: 1065353216 = 1.0. Not enforced in game (tested)."
+    },
+    "U09": {
+     "label": "Min (float bits, not enforced)",
+     "status": "verified",
+     "tooltip": "Type 2 only. Nadeo Hue: 0. The game does NOT clamp the value to Min/Max (0..1 and 0/0 both let 6 through, tested); leave 0."
     }
    }
   }

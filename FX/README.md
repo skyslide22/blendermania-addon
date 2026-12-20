@@ -55,6 +55,19 @@ Enums as ints, vectors as arrays, blobs as hex, refs as strings (asset id or .Gb
 `{"version":3,"flags":int,"points":[[t,v]…]}` (flag bits: 1 step, 2 smooth, 0x10 hermite, 0x20 tangent).
 Only fields whose GBX.NET condition holds are written (e.g. `EffectNode.Emitter` only for `Type == 4`).
 
+## Expressions and variables (tested in game, details in `FxResearch/findings.md`)
+* Variables: declare them in *Variables* with **Type 2** (float; Type 0 is bool and can't hold a number), default =
+  U02 float bits; Min/Max (U09/U10) are not enforced. Assign with an *Update variable* node (Type 3). Variables read
+  each other in any node order. U01 = ResetToDefaultIfInactive.
+* Operators of equal precedence group **right to left** (`8-4-2` = 6, `12/8*4` = `12/(8*4)`); `&&` / `||` bind
+  tighter than comparisons: write `(a < b) && (c < d)`. `!a` and the words `and`/`or` are ignored: use `not(a)`,
+  `and(a, b)`. The preview (`fxexpr.py`) follows these rules.
+* **Crash the game** (export refuses them, panel shows why): unknown functions (`fmod`, `cond`, `floor`...),
+  names that are neither `Time` nor a variable, updating an undeclared variable, nesting deeper than 128.
+* Offsets, direction and hue are read when a particle spawns (an animated offset leaves a trail).
+* `Time` (ms) matches moving groups only in the editor: in play mode the offset differs on every play, and a
+  placement's Phase Offset does not shift fx. Fx can't follow moving parts in play mode.
+
 ## Known limits
 * `EffectNode.Type` labels come from the members GBX.NET reads per type.
 * Emitter node expressions (`EffectNode.U02`-`U15`, e.g. `float3(0,1,0)`, `1`, `0.5`) default to the values all Nadeo

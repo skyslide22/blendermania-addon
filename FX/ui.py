@@ -190,12 +190,16 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         row.prop(s, "mode", expand=True)
         lay.prop(s, "search", icon="VIEWZOOM")
 
-        issues = api.get_fx_issues(obj)
+        issues, warnings = api.fx_report(obj)
         if issues:
             box = lay.box()
             box.alert = True
             for msg in issues:
                 box.label(text=msg, icon="CANCEL")
+        if warnings:
+            box = lay.box()
+            for msg in warnings:
+                box.label(text=msg, icon="ERROR")
 
 
 class TMFX_PT_tree(_Panel, bpy.types.Panel):

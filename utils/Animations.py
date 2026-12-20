@@ -547,12 +547,28 @@ def apply_uv_anims(scene) -> None:
         apply_light_anims(scene)
 
 
-def redraw_viewports():
+_ui_redraw = [0.0]
+
+
+def redraw_viewports(throttle_ui=False):
+    """redraw 3D views / image editors. ``throttle_ui`` (playing clock): the viewports every call, their sidebars
+    (clock rows, the open item / particle fx panels) at most 5 times a second - redrawing every panel at 60 Hz made
+    playback crawl while a big fx node was selected"""
     wm = bpy.context.window_manager
+    now = time.perf_counter()
+    ui = not throttle_ui or now - _ui_redraw[0] >= 0.2
+    if ui:
+        _ui_redraw[0] = now
     for win in wm.windows if wm else ():
         for area in win.screen.areas:
-            if area.type in ("VIEW_3D", "IMAGE_EDITOR"):     # sidebar rows + UV editor atlas overlay follow the clock
+            if area.type not in ("VIEW_3D", "IMAGE_EDITOR"):  # sidebar rows + UV editor atlas overlay follow the clock
+                continue
+            if ui:
                 area.tag_redraw()
+            else:
+                for region in area.regions:
+                    if region.type == "WINDOW":
+                        region.tag_redraw()
 
 def apply_preview(scene):
     if not scene.tm_preview_enabled or _busy[0]:
@@ -726,8 +742,12 @@ def _tick():
     dt, _last[0] = now - _last[0], now
     if input_holds_clock():
         return 1 / 60                                               # paused while the mouse edits (see _hold)
-    scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
-    redraw_viewports()                                              # overlays (particles, trees) read the clock on draw
+    _playing_tick[0] = True
+    try:
+        scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
+    finally:
+        _playing_tick[0] = False
+    redraw_viewports(throttle_ui=True)                              # overlays (particles, trees) read the clock on draw
     return 1 / 60
 
 def _start_tick():
@@ -788,11 +808,15 @@ def _clear_phase_copies(scene=None):
     except Exception as err:
         print("Blendermania phase preview:", err)
 
+_playing_tick = [False]
+
+
 def _u_time(self, ctx):
     if not self.tm_preview_use_timeline:
         apply_preview(self)
         apply_uv_anims(self)
-        redraw_viewports()
+        if not _playing_tick[0]:       # the playing tick redraws itself (sidebars throttled)
+            redraw_viewports()
 
 def _u_mode(self, ctx):
     if self.tm_preview_use_timeline:
