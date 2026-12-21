@@ -326,6 +326,21 @@ def _finish_custom_preview(mat):
     mat.diffuse_color = (1.0, 1.0, 1.0, 1.0)
 
 
+def use_rendered_preview(mat) -> None:
+    """thumbnail rendered by Blender from the material itself (and again after every change) instead of a fixed one:
+    copies of asset library materials keep the library's custom thumbnail, which Blender never re-renders (a color
+    or texture change wouldn't show). Same size in the file (one 128 px image), rendered only when shown."""
+    prv = getattr(mat, "preview", None) if mat is not None and mat.library is None else None
+    if prv is None:
+        return
+    for attr in ("is_image_custom", "is_icon_custom"):
+        try:
+            if getattr(prv, attr):
+                setattr(prv, attr, False)       # clears it, Blender renders a new one when it is drawn
+        except (AttributeError, TypeError, ReferenceError):
+            pass
+
+
 def sync_preview(mat):
     """Idempotent: (re)builds the preview node tree from mat.tm_asset_properties.
     The builder is chosen by asset type in PREVIEW_BUILDERS (below)."""
@@ -334,6 +349,9 @@ def sync_preview(mat):
     if mat.node_tree is None:          # Blender 5.x materials normally have one already
         mat.use_nodes = True
     PREVIEW_BUILDERS.get(mat.tm_asset_properties.asset_type, _sync_image_preview)(mat)
+    # materials of this file (not asset library entries, which keep their typed thumbnail): rendered thumbnail
+    if mat.asset_data is None and mat.tm_asset_properties.asset_type in ("CUSTOMMATERIAL", "TEXTURESET"):
+        use_rendered_preview(mat)
 
 
 def _sync_image_preview(mat):

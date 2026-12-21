@@ -2,7 +2,8 @@ import bpy
 
 from . import api, bridge, curves
 from . import schema as S
-from .props import ROOT_CLASS, class_name_of, get_schema, on_key, settings_of
+from .props import (FLOAT_BIT_FIELDS, ROOT_CLASS, VARIABLE_CLASS, class_name_of, get_schema, on_key, real_key,
+                    settings_of)
 from ..utils.Constants import PANEL_CLASS_COMMON_DEFAULT_PROPS
 from ..ui.widgets.asset_picker import draw_asset_field
 from ..ui.widgets.template_picker import draw_template_buttons
@@ -24,6 +25,12 @@ def _op(layout, idname, text="", icon="NONE", **kw):
     for k, v in kw.items():
         setattr(op, k, v)
     return op
+
+
+def _float_bits(pg, f) -> bool:
+    """a Variable's default/min/max of a float variable (Type 2): stored as int32 bits, drawn as the real number"""
+    return (f.key in FLOAT_BIT_FIELDS and class_name_of(pg) == VARIABLE_CLASS
+            and str(getattr(pg, "Type", "")) == "2")
 
 
 def draw_field(layout, pg, f, settings, path):
@@ -104,7 +111,7 @@ def draw_field(layout, pg, f, settings, path):
                 row.prop(pg, f.key, index=r * 3 + c, text="")
     else:
         row = layout.row(align=True)
-        row.prop(pg, f.key, text=label)
+        row.prop(pg, real_key(f.key) if _float_bits(pg, f) else f.key, text=label)
         if bridge.is_changed(settings, path, pg, f):
             _op(row, "tm_fx.reset", "", "LOOP_BACK", path=path, key=f.key)
 

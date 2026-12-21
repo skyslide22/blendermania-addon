@@ -97,7 +97,8 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
     
 def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
     from .FunctionsV2 import parent_cache
-    with parent_cache(), SharedParts.instancing_batch(colls):
+    from ..FX.bridge import export_cache
+    with parent_cache(), SharedParts.instancing_batch(colls), export_cache():
         return _export_collections(colls, plan_only)
 
 

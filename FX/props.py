@@ -17,6 +17,7 @@ Per-group bookkeeping properties (not part of the GBX data):
     extra_json   unknown wire data carried through untouched
 """
 import contextlib
+import struct
 
 import bpy
 from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, EnumProperty,
@@ -201,6 +202,34 @@ def make_prop(f: S.Field, structural: bool):
     return None
 
 
+# ------------------------------------------------------------ variable values
+VARIABLE_CLASS = f"{ROOT_CLASS}.Variable"
+# Variable fields that hold a float as int32 bits when Type == 2 (default, min, max); drawn as real numbers through
+# these get/set properties ("real_<key>"), the stored bits stay the wire value
+FLOAT_BIT_FIELDS = ("U02", "U09", "U10")
+
+
+def _bits_to_float(i) -> float:
+    try:
+        return struct.unpack("<f", struct.pack("<i", int(i)))[0]
+    except (struct.error, TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _float_to_bits(v) -> int:
+    return struct.unpack("<i", struct.pack("<f", float(v)))[0]
+
+
+def _real_prop(key, label, desc):
+    return FloatProperty(name=label, description=desc, precision=3, step=10,
+                         get=lambda self: _bits_to_float(getattr(self, key)),
+                         set=lambda self, v: setattr(self, key, _float_to_bits(v)))
+
+
+def real_key(key: str) -> str:
+    return "real_" + key
+
+
 # --------------------------------------------------------------- static groups
 INTERP_ITEMS = [
     ("0", "Linear", "Linear interpolation between keys"),
@@ -345,6 +374,10 @@ def register():
                 p = make_prop(f, structural=(f.key in cond[cname]))
                 if p is not None:
                     ann[f.key] = p
+        if cname == VARIABLE_CLASS:
+            for f in cs.fields:
+                if f.key in FLOAT_BIT_FIELDS:
+                    ann[real_key(f.key)] = _real_prop(f.key, f.label, description(f))
         cls = type(cs.pg_name, (bpy.types.PropertyGroup,), {"__annotations__": ann})
         _state["classes"][cname] = cls
         _state["reverse"][cls.__name__] = cname

@@ -692,6 +692,42 @@ def getMaterials(self, context):
     return material_prop_list.to_list()
 
 
+def searchUpdatableMaterials(self, context, edit_text):
+    """Update material field (Standard): materials of this file, not the ones of an asset library (read-only)"""
+    from ..utils.MaterialAssetsLibrary import is_updatable_material
+    text = (edit_text or "").lower()
+    return [m.name for m in bpy.data.materials if is_updatable_material(m) and text in m.name.lower()]
+
+
+def _show_material_link(tm_props, mat) -> None:
+    """Standard panel Environment + Link fields for a material's link: its collection when that holds the link (old
+    materials: their legacy environment), else the Supported / Experimental group or the collection that has it"""
+    from ..utils.MaterialAssetsLibrary import materiallib_link_of
+    from ..utils.materialLib import (get_materiallibrary_material_names, is_experimental_material,
+                                     sync_link_search_collection, GROUP_SUPPORTED, GROUP_EXPERIMENTAL)
+    mapped = materiallib_link_of(mat)
+    if mapped is None:
+        return
+    collection, link = mapped
+    current = str(tm_props.LI_materialCollectionLibrary)
+    target = current if link in get_materiallibrary_material_names(current) else None
+    if target is None and link in get_materiallibrary_material_names(collection):
+        target = collection
+    if target is None:
+        group = GROUP_EXPERIMENTAL if is_experimental_material(link) else GROUP_SUPPORTED
+        if link in get_materiallibrary_material_names(group):
+            target = group
+    if target is None:
+        return
+    try:
+        if target != current:
+            tm_props.LI_materialCollectionLibrary = target  # its update selects the first link
+        tm_props.LI_materialLinkLibrary = link
+    except TypeError:
+        return
+    sync_link_search_collection(str(tm_props.LI_materialCollectionLibrary))
+
+
 def updateMaterialSettings(self, context):
     tm_props    = get_global_props()
     matToUpdate = get_global_props().ST_selectedExistingMaterial
@@ -701,13 +737,8 @@ def updateMaterialSettings(self, context):
         debug("try to get selected material but failed")
         return
 
-    currentColor = matToUpdate.diffuse_color
-    if matToUpdate.use_nodes and matToUpdate.node_tree is not None:
-        nodes = matToUpdate.node_tree.nodes
-        if "cus_color" in nodes:
-            currentColor = nodes["cus_color"].outputs[0].default_value
-        elif "Principled BSDF" in nodes:   # texture sets / custom materials have their own node names
-            currentColor = nodes["Principled BSDF"].inputs["Base Color"].default_value
+    from ..utils.MaterialAssetsLibrary import current_material_color, exports_color
+    currentColor = current_material_color(matToUpdate)
 
     assignments = [
         ("tm_props.ST_materialAddName"      , "matToUpdate.name"),
@@ -728,29 +759,25 @@ def updateMaterialSettings(self, context):
         except TypeError:
             pass
 
-    # physic / gameplay of the selected material (else the Create inputs stay in the fields)
+    # V2 (materiallib) Environment + Link, also for old (legacy) link materials: their link looked up in the MaterialLib
+    if matToUpdate.link and is_game_trackmania2020():
+        try:
+            _show_material_link(tm_props, matToUpdate)
+        except Exception as e:      # no MaterialLib.txt yet etc.: the fields keep their values
+            debug(f"link of {matToUpdate.name} not shown: {e}")
+
+    # physic / gameplay / color of the selected material (else the Create inputs stay in the fields); after the link,
+    # whose update turns the color on for colorable links. Color: what the export does (old materials: legacy rule)
     for prop, value in (
         ("CB_materialUsePhysicsId", matToUpdate.usePhysicsId),
         ("CB_materialUseGameplayId", matToUpdate.useGameplayId),
         ("LI_materialGameplayId", matToUpdate.gameplayId),
-        ("CB_materialUseCustomColor", matToUpdate.useColor),
+        ("CB_materialUseCustomColor", exports_color(matToUpdate)),
     ):
         try:
             setattr(tm_props, prop, value)
         except (TypeError, ValueError):
             pass
-
-    # V2 (materiallib) material panel values, only touches the V2 properties
-    if getattr(matToUpdate, "isLibraryMaterial", False):
-        for prop, value in (
-            ("LI_materialCollectionLibrary", matToUpdate.libraryEnvironment or matToUpdate.environment),
-            ("LI_materialLinkLibrary",       matToUpdate.link),
-            ("CB_materialUseCustomColor",    matToUpdate.useColor),
-        ):
-            try:
-                setattr(tm_props, prop, value)
-            except TypeError:
-                pass
 
     if matToUpdate.baseTexture != "":
         tm_props.LI_materialChooseSource = "CUSTOM"
@@ -812,10 +839,12 @@ def onMaterialActionChanged(self, context):
         redraw_panels(self, context)
         return
     _stash_create_inputs(self)
-    if bpy.data.materials.get(self.ST_selectedExistingMaterial) is None:
+    from ..utils.MaterialAssetsLibrary import is_updatable_material
+    selected = bpy.data.materials.get(self.ST_selectedExistingMaterial)
+    if selected is None or not is_updatable_material(selected):
         ob = getattr(context, "object", None)
         mat = getattr(ob, "active_material", None) if ob is not None else None
-        if mat is not None:
+        if mat is not None and is_updatable_material(mat):
             self.ST_selectedExistingMaterial = mat.name     # its update callback fills the fields
             return
     updateMaterialSettings(self, context)

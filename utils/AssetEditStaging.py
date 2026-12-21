@@ -215,6 +215,8 @@ class TM_OT_MakeAssetMaterialLocal(Operator):
             return {"CANCELLED"}
         local = mat.copy()                      # a copy of a linked ID is local, its ID pointers stay linked
         local.asset_clear() if local.asset_data is not None else None
+        from .AssetLibraryFunctions import use_rendered_preview
+        use_rendered_preview(local)             # its own rendered thumbnail, follows the edits
         for obj in bpy.data.objects:
             if obj.library is not None:
                 continue

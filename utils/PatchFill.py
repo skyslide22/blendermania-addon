@@ -10,6 +10,7 @@ attachment slots (our own points) and later for a preview of PlacementClass item
   (game, Items/Claude/PlacementStrip2: 32 m / 16 -> 8 and 24, 16.0000015 m -> 8, 15.999997 m -> none; a strip of
   exactly 16 m got none in game, here it gets one). Count given: a row with spacing s, Begin starts at 0, End ends
   at L, Center centres it. Not verified against the game: Begin/End with auto count and what U/V offsets do.
+  Curve sources also have fitted spacing modes (fill_positions) and move the offsets in edge A's own frame.
 Frames: X = across (toward edge B), Y = forward (along edge A), Z = up; altitude moves along Z.
 """
 from __future__ import annotations
@@ -184,8 +185,55 @@ def curve_polylines(obj: bpy.types.Object, depsgraph=None) -> list[list[Vector]]
 OWN_TOLERANCE = 1e-3
 
 
+SPACING_FREE, SPACING_BOUNDARY, SPACING_ENDPOINTS = 'FREE', 'BOUNDARY', 'ENDPOINTS'
+
+def spacing_mode(fill) -> str:
+    """spacing mode of a fill: only the standalone PatchFill of curve sources has the toggles (patch layouts: FREE)"""
+    if getattr(fill, "spacingEndpoints", False):
+        return SPACING_ENDPOINTS
+    if getattr(fill, "spacingBoundary", False):
+        return SPACING_BOUNDARY
+    return SPACING_FREE
+
+
+def _fitted(fill, length: float, tolerance: float) -> tuple[list[float], float] | None:
+    """positions + used spacing of the fitted modes (None: FREE, or nothing to fit), see fill_positions"""
+    mode = spacing_mode(fill)
+    if mode == SPACING_FREE or length <= 0.0:
+        return None
+    spacing = max(float(fill.itemSpacing), 0.0)
+    auto = fill.autoItemCount or int(fill.itemCount) <= 0
+    if auto:
+        if spacing <= 0.0:
+            return None
+        # the spacing is a hint: the whole number of cells it gives, at least one, stretched to the length
+        cells = max(1, int(math.floor((length + tolerance) / spacing)))
+    else:
+        count = int(fill.itemCount)
+        if mode == SPACING_ENDPOINTS and count == 1:
+            return [0.0], 0.0
+        cells = count if mode == SPACING_BOUNDARY else count - 1
+    used = length / cells
+    if mode == SPACING_BOUNDARY:
+        return [used * (i + 0.5) for i in range(cells)], used
+    return [used * i for i in range(cells + 1)], used
+
+
+def fill_spacing(fill, length: float, tolerance: float = 0.0) -> float | None:
+    """spacing the fill really uses on this length (fitted modes), None for FREE"""
+    fitted = _fitted(fill, length, tolerance)
+    return fitted[1] if fitted is not None else None
+
+
 def fill_positions(fill, length: float, tolerance: float = 0.0) -> list[float]:
-    """positions (0..length) along the fill axis"""
+    """positions (0..length) along the fill axis.
+    Fitted spacing modes (curve sources only, alignment ignored), the spacing is stretched to length / whole cells:
+      BOUNDARY: items centred in their cells, half a spacing free at both ends, so neighbouring blocks continue the
+                same rhythm across the joint (vanilla: 32 m blocks, 8/16 m centred layouts)
+      ENDPOINTS: first item at 0, last at length"""
+    fitted = _fitted(fill, length, tolerance)
+    if fitted is not None:
+        return fitted[0]
     spacing = max(float(fill.itemSpacing), 0.0)
     align = fill.fillAlignment
     auto = fill.autoItemCount or int(fill.itemCount) <= 0
@@ -227,13 +275,15 @@ def _frame(right: Vector, forward: Vector, up_hint: Vector) -> tuple[Vector, Vec
 def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
                       edge_b: Sequence[Sequence[float]] | None = None,
                       up_hint: Vector = Vector((0.0, 0.0, 1.0)), tolerance: float = 0.0) -> list[Matrix]:
-    """world matrices of the points the fill puts on the patch edge A (+ edge B), see the module doc"""
+    """world matrices of the points the fill puts on the patch edge A (+ edge B), see the module doc.
+    The offsets (fill offsets, altitude) move along edge A's own frame (its tangent, right = tangent x up_hint), so
+    edge B only changes the rotation and where Pos (norm) puts the point, never the offset directions"""
     a = Polyline(edge_a)
     b = Polyline(edge_b) if edge_b else None
     if a.length <= 0.0:
         return []
 
-    def frame_at(t: float, u: float, u_offset: float) -> Matrix:
+    def frame_at(t: float, u: float, u_offset: float, v_offset: float = 0.0) -> Matrix:
         pa, ta = a.at_fraction(t)
         if b is not None and b.length > 0.0:
             pb, tb = b.at_fraction(t)
@@ -242,7 +292,9 @@ def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
         else:
             pb, across, forward = pa, Vector(), ta
         right, forward, up = _frame(across, forward, up_hint)
-        pos = pa.lerp(pb, u) + right * u_offset + up * float(fill.altitude)
+        own_right, own_forward, own_up = _frame(Vector(), ta, up_hint)
+        pos = (pa.lerp(pb, u) + own_right * u_offset + own_forward * v_offset
+               + own_up * float(fill.altitude))
         m = Matrix.Identity(4)
         m.col[0][:3], m.col[1][:3], m.col[2][:3], m.col[3][:3] = right, forward, up, pos
         return m
@@ -257,7 +309,11 @@ def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
     eps = 1e-4
     if fill.fillDirection == 'FRONT/BACK':
         length = a.length
-        for s in fill_positions(fill, length, tolerance):
+        positions = fill_positions(fill, length, tolerance)
+        closed = len(a.points) > 2 and (a.points[0] - a.points[-1]).length < 1e-5
+        if closed and len(positions) > 1 and abs(positions[-1] - length) < eps and abs(positions[0]) < eps:
+            positions = positions[:-1]   # closed curve: begin and end are the same point
+        for s in positions:
             s += float(fill.fillOffsetV)
             if -eps <= s <= length + eps:
                 matrices.append(frame_at(min(max(s, 0.0), length) / length, u, float(fill.fillOffsetU)))
@@ -268,7 +324,24 @@ def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
             s += float(fill.fillOffsetU)
             if -eps <= s <= width + eps:
                 frac = s / width if width > 0.0 else 0.0
-                m = frame_at(t, frac, 0.0)
-                m.col[3][:3] = Vector(m.col[3][:3]) + Vector(m.col[1][:3]) * float(fill.fillOffsetV)
-                matrices.append(m)
+                matrices.append(frame_at(t, frac, 0.0, float(fill.fillOffsetV)))
     return matrices
+
+
+def fill_axis_lengths(fill, edge_lines: Sequence[Sequence[Sequence[float]]],
+                      ref_lines: Sequence[Sequence[Sequence[float]]] = ()) -> list[float]:
+    """length of the fill axis per edge line (along: the line, across: the width to its reference at Pos (norm)),
+    pairing like the curve sources (line i with reference i, else the first)"""
+    lengths = []
+    for i, line in enumerate(edge_lines):
+        a = Polyline(line)
+        if fill.fillDirection == 'FRONT/BACK':
+            lengths.append(a.length)
+            continue
+        ref = ref_lines[i] if i < len(ref_lines) else (ref_lines[0] if ref_lines else None)
+        if ref is None or a.length <= 0.0:
+            lengths.append(0.0)
+            continue
+        t = min(max(float(fill.normedPos), 0.0), 1.0)
+        lengths.append((Polyline(ref).at_fraction(t)[0] - a.at_fraction(t)[0]).length)
+    return lengths

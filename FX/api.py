@@ -259,7 +259,7 @@ def get_fx_issues(obj) -> list:
     if root.get("props", {}).get("Type", -1) < 0:
         issues.append(f"<{obj.name}>: root effect node has no type")
     from .schema import ASSET_REFS
-    for mat in bridge.used_assets(s.vfx, ROOT_CLASS):
+    for mat in bridge.used_document_assets(s):
         props = mat.tm_asset_properties
         if props.asset_type not in ASSET_REFS.values():
             issues.append(f"<{obj.name}>: asset <{mat.name}> is no bitmap or sound asset")

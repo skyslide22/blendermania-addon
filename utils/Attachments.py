@@ -30,7 +30,7 @@ from .FunctionsV2 import (
 )
 from .ItemsExportV2Models import VariantAttachmentConfig, PatchAttachmentConfig, Vec3
 from .Variants import VariantResolver
-from .PatchFill import OWN_TOLERANCE, Polyline, curve_polylines, sample_patch_fill
+from .PatchFill import OWN_TOLERANCE, Polyline, curve_polylines, fill_axis_lengths, fill_spacing, sample_patch_fill
 from .Constants import ADDON_ITEM_FILEPATH_LAMP, ADDON_ITEM_FILEPATH_SPECTATOR, ADDON_ITEM_FILEPATH_CAR_TRACKMANIA2020_STADIUM
 
 
@@ -98,12 +98,24 @@ def _horizontal(v: Vector) -> Vector | None:
     h = Vector((v.x, v.y, 0.0))
     return h.normalized() if h.length > 1e-6 else None
 
-def _toward(loc: Vector, refs: list) -> Vector | None:
-    """horizontal direction from loc to the nearest point of the reference polylines"""
+def _toward(loc: Vector, refs: list, tilt: bool = False) -> Vector | None:
+    """direction from loc to the nearest point of the reference polylines: horizontal, or 3D with tilt"""
     if not refs:
         return None
     nearest = min((r.closest_point(loc) for r in refs), key=lambda q: (q - loc).length_squared)
+    if tilt:
+        d = nearest - loc
+        return d.normalized() if d.length > 1e-6 else None
     return _horizontal(nearest - loc)
+
+def _facing_rotation(forward: Vector) -> Matrix:
+    """rotation with Y = forward (any direction) and Z as close to world up as possible (no roll)"""
+    right = forward.cross(_UP)
+    if right.length < 1e-6:                 # straight up/down: keep world X as right
+        right = Vector((1.0, 0.0, 0.0))
+    right.normalize()
+    up = right.cross(forward).normalized()
+    return Matrix((right, forward, up)).transposed().to_4x4()
 
 def _orient(m: Matrix, source, refs: list | None = None) -> Matrix:
     """the sampled patch frame (X across toward the reference, Y along, Z up) -> the source's orientation.
@@ -119,15 +131,17 @@ def _orient(m: Matrix, source, refs: list | None = None) -> Matrix:
         right = forward.cross(up).normalized()
     else:
         # the attached item's front is -Y (game forward +Z): it faces the reference / the world direction
+        tilt = mode == ORIENT_TOWARD_REFERENCE and source.tilt_to_reference
         if mode == ORIENT_TOWARD_REFERENCE:
-            facing = _toward(m.to_translation(), refs)
+            facing = _toward(m.to_translation(), refs, tilt)
         else:
             facing = _horizontal(Vector(source.world_dir))
         facing = facing or _horizontal(x) or Vector((0.0, -1.0, 0.0))
         forward = -facing
         up = _UP.copy()
-        right = forward.cross(up).normalized()
-    rot = Matrix((right, forward, up)).transposed().to_4x4()   # columns = axes
+        right = forward.cross(up).normalized() if not tilt else None
+    rot = (_facing_rotation(forward) if right is None
+           else Matrix((right, forward, up)).transposed().to_4x4())   # columns = axes
     if source.yaw_offset:
         rot = rot @ Matrix.Rotation(source.yaw_offset, 4, 'Z')
     return Matrix.Translation(m.to_translation()) @ rot
@@ -148,18 +162,22 @@ def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
         own_forward = Vector(rot.col[1][:3])
         # facing modes: the attached item's front is -Y (game forward +Z), so +Y points away from the target
         forward = None
+        tilt = mode == ORIENT_TOWARD_REFERENCE and source.tilt_to_reference
         if mode == ORIENT_ALWAYS_UP:
             forward = _horizontal(own_forward)
         elif mode == ORIENT_TOWARD_REFERENCE:
-            facing = _toward(loc, refs)
+            facing = _toward(loc, refs, tilt)
             forward = -facing if facing is not None else None
         elif mode == ORIENT_WORLD_DIR:
             facing = _horizontal(Vector(source.world_dir))
             forward = -facing if facing is not None else None
         if mode != ORIENT_OWN:
             forward = forward or _horizontal(own_forward) or Vector((0.0, 1.0, 0.0))
-            right = forward.cross(_UP).normalized()
-            rot = Matrix((right, forward, _UP)).transposed().to_4x4()
+            if tilt:
+                rot = _facing_rotation(forward)
+            else:
+                right = forward.cross(_UP).normalized()
+                rot = Matrix((right, forward, _UP)).transposed().to_4x4()
         if yaw is not None:
             rot = rot @ yaw
         out.append(Matrix.Translation(loc) @ rot)
@@ -177,6 +195,14 @@ def _curve_points(source) -> list[Matrix]:
         matrices += [_orient(m, source, ref_lines)
                      for m in sample_patch_fill(source.fill, line, ref, tolerance=OWN_TOLERANCE)]
     return matrices
+
+def source_used_spacings(source) -> list[float | None]:
+    """curve source: the spacing each curve line really gets (fitted spacing modes), for the ui label"""
+    if source.kind != SOURCE_CURVE or source.curve is None:
+        return []
+    refs = curve_polylines(source.reference) if source.reference is not None else []
+    return [fill_spacing(source.fill, length, OWN_TOLERANCE)
+            for length in fill_axis_lengths(source.fill, curve_polylines(source.curve), refs)]
 
 def get_source_matrices(source, depsgraph=None) -> list[Matrix]:
     """world matrices of the points of one source"""
@@ -214,9 +240,9 @@ def _slot_signature(slot) -> tuple:
         f = s.fill
         sig.append((s.kind, target.name if target else None, s.particle_system, s.ignore_rotation,
                     s.reference.name if s.reference else None, s.orientation, s.point_orientation,
-                    tuple(s.world_dir), s.yaw_offset,
+                    tuple(s.world_dir), s.yaw_offset, s.tilt_to_reference,
                     f.autoItemCount, f.itemCount, f.itemSpacing, f.fillAlignment, f.fillDirection, f.normedPos,
-                    f.altitude, f.fillOffsetU, f.fillOffsetV))
+                    f.altitude, f.fillOffsetU, f.fillOffsetV, f.spacingBoundary, f.spacingEndpoints))
     return tuple(sig)
 
 def get_slot_matrices_cached(slot) -> list[Matrix]:
@@ -360,6 +386,35 @@ def get_patches(col: bpy.types.Collection | None):
     """placement patch list of a collection, None if it has none"""
     props = getattr(col, CollectionProp.ATTACHMENT_SLOTS, None) if col is not None else None
     return props.patches if props is not None else None
+
+def patch_frame(patch, edges=None):
+    """frame of a placed item at the middle of the patch (world space) or None:
+    (mid point, run direction V, across direction A->B, item up, item front).
+    Item up = V x across: vanilla patches (OpenTechRoadStraight/Curve2 dump, 2026-12-21) all give world up with it,
+    whichever side of the road they are on. A patch whose edge B lies on the other side of its run direction gives
+    up = down: the item is placed upside down there (seen in game 2026-12-21).
+    Item front = V turned by the frame yaw (U19) around that up; not verified in game, items with Align To Interior
+    may ignore it."""
+    edges = edges or get_patch_edges(patch)
+    if edges is None:
+        return None
+    a, b = edges
+    i = len(a) // 2
+    j = min(i + 1, len(a) - 1)
+    k = max(j - 1, 0)
+    v = a[j] - a[k]
+    across = b[i] - a[i]
+    if v.length < 1e-6 or across.length < 1e-6:
+        return None
+    v.normalize()
+    across.normalize()
+    up = v.cross(across)
+    if up.length < 1e-6:
+        return None
+    up.normalize()
+    mid = (a[i] + b[i]) / 2
+    front = Matrix.Rotation(math.radians(patch.frame_yaw), 3, up) @ v
+    return mid, v, across, up, front
 
 def get_patch_warnings(patch) -> list[str]:
     warnings = []

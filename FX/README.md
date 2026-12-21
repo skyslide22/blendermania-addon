@@ -105,6 +105,10 @@ drawn as camera facing sprites, for every GPU model of the effect, for the activ
 | GPU spawn `U04`, `U11`, `U12` | rate (1/s), speed (m/s), speed variation: found in game tests (*From GPU spawn*) |
 | `Bitmap`, `TextureAtlasDimX/Y` | bitmap asset image; atlas cell over life / random / first (game behaviour unknown) |
 
+Big scopes: at most *Max FX systems* placements are drawn (active, selected, then nearest to the view; the Preview
+panel says "showing N of M"), and a redraw computes new work for ~40 ms only, then draws what is ready and continues
+on the next redraws (activating a collection with 120 FX froze Blender for ~16 s before).
+
 Rate, speed, spread and spawn shape are **preview-only** (the spawn fields are unknown) and never exported.
 Not shown: effect node logic (conditions, sub systems, variables), `BitmapOverLife`, colour/hue, rotation,
 blend modes, mesh/splash particles, lights. Files from the old particle-system preview get a cleanup button.

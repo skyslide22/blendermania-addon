@@ -1,4 +1,5 @@
 import io
+import os
 import zipfile
 
 import bpy
@@ -428,6 +429,8 @@ class ItemConvert(threading.Thread):
 
 _CONVERT_QUEUE = queue.Queue()
 _CONVERT_THREADS = []
+# dotnet converts running at once (configs are fast now: without a limit a big export starts one process per item)
+_CONVERT_SLOTS = threading.BoundedSemaphore(max(2, (os.cpu_count() or 4) - 1))
 _convert_timer_running = False
 
 _CONVERT_RESULTS = []
@@ -618,7 +621,8 @@ def _save_item_config(config: ItemConfig, filepath: str) -> None:
     """save item config to json file"""
     cfg_dict = item_config_to_dict(config)
     with open(filepath, "w", encoding="utf-8") as f:
-        json.dump(cfg_dict, f, ensure_ascii=False, indent=4)
+        # one-shot dumps without indent = C encoder; json.dump / indent use the Python one (~1 s per item with a big fx)
+        f.write(json.dumps(cfg_dict, ensure_ascii=False, separators=(",", ":")))
 
 def _process_convert_queue():
     """
@@ -919,17 +923,17 @@ def convert_fbx(item: ExportedItem) -> None:
 
     name = get_path_filename(item.fbx_path, remove_extension=True)
 
-    current_convert_timer = Timer()
-    current_convert_timer.start()
-    
     conversion = ItemConvert(
         fbxfilepath=item.fbx_path, 
         game=item.game, 
         icon_path=item.icon_path,
         material_lib_path=item.material_lib_path,
         target_type=item.target_type)
-    conversion.start() #start the convert (call internal run())
-    conversion.join()  #waits until the thread terminated (function/convert is done..)
+    with _CONVERT_SLOTS:
+        current_convert_timer = Timer()     # the convert itself, not the wait for a slot
+        current_convert_timer.start()
+        conversion.start() #start the convert (call internal run())
+        conversion.join()  #waits until the thread terminated (function/convert is done..)
     
     result = ConvertResult()
     result.name_raw = conversion.name_raw

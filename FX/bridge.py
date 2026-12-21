@@ -329,8 +329,64 @@ def rebuild_outline(settings):
 
 # -------------------------------------------------------------------- public API
 def export_document(settings, asset_ref=None):
-    """Wire document (``{"format", "vfx"}``) for ``ItemConfig.ParticleFx[].Fx``."""
-    return codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, asset_ref))
+    """Wire document (``{"format", "vfx"}``) for ``ItemConfig.ParticleFx[].Fx``. Inside ``export_cache()`` the
+    system of ``settings`` is read once: items sharing a master fx get a fresh copy of the same document."""
+    if _EXPORT_CACHE is None:
+        return codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, asset_ref))
+    text, mats = _cached_document(settings)
+    for i, mat in enumerate(mats):     # asset fields: the ids this asset_ref gives (the same call order as a read)
+        value = (asset_ref(mat) or "") if asset_ref is not None else _asset_name(mat)
+        text = text.replace(json.dumps(_asset_token(i)), json.dumps(value))
+    return json.loads(text)
+
+
+def used_document_assets(settings) -> list:
+    """Asset materials referenced by the system of ``settings`` (cached inside ``export_cache()``)."""
+    if _EXPORT_CACHE is None:
+        return used_assets(settings.vfx, ROOT_CLASS)
+    return list(_cached_document(settings)[1])
+
+
+# fx settings pointer -> (document json with asset tokens, asset materials in first-use order); None = no export running
+_EXPORT_CACHE: dict | None = None
+
+
+def _asset_token(i: int) -> str:
+    return f"\x00fx-asset:{i}"
+
+
+def _cached_document(settings) -> tuple[str, list]:
+    key = settings.as_pointer()
+    hit = _EXPORT_CACHE.get(key)
+    if hit is None:
+        mats, index = [], {}
+
+        def token(mat):
+            i = index.setdefault(mat.as_pointer(), len(mats))
+            if i == len(mats):
+                mats.append(mat)
+            return _asset_token(i)
+
+        doc = codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, token))
+        hit = _EXPORT_CACHE[key] = (json.dumps(doc), mats)
+    return hit
+
+
+class export_cache:
+    """Item export: every fx system is read from Blender once (validation and config of all items), nothing may
+    change the fx data meanwhile. Nested use keeps the outer cache."""
+    def __enter__(self):
+        global _EXPORT_CACHE
+        self._outer = _EXPORT_CACHE is not None
+        if not self._outer:
+            _EXPORT_CACHE = {}
+        return self
+
+    def __exit__(self, *exc):
+        global _EXPORT_CACHE
+        if not self._outer:
+            _EXPORT_CACHE = None
+        return False
 
 
 def import_document(settings, data: dict, as_template=False) -> list:

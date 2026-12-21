@@ -350,6 +350,28 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
             col.label(text="No library match, addon shader")
         row.prop(tm_props, "CB_materialUseAssetLibraryShader", text="", toggle=True, icon=ICON_CHECKED)
 
+    def draw_selected_link_state(self, layout, mat) -> bool:
+        """notes below the fields for the selected link material; False: not updatable, draw nothing else"""
+        from ..utils.MaterialAssetsLibrary import (is_updatable_material, migratable_link_materials,
+                                                   materiallib_link_of)
+        if not is_updatable_material(mat):
+            col = layout.column(align=True)
+            col.label(text="Asset library material: read-only", icon="LINKED")
+            col.label(text="Create a material with its link to change it", icon="BLANK1")
+            return False
+        if not mat.link or not is_game_trackmania2020():
+            return True
+        if materiallib_link_of(mat) is None:
+            row = layout.row()
+            row.alert = True
+            row.label(text=f"Link '{mat.link}' is not in the MaterialLib.txt", icon="ERROR")
+        elif has_material_library() and mat in migratable_link_materials():
+            col = layout.column(align=True)
+            col.label(text="Old link material (addon shader)", icon=ICON_INFO)
+            op = col.operator("view3d.tm_migratematerialstolibrary", text="Migrate to Material Library", icon=ICON_ASSETS)
+            op.material_name = mat.name
+        return True
+
     def draw_local_material(self, layout, left, right, tm_props, action_is_update: bool) -> None:
         """texture set / custom material of this .blend: same data and drawer as the asset library types,
         edited on a staged copy and applied with Update (like linked materials)"""
@@ -359,7 +381,7 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
 
         if action_is_update:
             left.label(text="Material")
-            right.prop_search(tm_props, "ST_selectedExistingMaterial", bpy.data, "materials", text="")
+            right.prop(tm_props, "ST_selectedExistingMaterial", text="", icon="MATERIAL")
             _material_data_separator(left, right)
         left.label(text="Blender Name")
         right.prop(tm_props, "ST_materialAddName", text="")
@@ -420,6 +442,15 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
             box.label(text=f"{missing} material(s) with missing library files or textures", icon="ERROR")
             box.operator("view3d.tm_repair_library_materials", icon="FILE_REFRESH")
 
+        if is_game_trackmania2020() and has_material_library():
+            from ..utils.MaterialAssetsLibrary import migratable_link_materials
+            old = len(migratable_link_materials())
+            if old:
+                box = layout.box()
+                col = box.column(align=True)
+                col.label(text=f"{old} link material(s) without Material Library shader", icon=ICON_INFO)
+                col.operator("view3d.tm_migratematerialstolibrary", text="Migrate All to Material Library", icon=ICON_ASSETS)
+
         row = layout.row(align=True)
         left = row.column(align=True)
         left.scale_x = 0.8
@@ -446,10 +477,13 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
             self.draw_local_material(layout, left, right, tm_props, action_is_update)
             return
 
+        selected = bpy.data.materials.get(tm_props.ST_selectedExistingMaterial) if action_is_update else None
         if action_is_update:
             left.label(text="Material")
-            right.prop_search(tm_props, "ST_selectedExistingMaterial", bpy.data, "materials", text="")
+            right.prop(tm_props, "ST_selectedExistingMaterial", text="", icon="MATERIAL")
             _material_data_separator(left, right)
+            if selected is not None and not self.draw_selected_link_state(layout, selected):
+                return
 
         left.label(text="Blender Name")
         right.prop(tm_props, "ST_materialAddName", text="")
