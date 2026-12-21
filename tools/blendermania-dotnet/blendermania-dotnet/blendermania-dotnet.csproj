@@ -31,7 +31,7 @@
 	
 	<ItemGroup>
   	<!-- local converter until TM_CSharpMapping is published with shared parts; switch back to the PackageReference below then -->
-  	<ProjectReference Include="F:\Development\Projects\Visual Studio\TM_Projects\TM_GenericMapping\TM_GenericMapping.csproj" />
+  	<!-- <ProjectReference Include="F:\Development\Projects\Visual Studio\TM_Projects\TM_GenericMapping\TM_GenericMapping.csproj" /> -->
 	</ItemGroup>
 
   <ItemGroup>
@@ -39,7 +39,7 @@
     <PackageReference Include="GBX.NET.Imaging" Version="2.0.3" />
     <PackageReference Include="GBX.NET.Json" Version="0.1.7" />
     <PackageReference Include="GBX.NET.LZO" Version="2.1.6" />
-    <!-- <PackageReference Include="TM_CSharpMapping" Version="0.4.1-alpha.39" /> -->
+    <PackageReference Include="TM_CSharpMapping" Version="0.4.1-alpha.40" />
 
     
     <!-- TGA & DDS Library -->
