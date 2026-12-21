@@ -459,14 +459,14 @@ def draw_convert_panel(self:Panel) -> None:
 
 
 def draw_far_reference_notes(layout) -> None:
-    """asset files too far above an item (the game places it only with at most 4 folders): links made / warnings"""
+    """asset files too far above an item (AssetFolderLinks: max 4 up, depth + up <= 10): links made / warnings"""
     items = [i for i in get_convert_items_props() if i.ref_warnings or i.ref_notes]
     if not items:
         return
     box = layout.box()
     col = box.column(align=True)
     if any(i.ref_warnings for i in items):
-        col.label(text="Far asset files: these items can't be placed in the editor", icon="ERROR")
+        col.label(text="Far asset files: these items won't work in the editor", icon="ERROR")
     else:
         col.label(text="Far asset files: reached through folder links", icon="LINKED")
     for item in items:

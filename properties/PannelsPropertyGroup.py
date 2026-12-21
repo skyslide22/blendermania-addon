@@ -298,10 +298,10 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "(origin, pivot, magnet, icon only) need no material and are not checked",
         default=False)
     CB_assetFolderLinks : BoolProperty(name="Folder links for far assets",
-        description="The game only places items whose asset files (textures, sounds of the asset library) are at most "
-                    "4 folders above them. On: a folder link (junction) to the library is made at most 4 folders above "
-                    "the item and the item uses it (no copies, works in the editor, maps embed it normally). "
-                    "Off: only a warning, the item can't be placed in the editor",
+        description="The game only loads asset files (textures, sounds of the asset library) that are close enough "
+                    "above an item: at most 4 folders, and item depth + folders up at most 10. On: a folder link "
+                    "(junction) to the library is made close enough above the item and the item uses it (no copies, "
+                    "works in the editor, maps embed it normally). Off: only a warning",
         default=True)
     # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
     # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)

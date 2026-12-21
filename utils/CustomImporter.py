@@ -337,8 +337,8 @@ class ItemConvert(threading.Thread):
 
 
     def check_far_references(self) -> None:
-        """the game only loads references that climb at most 4 folders: rewrite far ones through a folder link to
-        the asset library (or only warn when folder links are off), see AssetFolderLinks"""
+        """the game only loads references close enough above the item (4 up, depth + up <= 10): rewrite far ones
+        through a folder link to the asset library (or only warn when folder links are off), see AssetFolderLinks"""
         from .AssetFolderLinks import fix_far_refs
         try:
             self.ref_notes, self.ref_warnings = fix_far_refs(self.gbx_item_filepath, self.folder_links)
@@ -347,7 +347,7 @@ class ItemConvert(threading.Thread):
         for note in self.ref_notes:
             self.add_progress_step(f"Far asset reference: {note}")
         if self.ref_warnings:
-            self.add_progress_step("Far asset references (the item can't be placed in the editor)", tuple(self.ref_warnings))
+            self.add_progress_step("Far asset references (the item won't work in the editor)", tuple(self.ref_warnings))
 
     def get_referenced_files_sizes(self) -> dict[str, float]:
         """files the item references (Texture.Gbx, images, ...), embedded into a map together with the item"""

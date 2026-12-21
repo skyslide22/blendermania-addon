@@ -25,6 +25,7 @@ from ...properties.PropertyIdentifiers import CollectionProp
 from ..Functions import fix_slash, get_game_doc_path_items, get_game_doc_path_work_items
 from ..FunctionsV2 import (
     is_collection_exportable, is_collection_ignored, is_container_collection, is_group_collection, is_map_collection,
+    parent_cache,
 )
 
 KIND_THIS_FILE = "THIS_FILE"
@@ -121,7 +122,9 @@ def this_file_item_collections(scene: bpy.types.Scene) -> list[bpy.types.Collect
                 result.append(child)
             walk(child)
 
-    walk(scene.collection)
+    # every check below climbs the parents: uncached each step scans the whole tree (240 items: 46 s per save)
+    with parent_cache():
+        walk(scene.collection)
     return result
 
 

@@ -17,6 +17,7 @@ class parent_cache:
 
     def __enter__(self):
         global _PARENT_CACHE
+        self._outer = _PARENT_CACHE   # nested use (save during an export) must not drop the outer map
         scene = bpy.context.scene
         parents = {}
         for c in list(scene.collection.children_recursive) + list(bpy.data.collections):   # same order as the scan
@@ -29,7 +30,7 @@ class parent_cache:
 
     def __exit__(self, *exc):
         global _PARENT_CACHE
-        _PARENT_CACHE = None
+        _PARENT_CACHE = self._outer
         return False
 
 
