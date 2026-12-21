@@ -645,6 +645,8 @@ def tm_detect_edits(scene, depsgraph):
 @persistent
 def tm_undo_redo(scene, depsgraph=None):
     _written.clear()                         # tm_rest and matrix_world are undone together
+    from .MaterialAssetsLibrary import invalidate_missing_library_state
+    invalidate_missing_library_state()       # undone material replacement / library relink
     apply_preview(bpy.context.scene)
 
 # ---------- manual playback ----------

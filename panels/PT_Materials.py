@@ -417,7 +417,7 @@ class TM_PT_Materials_Library(ViewPanelMixin, Panel):
         if missing:
             box = layout.box()
             box.alert = True
-            box.label(text=f"{missing} material(s) from a missing library file", icon="ERROR")
+            box.label(text=f"{missing} material(s) with missing library files or textures", icon="ERROR")
             box.operator("view3d.tm_repair_library_materials", icon="FILE_REFRESH")
 
         row = layout.row(align=True)

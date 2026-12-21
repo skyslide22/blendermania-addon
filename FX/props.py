@@ -249,11 +249,17 @@ def _static_classes():
         "points": CollectionProperty(type=point),
         "active": IntProperty(),
     })
+    override = mk("FXOverride", {
+        "name": StringProperty(name="Variable", description="Variable of the master FX"),
+        "value": FloatProperty(name="Default", precision=3, update=_override_changed,
+                               description="Default value written for this variable instead of the master's "
+                                           "(Type 2 float, Type 1 rounded to int, Type 0 bool: not 0 = true)"),
+    })
     outline = mk("FXOutlineItem", {"path": StringProperty(), "cls": StringProperty(),
                                    "label": StringProperty(),
                                    "depth": IntProperty()})
     return {"str": item_str, "int": item_int, "float": item_float, "bool": item_bool,
-            "point": point, "curve": curve, "outline": outline}
+            "point": point, "curve": curve, "outline": outline, "override": override}
 
 
 MODE_ITEMS = [
@@ -261,6 +267,41 @@ MODE_ITEMS = [
     ("KNOWN", "Known", "Verified, named and guessed fields (hide fully unknown ones)"),
     ("ALL", "All", "Every field including unknown ones"),
 ]
+
+
+def _override_changed(self, context):
+    owner = getattr(self, "id_data", None)
+    if isinstance(owner, bpy.types.Object):
+        from . import api
+        api.touch(owner)
+
+
+def _source_poll(self, ob):
+    """master FX: another fx node that does not (indirectly) use this one"""
+    me = getattr(self, "id_data", None)
+    if ob is me or not is_fx_node(ob):
+        return False
+    seen = set()
+    while ob is not None and ob.as_pointer() not in seen:
+        if ob is me:
+            return False
+        seen.add(ob.as_pointer())
+        ob = getattr(getattr(ob, OBJECT_ATTR, None), "source", None)
+    return True
+
+
+def _source_changed(self, context):
+    """a master replaces the own fx system: it is freed (only the pointer and the overrides are stored)"""
+    owner = getattr(self, "id_data", None)
+    if not isinstance(owner, bpy.types.Object):
+        return
+    from . import api, bridge
+    if self.source is not None:
+        if self.schema_id or self.outline:
+            api.free_data(self)
+    elif not self.schema_id:
+        bridge.init_document(self)
+    api.touch(owner)
 
 
 def _selected_changed(self, context):
@@ -283,7 +324,7 @@ def register():
     schema = reload_schema()
     st = _static_classes()
     _state["static"] = st
-    for k in ("str", "int", "float", "bool", "point", "curve", "outline"):
+    for k in ("str", "int", "float", "bool", "point", "curve", "outline", "override"):
         _register(st[k])
 
     # pass 1: create + register all groups with their scalar properties
@@ -339,6 +380,12 @@ def register():
         "search": StringProperty(name="Search", options={"TEXTEDIT_UPDATE"}),
         "template_json": StringProperty(options={"HIDDEN"}),
         "schema_id": StringProperty(),
+        # master FX: this node exports the master's fx system with its own variable defaults (api.set_fx_source)
+        "source": PointerProperty(type=bpy.types.Object, name="Master FX", poll=_source_poll, update=_source_changed,
+                                  description="Use the FX system of this FX empty (same file or linked) and only "
+                                              "override variable defaults. Edits of the master reach every user. "
+                                              "This empty's own FX system is removed"),
+        "overrides": CollectionProperty(type=st["override"], name="Overrides"),
     }})
     _state["root"] = root
     _register(root)

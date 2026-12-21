@@ -542,7 +542,8 @@ def _spawn_values(spawn):
             "box": [float(x) for x in box] if box is not None and len(box) == 6 else [0.0] * 6}  # shape 3
 
 
-def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_expressions=True) -> dict:
+def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_expressions=True,
+                  overrides=None) -> dict:
     """GPU model values; ``node`` is its effect node (direction / offset / colour expressions), ``spawn`` the sibling
     GPU spawn's Spawn struct, if any. With ``use_expressions`` the node's expressions, variables and conditions are
     evaluated per particle birth (``m["program"]``); otherwise only float3/number constants are read."""
@@ -581,7 +582,7 @@ def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_ex
         "loop_period": max(0.0, float(g("c000_U02", 0.0))),
     }
     if use_expressions and node is not None and settings is not None and node_path:
-        prog = build_program(settings, node_path, node)
+        prog = build_program(settings, node_path, node, overrides)
         if prog["dynamic"]:
             m["program"] = prog
         else:   # constant: evaluate once
@@ -681,9 +682,10 @@ def _compile_all(texts):
     return [e for e in (fxexpr.compile_expr(x) for x in texts) if e is not None]
 
 
-def build_program(settings, node_path: str, node) -> dict:
+def build_program(settings, node_path: str, node, overrides=None) -> dict:
     """Expressions that drive one emitter node: variable updates of the whole system (with their conditions),
-    the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth."""
+    the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth.
+    ``overrides``: variable defaults of an fx node using a master (api.fx_overrides)."""
     variables, types = {}, {}
     for v in getattr(settings.vfx, "Variables", ()):
         t = _node_type(v)
@@ -696,6 +698,9 @@ def build_program(settings, node_path: str, node) -> dict:
             variables[v.Name] = 1.0 if getattr(v, "U01", False) else 0.0
         else:
             variables[v.Name] = 0.0
+        if overrides and v.Name in overrides and t in (0, 1, 2):
+            val = float(overrides[v.Name])
+            variables[v.Name] = val if t == 2 else float(round(val)) if t == 1 else (1.0 if val else 0.0)
     updates = []
     try:
         root = bridge.resolve(settings, "vfx.Root")
@@ -1072,10 +1077,12 @@ def _emitter_looks(ob, use_expressions) -> list:
 
 
 def _build_looks(ob, use_expressions) -> list:
-    settings = getattr(ob, OBJECT_ATTR)
+    from . import api
+    settings = getattr(api.fx_source(ob), OBJECT_ATTR)      # a master's system with this node's variable defaults
+    overrides = api.fx_overrides(ob)
     out = []
     for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
-        m = _model_values(gm, node, spawn, settings, node_path, use_expressions)
+        m = _model_values(gm, node, spawn, settings, node_path, use_expressions, overrides)
         image = _bitmap_image(gm)
         k = max(0.0, m["Intensity"])
         tint = (k, k, k) if image is not None else (k, 0.85 * k, 0.5 * k)
@@ -1286,13 +1293,14 @@ def _sound_programs(ob) -> list:
     hit = _SOUNDS.get(ob.as_pointer())
     if hit is not None and hit[0] == key:
         return hit[1]
-    settings = getattr(ob, OBJECT_ATTR)
+    settings = getattr(api.fx_source(ob), OBJECT_ATTR)
+    overrides = api.fx_overrides(ob)
     out = []
     for node, path in _sound_nodes(settings):
         mat = getattr(node, "Sound", None)
         if mat is None:
             continue
-        out.append((path, build_program(settings, path, node), mat, int(getattr(node, "U17", 1)) == 1,
+        out.append((path, build_program(settings, path, node, overrides), mat, int(getattr(node, "U17", 1)) == 1,
                     (_number(getattr(node, "U19", "4"), 4.0) / 4.0, _number(getattr(node, "U21", "1"), 1.0),
                      _intensity(getattr(node, "U22", "-1")))))
     _SOUNDS[ob.as_pointer()] = (key, out)

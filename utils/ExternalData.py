@@ -7,6 +7,11 @@ machine's install when possible:
     - TM2020_InternalGameAssets.blend (or the old TM2020_DefaultAssets.blend)                       -> this machine's installed internal game assets
     - TM2020 Material Assets Library textures            -> this machine's installed edition/version
     - addon shader textures (_BlenderAssets)             -> by file name in the texture roots
+    - other game textures (.dds)                          -> by file name in the installed internal game assets
+      (not for images only used by link materials the Material Library can replace: the Materials panel's
+      repair gives those the library shader, MaterialAssetsLibrary.replaceable_materials)
+    - images of a missing library file                    -> local images of the file found as above; the library
+      entry is removed once nothing of it is used
 Only missing files are touched. Whatever stays missing is reported in a popup.
 """
 
@@ -100,6 +105,26 @@ def _addon_texture(filename: str) -> str | None:
     return _texture_index.get(filename.lower())
 
 
+_internal_index: dict | None = None
+
+
+def _internal_asset_texture(filename: str) -> str | None:
+    """game texture (.dds) by file name in the installed internal game assets (Stadium/Media/Texture/Image, ...)"""
+    global _internal_index
+    if not filename.lower().endswith(".dds"):
+        return None
+    if _internal_index is None:
+        _internal_index = {}
+        blend = _internal_assets_blend()
+        if blend:
+            for root, dirs, files in os.walk(os.path.dirname(blend)):
+                dirs.sort()
+                for f in files:
+                    if f.lower().endswith(".dds"):
+                        _internal_index.setdefault(f.lower(), _norm(os.path.join(root, f)))
+    return _internal_index.get(filename.lower())
+
+
 def _internal_assets_blend() -> str | None:
     try:
         from .InternalGameAssets import get_built_internal_assets, INTERNAL_ASSETS_BLEND
@@ -130,12 +155,52 @@ def _find_library(lib) -> str | None:
     return rebase_on_local_items(old)
 
 
-def _find_image(img) -> str | None:
+def _find_image(img, game_textures: bool = True) -> str | None:
     old = _abspath(img, img.filepath)
     found = _rebase_material_library(old) or rebase_on_local_items(old)
     if found is None and re.search(r"/(_BlenderAssets|_Blendermania|MaterialAssetsLibrary)/", old, flags=re.IGNORECASE):
         found = _addon_texture(os.path.basename(old))
+    if found is None and game_textures:
+        found = _internal_asset_texture(os.path.basename(old))
     return found
+
+
+def _localize_library_images(lib) -> int:
+    """images of a missing library file used outside it -> local images of the file found on this PC
+    (e.g. a leftover image of the old addon asset library). Returns the count."""
+    count = 0
+    images = [i for i in bpy.data.images if i.library == lib]
+    users = bpy.data.user_map(subset=images)
+    for img in images:
+        if not any(u.library != lib for u in users.get(img, ())):
+            continue
+        # a missing library keeps only placeholders: no file path, the image name is the file name
+        found = _find_image(img) if img.filepath else None
+        if not found:
+            name = re.sub(r"^TM (COLOR|DATA) ", "", re.sub(r"\.\d{3,}$", "", img.name))
+            found = _addon_texture(name) or _internal_asset_texture(name)
+        if not found:
+            continue
+        try:
+            new = bpy.data.images.load(found, check_existing=True)
+        except RuntimeError:
+            continue
+        try:
+            new.colorspace_settings.name = img.colorspace_settings.name
+            new.alpha_mode = img.alpha_mode
+        except (TypeError, AttributeError):
+            pass
+        img.user_remap(new)
+        count += 1
+    return count
+
+
+def _library_unused(lib) -> bool:
+    ids = [i for coll in (bpy.data.materials, bpy.data.images, bpy.data.node_groups, bpy.data.textures,
+                          bpy.data.objects, bpy.data.collections, bpy.data.meshes)
+           for i in coll if i.library == lib]
+    users = bpy.data.user_map(subset=ids)
+    return not any(u.library != lib for i in ids for u in users.get(i, ()))
 
 
 def _is_file_image(img) -> bool:
@@ -145,9 +210,11 @@ def _is_file_image(img) -> bool:
 
 def check_external_data(relink: bool = True) -> dict:
     """relink missing libraries/images where this machine has them, return what was relinked/still missing"""
-    global _texture_index
+    global _texture_index, _internal_index
     _texture_index = None
-    result = {"relinked_libraries": [], "relinked_images": [], "missing_libraries": [], "missing_images": []}
+    _internal_index = None
+    result = {"relinked_libraries": [], "relinked_images": [], "missing_libraries": [], "missing_images": [],
+              "replaceable_materials": 0}
 
     for name in [lib.name for lib in bpy.data.libraries]:   # reload() replaces the Library struct: go by name
         lib = bpy.data.libraries.get(name)
@@ -161,13 +228,25 @@ def check_external_data(relink: bool = True) -> dict:
             except RuntimeError:
                 pass
             result["relinked_libraries"].append(name)
+            continue
+        if relink and _localize_library_images(lib):
+            result["relinked_images"].append(name)
+        if relink and _library_unused(lib):
+            bpy.data.libraries.remove(lib)
+            result["relinked_libraries"].append(name)
         else:
             result["missing_libraries"].append(name)
+
+    try:
+        from . import MaterialAssetsLibrary as MAL
+        keep = MAL.images_only_used_by_replaceable() if relink else set()
+    except Exception:
+        MAL, keep = None, set()
 
     for img in bpy.data.images:
         if not _is_file_image(img) or _exists(_abspath(img, img.filepath)):
             continue
-        found = _find_image(img) if relink else None
+        found = _find_image(img, game_textures=img not in keep) if relink else None
         if found:
             img.filepath = found
             try:
@@ -178,8 +257,18 @@ def check_external_data(relink: bool = True) -> dict:
         else:
             result["missing_images"].append((img.name, _abspath(img, img.filepath)))
 
+    if MAL is not None:
+        try:
+            result["replaceable_materials"] = len(MAL.replaceable_materials())
+        except Exception:
+            pass
     _last_result.clear()
     _last_result.update(result)
+    try:
+        from .MaterialAssetsLibrary import invalidate_missing_library_state
+        invalidate_missing_library_state()   # Material panel's "missing library file" box
+    except Exception:
+        pass
     return result
 
 
@@ -214,13 +303,13 @@ def is_actionable(result: dict) -> bool:
     """worth a popup on load: relinked something, a library is missing, or something can be installed.
     Textures missing everywhere (e.g. a few files no library has) are only listed by the manual check."""
     return bool(result["relinked_libraries"] or result["relinked_images"] or result["missing_libraries"]
-                or _hints(result))
+                or result.get("replaceable_materials") or _hints(result))
 
 
 def show_result_popup(result: dict, always: bool = False) -> None:
     missing = result["missing_libraries"] or result["missing_images"]
     relinked = result["relinked_libraries"] or result["relinked_images"]
-    if bpy.app.background or not (missing or relinked or always):
+    if bpy.app.background or not (missing or relinked or always or result.get("replaceable_materials")):
         return
 
     def draw(self, context):
@@ -228,6 +317,12 @@ def show_result_popup(result: dict, always: bool = False) -> None:
         if relinked:
             lay.label(text=f"Relinked to this PC: {len(result['relinked_libraries'])} libraries, "
                            f"{len(result['relinked_images'])} images (save the file to keep it)", icon="LINKED")
+        replaceable = result.get("replaceable_materials", 0)
+        if replaceable:
+            lay.label(text=f"{replaceable} material(s) with missing textures can use the Material Library",
+                      icon="MATERIAL")
+            lay.operator("view3d.tm_repair_library_materials", text="Replace with Material Library",
+                         icon="FILE_REFRESH")
         if not missing:
             lay.label(text="All external files found", icon="CHECKMARK")
             return

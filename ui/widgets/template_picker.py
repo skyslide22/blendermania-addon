@@ -127,8 +127,8 @@ def _fx_data(context):
     s = _fx_settings(context)
     if s is None:
         return None, "Select an FX empty"
-    from ...FX import bridge
-    return bridge.export_document(s), ""
+    from ...FX import api
+    return api.export_fx(context.object), ""     # a master's system with this node's overrides
 
 
 def _fx_apply(context, data, action):
