@@ -139,7 +139,7 @@ def set_world(ob, m):
     ob.matrix_basis = m
 
 def rest_matrix(ob):
-    f = ob.get("tm_rest")
+    f = ob.get("tm_rest") if has_rest(ob) else None
     return Matrix([f[i*4:i*4+4] for i in range(4)]) if f else world_of(ob)
 
 def item_origin_object(col):
@@ -354,6 +354,26 @@ def _objects_to_track(col):
 
 def _store_rest(ob, m):
     ob["tm_rest"] = [v for row in m for v in row]
+    ob["tm_rest_uid"] = ob.session_uid
+
+def has_rest(ob) -> bool:
+    """tm_rest stored for this object: a copy (Shift+D, duplicated collection) carries its source's tm_rest and
+    tm_rest_uid, but gets a new session_uid (kept by undo, new after loading: restamp_rests)"""
+    return "tm_rest" in ob and ob.get("tm_rest_uid") == ob.session_uid
+
+def _drop_rest(ob):
+    for k in ("tm_rest", "tm_rest_uid"):
+        if k in ob:
+            del ob[k]
+
+def restamp_rests():
+    """after loading a file session_uids are new: the stored rests belong to their objects"""
+    for ob in bpy.data.objects:
+        if "tm_rest" in ob and ob.library is None:
+            try:
+                ob["tm_rest_uid"] = ob.session_uid
+            except Exception:
+                pass
 
 def _same(a, b, eps=1e-4):
     if a == b:
@@ -369,7 +389,7 @@ def commit_edits():
     edited, pivot_changed = set(), False
     for key, (ob, M, written, col) in list(_written.items()):
         try:
-            if "tm_rest" not in ob:
+            if not has_rest(ob):
                 raise ReferenceError
         except ReferenceError:               # removed, or back at rest
             _written.pop(key, None)
@@ -392,7 +412,7 @@ def commit_edits():
         return
     cache = {}                                   # built AFTER the new rests are stored
     for key, (ob, M, written, col) in list(_written.items()):
-        if not _alive(ob) or not _alive(col) or "tm_rest" not in ob:
+        if not _alive(ob) or not _alive(col) or not has_rest(ob):
             continue
         M_new = total_matrix(col, _t[0], cache)
         if pivot_changed and key not in edited:
@@ -400,16 +420,37 @@ def commit_edits():
             _store_rest(ob, M_new.inverted_safe() @ world_of(ob))
         _written[key] = (ob, M_new, world_of(ob), col)
 
+def _adopt_new_objects(cols):
+    """objects added to previewed collections since the last frame (new anchor, Shift+D copy carrying its source's
+    tm_rest), maybe moved since: their rest is where they are shown now, under the pose of the time on screen
+    (_t), not of the time about to be applied (moving the clock would shift them by the motion in between)"""
+    cache = {}
+    for col in cols:
+        M = None
+        for ob in _objects_to_track(col):
+            if has_rest(ob):
+                continue
+            if M is None:
+                M = total_matrix(col, _t[0], cache)
+            _store_rest(ob, M.inverted_safe() @ world_of(ob))
+
 def _alive(idb) -> bool:
     try:
         return idb is not None and idb.name is not None
     except ReferenceError:
         return False
 
-def capture_rest(cols=None):
+def capture_rest(cols=None, t_shown=None):
+    """objects of collections entering the preview are at rest; a copy (foreign tm_rest) is shown where its
+    source was posed at the time on screen: adopted like _adopt_new_objects"""
+    cache = {}
     for col in (_moving_collections() if cols is None else cols):
         for ob in _objects_to_track(col):
-            if "tm_rest" not in ob:
+            if has_rest(ob):
+                continue
+            if "tm_rest" in ob:
+                _store_rest(ob, total_matrix(col, _t[0] if t_shown is None else t_shown, cache).inverted_safe() @ world_of(ob))
+            else:
                 _store_rest(ob, world_of(ob))
 
 def _depth(ob) -> int:
@@ -417,19 +458,19 @@ def _depth(ob) -> int:
 
 def _restore_objects(objs):
     for ob in sorted(objs, key=_depth):  # parents first: set_world of a child reads its parent's pose
-        if "tm_rest" in ob:
+        if has_rest(ob):
             f = ob["tm_rest"]
             set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
-            del ob["tm_rest"]
+        _drop_rest(ob)                   # a copy's foreign rest is dropped, the copy stays where it is
         _written.pop(ob.as_pointer(), None)
 
 def restore_rest():
     commit_edits()
     for ob in sorted((o for o in bpy.data.objects if "tm_rest" in o), key=_depth):    # parents first
-        if "tm_rest" in ob:
+        if has_rest(ob):
             f = ob["tm_rest"]
             set_world(ob, Matrix([f[i*4:i*4+4] for i in range(4)]))
-            del ob["tm_rest"]
+        _drop_rest(ob)
     _written.clear()
     _scoped[0] = set()
     from .MovingTexturePreview import clear_all as clear_moving_textures
@@ -506,12 +547,28 @@ def apply_uv_anims(scene) -> None:
         apply_light_anims(scene)
 
 
-def redraw_viewports():
+_ui_redraw = [0.0]
+
+
+def redraw_viewports(throttle_ui=False):
+    """redraw 3D views / image editors. ``throttle_ui`` (playing clock): the viewports every call, their sidebars
+    (clock rows, the open item / particle fx panels) at most 5 times a second - redrawing every panel at 60 Hz made
+    playback crawl while a big fx node was selected"""
     wm = bpy.context.window_manager
+    now = time.perf_counter()
+    ui = not throttle_ui or now - _ui_redraw[0] >= 0.2
+    if ui:
+        _ui_redraw[0] = now
     for win in wm.windows if wm else ():
         for area in win.screen.areas:
-            if area.type in ("VIEW_3D", "IMAGE_EDITOR"):     # sidebar rows + UV editor atlas overlay follow the clock
+            if area.type not in ("VIEW_3D", "IMAGE_EDITOR"):  # sidebar rows + UV editor atlas overlay follow the clock
+                continue
+            if ui:
                 area.tag_redraw()
+            else:
+                for region in area.regions:
+                    if region.type == "WINDOW":
+                        region.tag_redraw()
 
 def apply_preview(scene):
     if not scene.tm_preview_enabled or _busy[0]:
@@ -524,11 +581,12 @@ def apply_preview(scene):
         except Exception as err:
             print("Blendermania phase preview:", err)
         commit_edits()
-        t_ms = current_time_ms(scene)
-        _t[0] = t_ms
-        cache = {}
         cols = _scoped_moving_collections(scene)
         names = {c.as_pointer() for c in cols}      # identities, not names (linked items / phase copies)
+        _adopt_new_objects([c for c in cols if c.as_pointer() in _scoped[0]])
+        t_shown, t_ms = _t[0], current_time_ms(scene)
+        _t[0] = t_ms
+        cache = {}
         if names != _scoped[0]:
             # scope changed: objects leaving it go back to rest, entering ones are captured at rest
             keep = set()
@@ -536,21 +594,21 @@ def apply_preview(scene):
                 keep.update(_objects_to_track(c))
             _restore_objects([o for c in _moving_collections() if c.as_pointer() not in names
                               for o in _objects_to_track(c) if o not in keep])
-            capture_rest([c for c in cols if c.as_pointer() not in _scoped[0]])
+            capture_rest([c for c in cols if c.as_pointer() not in _scoped[0]], t_shown)
             _scoped[0] = names
         for col in cols:
             M = total_matrix(col, t_ms, cache)
             objs = _objects_to_track(col)
-            for ob in objs:
-                if "tm_rest" not in ob:
-                    # object added (e.g. new anchor) while preview is on: it is shown under M right now
+            for ob in sorted(objs, key=_depth):         # parents first: a child's pose is read after its parent's write
+                if not has_rest(ob):
+                    # object added while the preview is on, not yet adopted (collection entering the scope)
                     _store_rest(ob, M.inverted_safe() @ world_of(ob))
-                if ob.parent and ob.parent in objs:
-                    continue
                 prev = _written.get(ob.as_pointer())
                 if prev is not None and prev[1] == M:
                     continue            # pose unchanged (commit_edits already took over edits): skip the write
-                set_world(ob, M @ rest_matrix(ob))
+                if not (ob.parent and ob.parent in objs):
+                    set_world(ob, M @ rest_matrix(ob))
+                # children follow their parent, but are tracked too: commit_edits takes over their own edits
                 _written[ob.as_pointer()] = (ob, M.copy(), world_of(ob), col)
         try:
             from .MovingTexturePreview import apply as apply_moving_textures
@@ -684,8 +742,12 @@ def _tick():
     dt, _last[0] = now - _last[0], now
     if input_holds_clock():
         return 1 / 60                                               # paused while the mouse edits (see _hold)
-    scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
-    redraw_viewports()                                              # overlays (particles, trees) read the clock on draw
+    _playing_tick[0] = True
+    try:
+        scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
+    finally:
+        _playing_tick[0] = False
+    redraw_viewports(throttle_ui=True)                              # overlays (particles, trees) read the clock on draw
     return 1 / 60
 
 def _start_tick():
@@ -746,11 +808,15 @@ def _clear_phase_copies(scene=None):
     except Exception as err:
         print("Blendermania phase preview:", err)
 
+_playing_tick = [False]
+
+
 def _u_time(self, ctx):
     if not self.tm_preview_use_timeline:
         apply_preview(self)
         apply_uv_anims(self)
-        redraw_viewports()
+        if not _playing_tick[0]:       # the playing tick redraws itself (sidebars throttled)
+            redraw_viewports()
 
 def _u_mode(self, ctx):
     if self.tm_preview_use_timeline:
@@ -805,10 +871,13 @@ def on_preview_toggled(scene):
 @persistent
 def tm_preview_load(_dummy=None):
     """a saved 'playing' state has no timer after loading: restart it"""
+    restamp_rests()                       # session_uids are new after loading
     from .MovingTexturePreview import repair_all as repair_moving_texture_switches
     repair_moving_texture_switches()      # packed library materials saved with the preview's switch
     from .MaterialAssetsLibrary import relink_library_versions
     relink_library_versions()             # linked library materials of an older library version folder
+    from .MaterialAssetsLibrary import check_missing_library
+    check_missing_library()               # library file gone: count for the panel button (no popup, no repair)
     scene = bpy.context.scene
     if scene is not None and not getattr(scene, "tm_preview_enabled", False):
         _clear_phase_copies(scene)        # saved while the preview was on
@@ -856,7 +925,7 @@ def register_animation_preview():
                                                         "lights follow the clock (restored when switched off)")
     S.tm_preview_active_collection_only = BoolProperty(
         name="Active Collection Only", default=True, update=_u_scope,
-        description="Preview only the item of the selected active object, else of the active collection (moving parts, particles, tree leaves, "
+        description="Preview only the item of the selected active object, else of the active collection (moving parts, FX, tree leaves, "
                     "UV animations). Scene Collection active = everything")
     bpy.utils.register_class(TM_OT_PreviewInputWatch)
     H = bpy.app.handlers

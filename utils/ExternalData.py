@@ -266,6 +266,13 @@ def _on_load_post(_dummy=None):
     if not bpy.data.filepath:
         return
     try:
+        # the library entry may be missing (preferences not saved): on startup this runs before the addon's
+        # deferred re-register timer
+        from .InternalGameAssets import ensure_registered
+        ensure_registered()
+    except Exception as e:
+        print(f"Blendermania: re-registering the internal game assets failed: {e}")
+    try:
         result = check_external_data()
     except Exception as e:  # never break file loading
         print(f"Blendermania: external data check failed: {e}")

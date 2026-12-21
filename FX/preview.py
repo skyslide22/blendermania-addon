@@ -72,8 +72,19 @@ SHAPES = [("POINT", "Point", "Spawn at the empty"),
 ATLAS = [("LIFE", "Over life", "Step through the atlas cells over the particle life"),
          ("RANDOM", "Random", "One random atlas cell per particle"),
          ("FIRST", "First cell", "Always the first (top left) cell")]
-SCOPES = [("ACTIVE", "Active", "Only the active particle fx empty"),
-          ("ALL", "All", "Every visible particle fx empty of the scene")]
+# UISequence value the preview simulates ('' = map editor, where the game sets no phase); set from the preview settings
+UI_SEQUENCE = [""]
+GAME_PHASES = [("EDITOR", "Editor", "As in the map editor and its test drive: no game phase (UISequence == 'Playing' "
+                "is false, != 'Podium' is true)"),
+               ("Playing", "Playing", "Driving in play mode (UISequence 'Playing')"),
+               ("Intro", "Intro", "Map intro before the start (UISequence 'Intro')"),
+               ("Finish", "Finish", "After crossing the finish (UISequence 'Finish')"),
+               ("EndRound", "End Round", "End of the round (UISequence 'EndRound')"),
+               ("Podium", "Podium", "Podium after the race (UISequence 'Podium')")]
+
+
+SCOPES = [("ACTIVE", "Active", "Only the active FX empty"),
+          ("ALL", "All", "Every visible FX empty of the scene")]
 
 
 def _redraw(self=None, context=None):
@@ -98,8 +109,8 @@ def preview_time_s(scene) -> float:
 
 
 class FXPreview(bpy.types.PropertyGroup):
-    show: BoolProperty(name="Particles", default=False, update=_toggled,
-                       description="Draw an approximate particle preview in the viewport (overlay, adds nothing to the scene)")
+    show: BoolProperty(name="FX Preview", default=False, update=_toggled,
+                       description="Preview FX in the viewport: approximate particles (overlay, adds nothing to the scene) and sounds while the clock runs")
     scope: EnumProperty(name="Show", items=SCOPES, default="ACTIVE", update=_redraw)   # unused, kept for saved files
     shape: EnumProperty(name="Shape", items=SHAPES, default="POINT", update=_redraw)
     radius: FloatProperty(name="Spawn size", default=0.5, min=0.0, update=_redraw, description="Preview only")
@@ -125,6 +136,12 @@ class FXPreview(bpy.types.PropertyGroup):
                                    "with IntensityPower as curve exponent; IntensityVariation varies the brightness")
     max_particles: IntProperty(name="Max particles", default=2000, min=10, soft_max=10000, update=_redraw,
                                description="Per GPU model / tree model, keeps the viewport responsive")
+    game_phase: EnumProperty(name="Game Phase", items=GAME_PHASES, default="EDITOR", update=_redraw,
+                             description="Game phase the preview simulates for FX that read UISequence (Input Context "
+                                         "arena state): e.g. Podium to see a podium effect")
+    sound: BoolProperty(name="FX Sound", default=True,
+                        description="While the preview clock runs, play sound emitter nodes when their conditions "
+                                    "turn true (Play once) or while they are true. Not positional")
     # veget tree propagation
     show_trees: BoolProperty(name="Tree Leaves", default=False, update=_toggled,
                              description="Draw the falling leaves of every visible tree model with Leaf Animation enabled (overlay)")
@@ -230,6 +247,7 @@ def _row(q: dict, m: dict) -> tuple:
 
 def clear_simulation_cache():
     _SIM_CACHE.clear()
+    _ENV_CACHE.clear()
 
 
 def _particle(i, m, p, seed, spawn, rate, life_max, prog, period, steps):
@@ -309,7 +327,9 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     if pool and pool >= rate * life_max:
         pool = 0                           # the pool never fills up: no effect
     history = life_max * (3.0 if pool else 1.0)   # the pool needs earlier particles to know what is alive
-    first = max(0, math.floor((t - history) * rate))
+    # pre-warm by negative indices (born before 0 s), never by shifting t: a shift of LifeMax put every emitter of a
+    # system at its own time (a smoke trail 3.5 s ahead of the rocket next to it)
+    first = math.floor((t - history) * rate)
     last = math.floor(t * rate)
     limit = p["max_particles"] * (20 if pool else 1)
     if last - first > limit:
@@ -317,7 +337,9 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     prog = m.get("program")
     period = m.get("loop_period", 0.0)
 
-    key = (seed, _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS))
+    mkey = m.get("_simkey")
+    key = (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS),
+           UI_SEQUENCE[0])     # the game phase changes what conditions on UISequence emit
     entry = _SIM_CACHE.get(key)
     if entry is None:
         if len(_SIM_CACHE) >= _SIM_CACHE_MAX:
@@ -613,7 +635,8 @@ def _apply_node_values(dst: dict, vals: dict | None, m: dict) -> dict:
 def _asset_image(mat):
     """Source image of an Image/Bitmap asset material, or None."""
     props = getattr(mat, "tm_asset_properties", None)
-    return props.image if props is not None and props.is_asset else None
+    from ..utils.AssetLibraryFunctions import asset_image
+    return asset_image(props) if props is not None and props.is_asset else None
 
 
 def _bitmap_image(gm):
@@ -661,9 +684,18 @@ def _compile_all(texts):
 def build_program(settings, node_path: str, node) -> dict:
     """Expressions that drive one emitter node: variable updates of the whole system (with their conditions),
     the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth."""
-    variables = {}
+    variables, types = {}, {}
     for v in getattr(settings.vfx, "Variables", ()):
-        variables[v.Name] = _float_bits(getattr(v, "U02", 0)) if _node_type(v) == 2 else 0.0
+        t = _node_type(v)
+        types[v.Name] = t
+        if t == 2:
+            variables[v.Name] = _float_bits(getattr(v, "U02", 0))      # range U09/U10: not enforced in game
+        elif t == 1:
+            variables[v.Name] = float(getattr(v, "U02", 0))
+        elif t == 0:
+            variables[v.Name] = 1.0 if getattr(v, "U01", False) else 0.0
+        else:
+            variables[v.Name] = 0.0
     updates = []
     try:
         root = bridge.resolve(settings, "vfx.Root")
@@ -686,7 +718,7 @@ def build_program(settings, node_path: str, node) -> dict:
             c = fxexpr.compile_expr(anc.Condition)
             conds.append(c if c is not None else fxexpr.compile_expr("0"))   # broken condition: never true
     g = lambda k: fxexpr.compile_expr(getattr(node, k, ""))
-    prog = {"variables": variables, "updates": updates, "conds": conds,
+    prog = {"variables": variables, "types": types, "updates": updates, "conds": conds,
             "rate": g("U05"), "local": g("U02"), "world": g("U03"), "dov": g("U09"),
             "hue": g("U14"), "light": g("U15"), "ambient": g("U07")}
     exprs = [e for e in (prog["rate"], prog["local"], prog["world"], prog["dov"], prog["hue"], prog["light"],
@@ -694,16 +726,50 @@ def build_program(settings, node_path: str, node) -> dict:
     prog["dynamic"] = bool(updates) or any(not e.const for e in exprs)
     # without rand the values only depend on Time: the simulation may share them within a short time step
     prog["random"] = any("rand" in e.text for e in exprs) or any("rand" in e.text for _c, _n, e in updates)
+    # the variable updates are the same for every emitter of the system: their results are shared per time
+    prog["env_key"] = (tuple(sorted(variables.items())), tuple(sorted(types.items())),
+                       tuple((tuple(c.text for c in cs), n, e.text) for cs, n, e in updates))
     return prog
+
+
+_ENV_CACHE = {}         # (program env_key, time_ms, game phase) -> variables after the updates (no rand only)
+def _phase_value(p) -> str:
+    v = getattr(p, "game_phase", "EDITOR")
+    return "" if v == "EDITOR" else v
+
+
+def _variables_at(prog, time_ms, rnd) -> dict:
+    """variables after all UpdateVar nodes at ``time_ms``"""
+    ck = None
+    if rnd is None and "env_key" in prog:
+        ck = (prog["env_key"], time_ms, UI_SEQUENCE[0])
+        hit = _ENV_CACHE.get(ck)
+        if hit is not None:
+            return dict(hit)
+    env = dict(prog["variables"])
+    env["Time"] = time_ms
+    env["UISequence"] = UI_SEQUENCE[0]
+    types = prog.get("types", {})
+    for conds, name, e in prog["updates"]:
+        if name not in types:
+            continue        # undeclared target: the exporter refuses it (crashes the game)
+        if all(fxexpr.truthy(c.eval(env, rnd)) for c in conds):
+            v = e.eval(env, rnd)
+            if types[name] == 0:              # bool variable: 6 reads back as 1 (tested: a Type 0 variable can't hold 6)
+                v = 1.0 if fxexpr.truthy(v) else 0.0
+            elif types[name] == 1 and not isinstance(v, (tuple, str)):
+                v = float(int(v))
+            env[name] = v
+    if ck is not None:
+        if len(_ENV_CACHE) > 50000:
+            _ENV_CACHE.clear()
+        _ENV_CACHE[ck] = dict(env)
+    return env
 
 
 def evaluate_program(prog: dict, time_ms: float, rnd) -> dict | None:
     """node values at ``time_ms`` (None when a condition is false); vectors stay in TM axes"""
-    env = dict(prog["variables"])
-    env["Time"] = time_ms
-    for conds, name, e in prog["updates"]:
-        if all(fxexpr.truthy(c.eval(env, rnd)) for c in conds):
-            env[name] = e.eval(env, rnd)
+    env = _variables_at(prog, time_ms, rnd)
     for c in prog["conds"]:
         if not fxexpr.truthy(c.eval(env, rnd)):
             return None
@@ -904,6 +970,19 @@ def _hue_rgb(m: dict, hue: float, light: float) -> tuple:
     return colorsys.hls_to_rgb(m.get("Hue", 0.0) % 1.0, 0.6, 0.5)
 
 
+def _hls_rgb(h, light, sat):
+    """colorsys.hls_to_rgb for numpy arrays ``h``, ``light`` (n,) and a scalar saturation"""
+    h = np.mod(h, 1.0)
+    m2 = np.where(light <= 0.5, light * (1.0 + sat), light + sat - light * sat)
+    m1 = 2.0 * light - m2
+
+    def v(x):
+        x = np.mod(x, 1.0)
+        return np.where(x < 1 / 6, m1 + (m2 - m1) * x * 6.0,
+                        np.where(x < 0.5, m2, np.where(x < 2 / 3, m1 + (m2 - m1) * (2 / 3 - x) * 6.0, m1)))
+    return np.stack((v(h + 1 / 3), v(h), v(h - 1 / 3)), axis=1)
+
+
 def particle_colour(m: dict, rows, f):
     """(n, 3) RGB multipliers of the particles ``rows`` (simulate) at life fraction ``f`` (in-game tests, approximations):
     - UseEmitterHue + UseHueShift: node LinearHue01 / HueLightness (outside [0;1] -> hue 0 = red, lightness 0.5)
@@ -912,8 +991,12 @@ def particle_colour(m: dict, rows, f):
     - node LAmbient (U07): 0 dark, 1 normal, 3 bright"""
     n = len(rows)
     if m.get("use_hue_shift"):
-        rgb = np.array([_hue_rgb(m, h, li) for h, li in zip(rows[:, PCOL["node_hue"]], rows[:, PCOL["node_light"]])],
-                       dtype=np.float64).reshape(n, 3)
+        if m.get("use_emitter_hue"):          # same as _hue_rgb, vectorized
+            hue, light = rows[:, PCOL["node_hue"]], rows[:, PCOL["node_light"]]
+            out = (hue < 0.0) | (hue > 1.0)
+            rgb = _hls_rgb(np.where(out, 0.0, hue), np.clip(np.where(out, 0.5, light), 0.0, 1.0), 1.0)
+        else:
+            rgb = np.tile(np.array(_hue_rgb(m, 0.0, 0.0), dtype=np.float64), (n, 1))
     else:
         rgb = np.ones((n, 3))
     if m.get("energy"):
@@ -927,7 +1010,7 @@ def particle_colour(m: dict, rows, f):
 def _fx_parts(ob, m, p, t, seed, mw=None):
     """particle columns (see _build) of one emitter of fx node ``ob``, None without visible particles"""
     mw = ob.matrix_world if mw is None else mw
-    rows, age = simulate(m, p, t + max(0.01, m["LifeMax"]), seed)   # pre-warmed: running at the first frame
+    rows, age = simulate(m, p, t, seed)   # pre-warmed: particles born before 0 s are simulated too
     if not len(age):
         return None
     rot = np.array(mw.to_3x3().normalized())
@@ -969,8 +1052,26 @@ def _batch(shader, image, quads):
         batch_for_shader(shader, "TRIS", {"pos": pos, "uv": uv, "col": col}).draw(shader)
 
 
+_LOOKS = {}             # (fx node pointer, use_expressions) -> (api.fx_cache_key, looks)
+
+
 def _emitter_looks(ob, use_expressions) -> list:
-    """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``"""
+    """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``, cached until the
+    fx data changes (rebuilding and compiling every emitter on each frame cost ~30 ms for 100 emitters)"""
+    from . import api
+    ck = (ob.as_pointer(), bool(use_expressions))
+    key = api.fx_cache_key(ob)
+    hit = _LOOKS.get(ck)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    if len(_LOOKS) > 256:
+        _LOOKS.clear()
+    out = _build_looks(ob, use_expressions)
+    _LOOKS[ck] = (key, out)
+    return out
+
+
+def _build_looks(ob, use_expressions) -> list:
     settings = getattr(ob, OBJECT_ATTR)
     out = []
     for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
@@ -981,6 +1082,7 @@ def _emitter_looks(ob, use_expressions) -> list:
         alpha_scale = 1.0 if image is not None else 0.6
         if m.get("distortion"):
             alpha_scale *= 0.25            # heat haze: only a faint hint, the blur is not drawn
+        m["_simkey"] = _value_key(m)       # simulation cache key, computed once (not per frame)
         out.append((seed, m, image, tint, alpha_scale))
     return out
 
@@ -993,6 +1095,7 @@ def _draw():
     if p is None or not (p.show or p.show_trees) or rv3d is None:
         return
     t = preview_time_s(scene)
+    UI_SEQUENCE[0] = _phase_value(p)
     pd ={k: getattr(p, k) for k in ("shape", "radius", "rate", "speed", "spread", "gravity",
                                       "atlas", "fade", "max_particles", "use_spawn", "leaf_fall_speed", "leaf_spin", "leaf_life", "leaf_rate")}
     view_inv = rv3d.view_matrix.inverted()
@@ -1005,16 +1108,28 @@ def _draw():
         shader.bind()
         shader.uniform_float("ViewProjectionMatrix", rv3d.perspective_matrix)
         emitters = {}                      # fx node -> its emitters (an item and its placements draw the same node)
+        groups = {}                        # emitters with the same look share one batch (100 emitters = 1 draw)
+        fx_obs = []
         for ob, mw in (_fx_objects(context, p) if p.show else ()):
+            fx_obs.append(ob)
             key = ob.as_pointer()
             if key not in emitters:
                 emitters[key] = _emitter_looks(ob, p.use_expressions)
             for seed, m, image, tint, alpha_scale in emitters[key]:
-                quads = _build(_fx_parts(ob, m, pd, t, seed, mw), (m["TextureAtlasDimX"], m["TextureAtlasDimY"]),
-                               tint, alpha_scale, view_rot, view_pos)
-                gpu.state.blend_set("ADDITIVE" if m.get("glow") else "ALPHA")   # additive glow (sparks)
-                _batch(shader, image, quads)
-            gpu.state.blend_set("ALPHA")
+                parts = _fx_parts(ob, m, pd, t, seed, mw)
+                if parts is None or not len(parts[0]):
+                    continue
+                atlas = (m["TextureAtlasDimX"], m["TextureAtlasDimY"])
+                gk = (image.as_pointer() if image is not None else 0, atlas, tuple(tint), alpha_scale, bool(m.get("glow")))
+                groups.setdefault(gk, (image, []))[1].append(parts)
+        if p.show:
+            _sound_tick(context, p, fx_obs, t)
+        for (_img, atlas, tint, alpha_scale, glow), (image, plist) in groups.items():
+            parts = plist[0] if len(plist) == 1 else tuple(np.concatenate(cols) for cols in zip(*plist))
+            quads = _build(parts, atlas, tint, alpha_scale, view_rot, view_pos)
+            gpu.state.blend_set("ADDITIVE" if glow else "ALPHA")   # additive glow (sparks)
+            _batch(shader, image, quads)
+        gpu.state.blend_set("ALPHA")
         for seed, (col, tree, anchor) in enumerate(tree_models(context) if p.show_trees else ()):
             tv = _tree_values(tree)
             origin = anchor.translation   # leaves fall in world -Z down to the tree's height
@@ -1078,7 +1193,8 @@ class TMFX_PT_preview(bpy.types.Panel):
         lay = self.layout
         lay.label(text="Overlay only, not the game.", icon="INFO")
         lay.label(text="Play / time: Blendermania > Preview panel", icon="PLAY")
-        if p.show and not gpu_models(settings_of(context)):
+        n = len(_emitter_looks(context.object, p.use_expressions)) if context.object is not None else 0   # cached
+        if p.show and not n:
             lay.label(text="No GPU model in this effect: add an Emitter in Structure", icon="ERROR")
         col = lay.column(align=True)
         col.enabled = p.show
@@ -1098,7 +1214,8 @@ class TMFX_PT_preview(bpy.types.Panel):
         col.prop(p, "atlas")
         col.prop(p, "fade")
         col.prop(p, "max_particles")
-        n = len(gpu_models(settings_of(context)))
+        col.prop(p, "sound")
+        col.prop(p, "game_phase")
         lay.label(text=f"{n} GPU model(s) in this effect", icon="PARTICLES")
         if legacy_data():
             lay.operator(TMFX_OT_preview_cleanup.bl_idname, icon="TRASH")
@@ -1137,19 +1254,162 @@ def draw_tree_preview(layout, context, collection=None):
     col.label(text="Play / time: Blendermania > Preview panel", icon="PLAY")
 
 
+# ------------------------------------------------------------------ sound emitters (EffectNode Type 5)
+_SOUNDS = {}            # fx node pointer -> (cache key, [(node path, program, sound asset material, play once)])
+_SOUND_STATE = {"t": None, "active": {}}   # last preview time (s) + which sound nodes were active then
+
+
+def _sound_nodes(settings) -> list:
+    """(node, node path) of every sound emitter node, in tree order"""
+    out = []
+
+    def walk(node, path):
+        t = _node_type(node)
+        if t == 5:
+            out.append((node, path))
+        if t == 0:
+            for i, c in enumerate(getattr(node, "Children", ())):
+                walk(c, f"{path}.Children[{i}]")
+        elif t == 1:
+            for i, c in enumerate(getattr(node, "Child", ())):
+                walk(c, f"{path}.Child[{i}]")
+    try:
+        walk(bridge.resolve(settings, "vfx.Root"), "vfx.Root")
+    except (AttributeError, IndexError, KeyError):
+        pass
+    return out
+
+
+def _sound_programs(ob) -> list:
+    from . import api
+    key = api.fx_cache_key(ob)
+    hit = _SOUNDS.get(ob.as_pointer())
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    settings = getattr(ob, OBJECT_ATTR)
+    out = []
+    for node, path in _sound_nodes(settings):
+        mat = getattr(node, "Sound", None)
+        if mat is None:
+            continue
+        out.append((path, build_program(settings, path, node), mat, int(getattr(node, "U17", 1)) == 1,
+                    (_number(getattr(node, "U19", "4"), 4.0) / 4.0, _number(getattr(node, "U21", "1"), 1.0),
+                     _intensity(getattr(node, "U22", "-1")))))
+    _SOUNDS[ob.as_pointer()] = (key, out)
+    return out
+
+
+def _number(text, default: float) -> float:
+    """a plain number expression ("4", "0.5"); anything else (a real expression) -> default"""
+    try:
+        return max(0.0, float(str(text).strip()))
+    except ValueError:
+        return default
+
+
+def _intensity(text) -> float:
+    """U22 (intensity input) as plain number, -1 when it is a real expression"""
+    try:
+        return float(str(text).strip())
+    except ValueError:
+        return -1.0
+
+
+def _clock_running(context) -> bool:
+    scene = context.scene
+    if getattr(scene, "tm_preview_use_timeline", False):
+        return bool(context.screen and context.screen.is_animation_playing)
+    return bool(getattr(scene, "tm_preview_playing", False))
+
+
+def _sound_tick(context, p, objects, t: float) -> None:
+    """start / stop sounds for preview time ``t`` (s). Called from the draw callback, once per new time."""
+    from ..utils import SoundAssets
+    st = _SOUND_STATE
+    if st["t"] == t:
+        return                              # another viewport already handled this time
+    last, st["t"] = st["t"], t
+    if not p.sound or not _clock_running(context):
+        if st["active"]:
+            SoundAssets.stop_all("fx")
+            st["active"] = {}
+        return
+    jumped = last is None or t < last or t - last > 0.5     # scrub / loop / start: only take the state, play nothing
+    seen = set()
+    for ob in objects:
+        if ob.as_pointer() in seen:
+            continue                        # an item and its placements: play once
+        seen.add(ob.as_pointer())
+        for path, prog, mat, once, gains in _sound_programs(ob):
+            key = ("fx", ob.as_pointer(), path)
+            try:
+                active = evaluate_program(prog, t * 1000.0, None) is not None
+            except Exception:
+                active = False
+            was = st["active"].get(key, False)
+            st["active"][key] = active
+            if jumped:
+                if not active:
+                    SoundAssets.stop(key)
+                continue
+            if once:
+                if active and not was:
+                    _play_sound_asset(key, mat, gains)
+            elif active and not SoundAssets.is_playing(key):
+                _play_sound_asset(key, mat, gains)       # repeats while active (game: restarts when it ends)
+            elif not active and was:
+                SoundAssets.stop(key, mat.tm_asset_properties.sound.fade_out)   # cut / faded when inactive
+
+
+def _play_sound_asset(key, mat, gains=(1.0, 1.0, -1.0)) -> None:
+    """``gains``: node volume factor (U19 / 4), pitch (U21) and intensity (U22), as plain numbers"""
+    from ..utils import SoundAssets
+    SoundAssets.play_asset(key, mat, *gains)
+
+
 _CLASSES = (FXPreview, TMFX_OT_preview_cleanup, TMFX_PT_preview)
 _handle = {"draw": None}
+
+
+@bpy.app.handlers.persistent
+def _fx_changed(scene, depsgraph=None):
+    from . import api
+    if depsgraph is not None:
+        api.on_depsgraph_update(scene, depsgraph)
+
+
+@bpy.app.handlers.persistent
+def _fx_reloaded(*_args):
+    from . import api
+    api.on_reload()
+    _LOOKS.clear()
+    _SOUNDS.clear()
+    from ..utils import SoundAssets
+    SoundAssets.stop_all("fx")
+    clear_simulation_cache()
+
+
+_HANDLERS = (("depsgraph_update_post", _fx_changed), ("load_post", _fx_reloaded), ("undo_post", _fx_reloaded),
+             ("redo_post", _fx_reloaded))
 
 
 def register():
     for c in _CLASSES:
         bpy.utils.register_class(c)
+    for name, fn in _HANDLERS:
+        hs = getattr(bpy.app.handlers, name)
+        if fn not in hs:
+            hs.append(fn)
     setattr(bpy.types.Scene, PREVIEW_ATTR, PointerProperty(type=FXPreview))
     if not bpy.app.background:
         _handle["draw"] = bpy.types.SpaceView3D.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW")
 
 
 def unregister():
+    for name, fn in _HANDLERS:
+        hs = getattr(bpy.app.handlers, name)
+        if fn in hs:
+            hs.remove(fn)
     if _handle["draw"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_handle["draw"], "WINDOW")
         _handle["draw"] = None

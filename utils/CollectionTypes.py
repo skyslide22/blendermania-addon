@@ -30,6 +30,7 @@ class CollectionTypeDef:
     exported: bool = True                # objects inside are exported as part of the item
     allowed_parents: tuple[str, ...] | None = None   # type ids the parent must have, None: anywhere
     show_toggle: bool = True             # toggle button in the collection panels (False: drawn by a special drawer)
+    legacy_infixes: tuple[str, ...] = () # old infixes still recognised (renamed to infix by the migration)
 
 
 COLLECTION_TYPE_DEFS: tuple[CollectionTypeDef, ...] = (
@@ -48,13 +49,16 @@ COLLECTION_TYPE_DEFS: tuple[CollectionTypeDef, ...] = (
         toggle_prop=CollectionProp.CONTAINER_GROUP, toggle_icon="OUTLINER_COLLECTION",
     ),
     CollectionTypeDef(
-        C.COLLECTION_GROUP_ATTACHMENTS, "Attachments", "Holds attachment collections, nothing inside is exported as fbx",
+        C.COLLECTION_GROUP_ATTACHMENTS, "Attachments",
+        "Storage for the helper objects of the variant and patch attachments (empties, particle emitters, curves), "
+        "may hold containers. Nothing inside is exported. The attachments themselves are set up on the item / "
+        "variant collection",
         infix="_attachments_", color_tag=C.COLLECTION_COLOR_TAG_VIOLET,
         toggle_prop=CollectionProp.ATTACHMENTS_GROUP, toggle_icon="EMPTY_AXIS",
-        exported=False,
+        exported=False, legacy_infixes=("_attachmentSlots_",),
     ),
     CollectionTypeDef(
-        C.COLLECTION_GROUP_ATTACHMENT, "Attachment", "Defines one attachment (layout, options, attachment points), nothing inside is exported as fbx",
+        C.COLLECTION_GROUP_ATTACHMENT, "Attachment (old)", "Old attachment definition, converted to a variant attachment when the file is loaded",
         infix="_attachment_", color_tag=C.COLLECTION_COLOR_TAG_ORANGE,
         toggle_prop=CollectionProp.ATTACHMENT_GROUP, toggle_icon="EMPTY_AXIS",
         exported=False, show_toggle=False,
@@ -84,6 +88,10 @@ DEFAULT_TYPE_DEF = _DEFS_BY_ID[C.COLLECTION_TYPE_DEFAULT]
 
 # types that carry a name infix / have a toggle button
 TYPES_WITH_INFIX = tuple(d for d in COLLECTION_TYPE_DEFS if d.infix)
+
+def all_infixes(type_def: CollectionTypeDef) -> tuple[str, ...]:
+    """current and old infixes of a type"""
+    return ((type_def.infix,) if type_def.infix else ()) + type_def.legacy_infixes
 TYPES_WITH_TOGGLE = tuple(d for d in COLLECTION_TYPE_DEFS if d.toggle_prop)
 
 COLLECTION_TYPE_ENUM_ITEMS = [

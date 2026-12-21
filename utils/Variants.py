@@ -6,7 +6,7 @@ Everything outside the variant collections is shared and exported without a vari
 Collection layout:
     Item                    (item mode: Variants)
         _variant_Red        (Variant, has tags)
-            meshes, lights, instances, containers, moving groups, _attachments_
+            meshes, lights, instances, containers, moving groups, _attachments_ (+ the variant's own attachment slots)
         _variant_Blue
         shared objects      (optional, exported without a variant)
 """
@@ -16,7 +16,7 @@ import re
 
 import bpy
 
-from ..properties.AttachmentProperties import get_option_dict
+from ..properties.AttachmentProperties import get_option_pairs
 from ..properties.PropertyIdentifiers import CollectionProp
 from .CollectionTypes import ITEM_MODE_SINGLE, ITEM_MODE_VARIANTS, get_type_def
 from .Constants import COLLECTION_GROUP_VARIANT
@@ -95,7 +95,7 @@ def get_variant_configs(item: bpy.types.Collection) -> list[VariantConfig]:
         props = getattr(col, CollectionProp.VARIANT, None)
         configs.append(VariantConfig(
             Name=get_variant_name(col),
-            Tags=get_option_dict(props.tags) if props is not None else {},
+            Tags=get_option_pairs(props.tags) if props is not None else [],
             HiddenInManualCycle=bool(props.hidden_in_manual_cycle) if props is not None else False,
         ))
     return configs

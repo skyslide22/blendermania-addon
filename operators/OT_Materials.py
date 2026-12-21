@@ -140,6 +140,9 @@ def _create_or_update_material(action)->None:
     matUseGameplayId = tm_props.CB_materialUseGameplayId
     matModel         = tm_props.LI_materialModel
     matLink          = tm_props.LI_materialLinkLibrary if use_v2_library_flow else tm_props.ST_selectedLinkedMat
+    if use_v2_library_flow:     # Supported / Experimental group -> the material's real MaterialLib collection
+        from ..utils.materialLib import resolve_collection
+        matCollection = resolve_collection(str(matLink), str(matCollection))
     matBaseTexture   = tm_props.ST_materialBaseTexture
     matColor         = tm_props.NU_materialCustomColor
     matUseColor      = bool(use_v2_library_flow and tm_props.CB_materialUseCustomColor and material_supports_color(matLink, matCollection))

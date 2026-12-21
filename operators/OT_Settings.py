@@ -235,7 +235,7 @@ class TM_OT_Settings_UpdateAddonResetSettings(Operator):
 
 class TM_OT_Settings_UpdateAddon(Operator):
     bl_idname = "view3d.tm_updateaddonrestartblender"
-    bl_description = "fetch latest version from github, install, save and restart blender"
+    bl_description = "fetch latest version from github, install and restart blender (asks about unsaved changes)"
     bl_label = "Update addon"
     bl_options = {"REGISTER"}
 
@@ -244,20 +244,66 @@ class TM_OT_Settings_UpdateAddon(Operator):
     @classmethod
     def description(cls, context, properties):
         if properties.beta:
-            return ("Install the newest beta (pre-release), save and restart blender. "
+            return ("Install the newest beta (pre-release), restart blender (asks about unsaved changes). "
                     "Beta builds are offered newer betas and full releases from then on")
-        return "fetch latest version from github, install, save and restart blender"
+        return "fetch latest version from github, install and restart blender (asks about unsaved changes)"
 
     def execute(self, context):
         if AddonUpdate.is_dev_install():
             show_report_popup("Dev environment", ["The addon folder is a git checkout, update it with git"], "ERROR")
             return {"CANCELLED"}
-        if save_blend_file():
-            updateAddon(self.beta)
-        else:
-            show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
-
+        # nothing is saved here: before the restart view3d.tm_addonrestart asks about unsaved changes
+        updateAddon(self.beta)
         return {"FINISHED"}
+
+
+class TM_OT_AddonRestart(Operator):
+    """asked after an addon update was installed while the file has unsaved changes"""
+    bl_idname = "view3d.tm_addonrestart"
+    bl_label = "Restart Blender"
+    bl_description = "Restart Blender to use the installed addon version"
+    bl_options = {"INTERNAL"}
+
+    action: EnumProperty(name="Unsaved changes", items=(
+        ("SAVE", "Save and restart", "Save the file, then restart Blender with it"),
+        ("DISCARD", "Restart without saving", "Unsaved changes are lost; the file opens as last saved"),
+    ), options={"SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        self.action = "SAVE" if bpy.data.filepath else "DISCARD"
+        return context.window_manager.invoke_props_dialog(self, width=380, title="Addon updated: restart Blender?",
+                                                          confirm_text="Restart")
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        name = os.path.basename(bpy.data.filepath) if bpy.data.filepath else "This file (never saved)"
+        col.label(text=f"{name} has unsaved changes.", icon="ERROR")
+        col.separator()
+        row = col.row()
+        row.enabled = bool(bpy.data.filepath)
+        row.prop_enum(self, "action", "SAVE")
+        col.prop_enum(self, "action", "DISCARD")
+        col.separator()
+        if not bpy.data.filepath:
+            col.label(text="To keep it: Cancel, File > Save As, then restart Blender.", icon="INFO")
+        col.label(text="Cancel: the new version is used after the next restart.", icon="INFO")
+
+    def execute(self, context):
+        if self.action == "SAVE":
+            if not bpy.data.filepath:
+                return {"CANCELLED"}
+            try:
+                bpy.ops.wm.save_mainfile()
+            except RuntimeError as e:
+                show_report_popup("FILE NOT SAVED!", [str(e), "Blender was not restarted"], "ERROR")
+                return {"CANCELLED"}
+            if bpy.data.is_dirty:
+                return {"CANCELLED"}
+        restart_blender()
+        return {"FINISHED"}
+
+    def cancel(self, context):
+        get_global_props().ST_addonUpdateDLmsg = "Installed: used after the next Blender restart"
 
 
 
@@ -285,7 +331,7 @@ def _addon_version_items(self, context):
 
 class TM_OT_Settings_InstallAddonVersion(Operator):
     bl_idname = "view3d.tm_installaddonversion"
-    bl_description = "Install any released version (also older ones or betas), save and restart blender"
+    bl_description = "Install any released version (also older ones or betas) and restart blender (asks about unsaved changes)"
     bl_label = "Install addon version"
     bl_options = {"REGISTER"}
 
@@ -337,9 +383,6 @@ class TM_OT_Settings_InstallAddonVersion(Operator):
         if release.blender_too_old:
             show_report_popup("Blender too old", [f"{release.label} needs Blender "
                               f"{release.blender_version[0]}.{release.blender_version[1]}"], "ERROR")
-            return {"CANCELLED"}
-        if not save_blend_file():
-            show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
             return {"CANCELLED"}
         AddonUpdate.do_update(release=release)
         return {"FINISHED"}

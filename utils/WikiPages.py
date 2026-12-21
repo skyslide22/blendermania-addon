@@ -62,6 +62,9 @@ WIKI_TOPICS = {
     "grouping": {
         "extended": "Standard-05.-Mesh-Grouping"
     },
+    "icons": {
+        "extended": "Standard-74.-Item-Icons-&-Badges"
+    },
     "instances": {
         "extended": "Standard-40.-Collection-Instances"
     },
@@ -112,7 +115,7 @@ WIKI_TOPICS = {
         "extended": "Standard-00.-Overview-&-Migrating-from-Legacy"
     },
     "particle_fx": {
-        "extended": "Standard-51.-Particle-FX"
+        "extended": "Standard-51.-FX"
     },
     "pivots_magnets": {
         "extended": "Standard-22.-Pivots-&-Magnets"

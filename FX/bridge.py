@@ -77,9 +77,15 @@ def get_value(pg, f):
         return [S.from_blender_int(f, i.v) if f.type == "int" else i.v for i in getattr(pg, f.key)]
     v = getattr(pg, f.key)
     if is_enum_like(f):
-        return int(v)
+        # '' = the stored number is none of the choices (a field that became a dropdown later): its default
+        return int(v) if v != "" else int(f.default if f.default is not None else f.choices[0][0])
     if f.type == "int":
-        return S.from_blender_int(f, v)
+        v = S.from_blender_int(f, v)
+        if f.key == "InputClassId" and v in (0, 1):
+            # stored for a short time (2026-12-20) as dropdown position: 0 = none, 1 = arena state (0 / 1 are no
+            # context classes)
+            v = (0xFFFFFFFF, 789434368)[v]
+        return v
     if f.type in ("vec", "iso4", "box"):
         return list(v)
     return v
@@ -134,7 +140,10 @@ def _read_values(pg, cs, asset_ref):
             mat = getattr(pg, f.key)
             out[f.key] = (asset_ref(mat) or "") if mat is not None else ""
         else:
-            out[f.key] = get_value(pg, f)
+            try:
+                out[f.key] = get_value(pg, f)
+            except (ValueError, TypeError) as e:     # name the field: "invalid literal for int()" alone is no help
+                raise ValueError(f"{cs.name}.{f.key}: {e}") from e
     return out
 
 

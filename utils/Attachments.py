@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Callable
 
 import bpy
 from mathutils import Matrix, Vector
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.AttachmentProperties import (
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE,
+    ORIENT_PATCH, ORIENT_ALWAYS_UP, ORIENT_TOWARD_REFERENCE, ORIENT_WORLD_DIR, ORIENT_OWN,
     ATTACHMENT_KEY_TYPE,
     ATTACHMENT_KEY_SLOT,
     ATTACHMENT_KEY_PILOT_SLOT,
@@ -19,74 +20,281 @@ from ..properties.AttachmentProperties import (
 )
 from .FunctionsV2 import (
     fresh_world_matrix,
-    get_item_attachment_collections,
     get_offset_from_item_origin,
+    get_parent_collection,
+    is_collection_ignored,
     is_collection_instance,
+    is_group_collection,
+    is_particle_fx_node,
+    is_variant_collection,
 )
-from .ItemsExportV2Models import AttachmentConfig, Vec3
+from .ItemsExportV2Models import VariantAttachmentConfig, PatchAttachmentConfig, Vec3
 from .Variants import VariantResolver
+from .PatchFill import OWN_TOLERANCE, Polyline, curve_polylines, sample_patch_fill
 from .Constants import ADDON_ITEM_FILEPATH_LAMP, ADDON_ITEM_FILEPATH_SPECTATOR, ADDON_ITEM_FILEPATH_CAR_TRACKMANIA2020_STADIUM
 
 
 # -----------------------------
-# locator sources
+# slot owners
 # -----------------------------
-# A locator source reads the attachment points of ONE attachment collection (own objects only) and returns their
-# world matrices. Add further ways to define points (curves, vertices, ...) by registering another source.
-LocatorSource = Callable[[bpy.types.Collection], list[Matrix]]
-_LOCATOR_SOURCES: dict[str, LocatorSource] = {}
+# Attachment slots live on the item collection and on its variant collections (CollectionProp.ATTACHMENT_SLOTS).
+# Their sources reference objects / collections anywhere; helper objects are kept in the _attachments_ storage
+# collection (never exported, may hold containers).
+def get_slots(col: bpy.types.Collection | None):
+    """slot list of a collection, None if it has none"""
+    props = getattr(col, CollectionProp.ATTACHMENT_SLOTS, None) if col is not None else None
+    return props.slots if props is not None else None
 
-def register_locator_source(name: str, source: LocatorSource) -> None:
-    _LOCATOR_SOURCES[name] = source
+def get_slot_owners(item: bpy.types.Collection) -> list[bpy.types.Collection]:
+    """collections whose slots belong to the item: the item and its variant collections"""
+    owners = [item]
+    owners += [c for c in item.children if is_variant_collection(c) and not is_collection_ignored(c)]
+    return owners
 
-def unregister_locator_source(name: str) -> None:
-    _LOCATOR_SOURCES.pop(name, None)
+def get_slot_owner(col: bpy.types.Collection | None, scene=None) -> bpy.types.Collection | None:
+    """the collection whose slots are shown for col: col itself if it is a variant / item, else the nearest variant
+    or item above it (containers, moving groups, the _attachments_ storage and everything inside it)"""
+    scene = scene or bpy.context.scene
+    seen: set[str] = set()
+    while col is not None and col.name not in seen:
+        seen.add(col.name)
+        if is_variant_collection(col) or not is_group_collection(col):
+            return col
+        col = get_parent_collection(col, scene)
+    return None
 
 
-def _empties_source(col: bpy.types.Collection) -> list[Matrix]:
-    """plain empties: position and rotation of the empty"""
-    empties = [o for o in col.objects
-               if o.type == 'EMPTY' and not is_collection_instance(o) and not getattr(o, ObjectProp.IGNORE, False)]
-    return [fresh_world_matrix(o) for o in sorted(empties, key=lambda o: o.name)]
+# -----------------------------
+# sources
+# -----------------------------
+def _is_point_empty(o: bpy.types.Object) -> bool:
+    return (o.type == 'EMPTY' and not is_collection_instance(o) and not is_particle_fx_node(o)
+            and not getattr(o, ObjectProp.IGNORE, False))
 
-register_locator_source("EMPTIES", _empties_source)
+def _collection_points(col: bpy.types.Collection) -> list[Matrix]:
+    """every empty in the collection, nested collections (containers) included, sorted by name"""
+    empties = {o.name: o for o in col.all_objects if _is_point_empty(o)}
+    return [fresh_world_matrix(empties[n]) for n in sorted(empties)]
 
-
-def get_attachment_locators(col: bpy.types.Collection) -> list[Matrix]:
-    """world matrices of all attachment points defined in the collection"""
+def _particle_points(source, depsgraph) -> list[Matrix]:
+    obj = source.object
+    if obj is None or not obj.particle_systems:
+        return []
+    obj_eval = obj.evaluated_get(depsgraph)
+    wanted = source.particle_system.strip()
     matrices: list[Matrix] = []
-    for name in _LOCATOR_SOURCES:
-        matrices += _LOCATOR_SOURCES[name](col)
+    for psys in obj_eval.particle_systems:
+        if wanted and psys.name != wanted:
+            continue
+        matrices += _particle_matrices(obj_eval, psys, depsgraph)
+    if source.ignore_rotation:
+        rot = fresh_world_matrix(obj).to_quaternion().to_matrix().to_4x4()
+        matrices = [Matrix.Translation(m.to_translation()) @ rot for m in matrices]
     return matrices
 
+_UP = Vector((0.0, 0.0, 1.0))
+
+def _horizontal(v: Vector) -> Vector | None:
+    h = Vector((v.x, v.y, 0.0))
+    return h.normalized() if h.length > 1e-6 else None
+
+def _toward(loc: Vector, refs: list) -> Vector | None:
+    """horizontal direction from loc to the nearest point of the reference polylines"""
+    if not refs:
+        return None
+    nearest = min((r.closest_point(loc) for r in refs), key=lambda q: (q - loc).length_squared)
+    return _horizontal(nearest - loc)
+
+def _orient(m: Matrix, source, refs: list | None = None) -> Matrix:
+    """the sampled patch frame (X across toward the reference, Y along, Z up) -> the source's orientation.
+    Toward Reference faces the nearest point of the reference curve (refs), like point sources: the patch frame's X
+    only points at the point at the same position along the reference, which is off when the curves differ"""
+    x, y, z = (Vector(m.col[i][:3]) for i in range(3))
+    mode = source.orientation
+    if mode == ORIENT_PATCH:
+        right, forward, up = x, y, z
+    elif mode == ORIENT_ALWAYS_UP:
+        forward = _horizontal(y) or Vector((0.0, 1.0, 0.0))
+        up = _UP.copy()
+        right = forward.cross(up).normalized()
+    else:
+        # the attached item's front is -Y (game forward +Z): it faces the reference / the world direction
+        if mode == ORIENT_TOWARD_REFERENCE:
+            facing = _toward(m.to_translation(), refs)
+        else:
+            facing = _horizontal(Vector(source.world_dir))
+        facing = facing or _horizontal(x) or Vector((0.0, -1.0, 0.0))
+        forward = -facing
+        up = _UP.copy()
+        right = forward.cross(up).normalized()
+    rot = Matrix((right, forward, up)).transposed().to_4x4()   # columns = axes
+    if source.yaw_offset:
+        rot = rot @ Matrix.Rotation(source.yaw_offset, 4, 'Z')
+    return Matrix.Translation(m.to_translation()) @ rot
+
+def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
+    """orientation of point sources (collection / empty / particles): own rotation, levelled, toward the nearest point
+    of the reference curve or a world direction; then the yaw offset"""
+    mode = source.point_orientation
+    if mode == ORIENT_OWN and not source.yaw_offset:
+        return matrices
+    refs = [Polyline(l) for l in curve_polylines(source.reference)] \
+        if mode == ORIENT_TOWARD_REFERENCE and source.reference is not None else []
+    yaw = Matrix.Rotation(source.yaw_offset, 4, 'Z') if source.yaw_offset else None
+    out = []
+    for m in matrices:
+        loc = m.to_translation()
+        rot = m.to_quaternion().to_matrix().to_4x4()
+        own_forward = Vector(rot.col[1][:3])
+        # facing modes: the attached item's front is -Y (game forward +Z), so +Y points away from the target
+        forward = None
+        if mode == ORIENT_ALWAYS_UP:
+            forward = _horizontal(own_forward)
+        elif mode == ORIENT_TOWARD_REFERENCE:
+            facing = _toward(loc, refs)
+            forward = -facing if facing is not None else None
+        elif mode == ORIENT_WORLD_DIR:
+            facing = _horizontal(Vector(source.world_dir))
+            forward = -facing if facing is not None else None
+        if mode != ORIENT_OWN:
+            forward = forward or _horizontal(own_forward) or Vector((0.0, 1.0, 0.0))
+            right = forward.cross(_UP).normalized()
+            rot = Matrix((right, forward, _UP)).transposed().to_4x4()
+        if yaw is not None:
+            rot = rot @ yaw
+        out.append(Matrix.Translation(loc) @ rot)
+    return out
+
+def _curve_points(source) -> list[Matrix]:
+    if source.curve is None:
+        return []
+    lines = curve_polylines(source.curve)
+    refs = curve_polylines(source.reference) if source.reference is not None else []
+    ref_lines = [Polyline(l) for l in refs] if source.orientation == ORIENT_TOWARD_REFERENCE else []
+    matrices: list[Matrix] = []
+    for i, line in enumerate(lines):
+        ref = refs[i] if i < len(refs) else (refs[0] if refs else None)
+        matrices += [_orient(m, source, ref_lines)
+                     for m in sample_patch_fill(source.fill, line, ref, tolerance=OWN_TOLERANCE)]
+    return matrices
+
+def get_source_matrices(source, depsgraph=None) -> list[Matrix]:
+    """world matrices of the points of one source"""
+    kind = source.kind
+    if kind == SOURCE_CURVE:
+        return _curve_points(source)
+    if kind == SOURCE_COLLECTION:
+        points = _collection_points(source.collection) if source.collection is not None else []
+    elif kind == SOURCE_EMPTY:
+        e = source.empty
+        points = [fresh_world_matrix(e)] if e is not None and not getattr(e, ObjectProp.IGNORE, False) else []
+    elif kind == SOURCE_PARTICLES:
+        points = _particle_points(source, depsgraph or bpy.context.evaluated_depsgraph_get())
+    else:
+        return []
+    return _orient_points(points, source)
+
+def get_slot_matrices(slot, depsgraph=None) -> list[Matrix]:
+    """world matrices of all points of a slot, in source order"""
+    depsgraph = depsgraph or bpy.context.evaluated_depsgraph_get()
+    matrices: list[Matrix] = []
+    for source in slot.sources:
+        matrices += get_source_matrices(source, depsgraph)
+    return matrices
+
+# matrices per slot for the ui and the viewport overlay (they redraw often, particles/curves are costly);
+# cleared on every depsgraph update / frame change (AttachmentSlots registers the handlers), keyed by a signature of
+# the slot's settings so ui edits that don't trigger a depsgraph update are seen too
+_matrix_cache: dict = {}
+
+def _slot_signature(slot) -> tuple:
+    sig = []
+    for s in slot.sources:
+        target = source_target(s)
+        f = s.fill
+        sig.append((s.kind, target.name if target else None, s.particle_system, s.ignore_rotation,
+                    s.reference.name if s.reference else None, s.orientation, s.point_orientation,
+                    tuple(s.world_dir), s.yaw_offset,
+                    f.autoItemCount, f.itemCount, f.itemSpacing, f.fillAlignment, f.fillDirection, f.normedPos,
+                    f.altitude, f.fillOffsetU, f.fillOffsetV))
+    return tuple(sig)
+
+def get_slot_matrices_cached(slot) -> list[Matrix]:
+    key = (slot.as_pointer(), _slot_signature(slot))
+    matrices = _matrix_cache.get(key)
+    if matrices is None:
+        if len(_matrix_cache) > 512:
+            _matrix_cache.clear()
+        matrices = _matrix_cache[key] = get_slot_matrices(slot)
+    return matrices
+
+def clear_matrix_cache(*_args) -> None:
+    _matrix_cache.clear()
+
+def source_target(source):
+    """the referenced object / collection of a source (None: not set)"""
+    return {SOURCE_COLLECTION: source.collection, SOURCE_EMPTY: source.empty,
+            SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve}.get(source.kind)
+
+def is_slot_particle_source(obj: bpy.types.Object) -> bool:
+    """the object is the emitter of a Particles source of any slot: a helper, never exported"""
+    if not obj.particle_systems:
+        return False
+    for col in bpy.data.collections:
+        slots = get_slots(col)
+        if not slots:
+            continue
+        for slot in slots:
+            for source in slot.sources:
+                if source.kind == SOURCE_PARTICLES and source.object == obj:
+                    return True
+    return False
+
 
 # -----------------------------
-# config
+# checks
 # -----------------------------
+def get_slot_warnings(slot) -> list[str]:
+    warnings: list[str] = []
+    if not get_attachment_option_dicts(slot):
+        warnings.append("No options: nothing is ever attached here")
+    if not slot.sources:
+        warnings.append("No sources: add points")
+    for i, source in enumerate(slot.sources):
+        if source_target(source) is None:
+            warnings.append(f"Source {i + 1}: nothing selected")
+        elif (source.kind != SOURCE_CURVE and source.point_orientation == ORIENT_TOWARD_REFERENCE
+              and source.reference is None):
+            warnings.append(f"Source {i + 1}: Toward Reference needs a reference curve")
+    return warnings
+
 def get_item_attachment_warnings(item_collection: bpy.types.Collection) -> list[str]:
-    """a podium consists of separate attachments (Type=Podium + PilotSlot/Slot); the item needs at least PilotSlot and Slot 01, 02, 03"""
+    """a podium consists of separate slots (Type=Podium + PilotSlot/Slot); the item needs at least PilotSlot and Slot 01, 02, 03"""
     pilot: set[int] = set()
-    slot: set[int] = set()
+    slot_numbers: set[int] = set()
     found = False
-    for col in get_item_attachment_collections(item_collection):
-        attachment = getattr(col, CollectionProp.ATTACHMENT, None)
-        slots = get_podium_slots(attachment) if attachment is not None else None
-        if slots is None:
-            continue
-        found = True
-        pilot |= slots[0]
-        slot |= slots[1]
+    for owner in get_slot_owners(item_collection):
+        for slot in get_slots(owner) or ():
+            slots = get_podium_slots(slot)
+            if slots is None:
+                continue
+            found = True
+            pilot |= slots[0]
+            slot_numbers |= slots[1]
     if not found:
         return []
 
     warnings: list[str] = []
-    for key, used in (("PilotSlot", pilot), ("Slot", slot)):
+    for key, used in (("PilotSlot", pilot), ("Slot", slot_numbers)):
         missing = [format_attachment_slot(s) for s in ATTACHMENT_PODIUM_REQUIRED_SLOTS if s not in used]
         if missing:
             warnings.append(f"Podium: {key} {', '.join(missing)} missing (01, 02, 03 required)")
     return warnings
 
 
+# -----------------------------
+# config
+# -----------------------------
 def _iter_instance_occurrences(objs, stack: tuple = ()):
     """(instanced collection, matrix from the collection space to world, instancing empty of the item) for every instance occurrence, nested instances included"""
     for inst in sorted((o for o in objs if is_collection_instance(o)), key=lambda o: o.name):
@@ -103,46 +311,134 @@ def _walk_instance(inst: bpy.types.Object, inst_world: Matrix, stack: tuple):
         if is_collection_instance(o):
             yield from _walk_instance(o, to_world @ fresh_world_matrix(o), stack + (col.name,))
 
-def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[AttachmentConfig]:
+def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[VariantAttachmentConfig]:
     """
-    one AttachmentConfig per attachment collection (of the item and of the collections it instances), holding all its
-    attachment points; an attachment collection inside an instanced collection adds its points once per instance.
+    one VariantAttachmentConfig per attachment slot (of the item, its variants and the collections it instances), holding all
+    points of the slot's sources; a slot of an instanced collection adds its points once per instance.
     Positions/rotations are relative to the item origin (the same origin the fbx is exported with).
-    In a variant item the config gets the variant of the attachment collection (or of the instance that brings it in)
+    In a variant item a slot of a variant collection (or of an instance inside one) gets that variant.
     """
     offset = get_offset_from_item_origin(item_objects) or [0.0, 0.0, 0.0]
     variants = variants or VariantResolver(item_collection)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
 
-    configs: dict[tuple[str, str | None], AttachmentConfig] = {}
+    configs: dict[tuple[str, int, str | None], VariantAttachmentConfig] = {}
 
-    def add(col: bpy.types.Collection, to_world: Matrix, variant: str | None) -> None:
-        attachment = getattr(col, CollectionProp.ATTACHMENT, None)
-        if attachment is None:
-            return
-        locators = get_attachment_locators(col)
-        if not locators:
-            return
-        config = configs.get((col.name, variant))
-        if config is None:
-            config = configs[(col.name, variant)] = AttachmentConfig(
-                Layout=int(attachment.layout),
-                Options=get_attachment_option_dicts(attachment),
-                Variant=variant,
-            )
-        for world in locators:
-            loc, rot, _scale = (to_world @ world).decompose()
-            euler = rot.to_euler('XYZ')
-            config.Positions.append(Vec3(loc.x - offset[0], loc.y - offset[1], loc.z - offset[2]))
-            config.Rotations.append(Vec3.from_seq([math.degrees(a) for a in euler]))
+    def add(owner: bpy.types.Collection, to_world: Matrix, variant: str | None) -> None:
+        for index, slot in enumerate(get_slots(owner) or ()):
+            matrices = get_slot_matrices(slot, depsgraph)
+            if not matrices:
+                continue
+            key = (owner.name, index, variant)
+            config = configs.get(key)
+            if config is None:
+                config = configs[key] = VariantAttachmentConfig(
+                    Layout=int(slot.layout),
+                    Options=get_attachment_option_dicts(slot),
+                    Variant=variant,
+                )
+            for world in matrices:
+                loc, rot, _scale = (to_world @ world).decompose()
+                euler = rot.to_euler('XYZ')
+                config.Positions.append(Vec3(loc.x - offset[0], loc.y - offset[1], loc.z - offset[2]))
+                config.Rotations.append(Vec3.from_seq([math.degrees(a) for a in euler]))
 
     identity = Matrix.Identity(4)
-    for col in get_item_attachment_collections(item_collection):
-        add(col, identity, variants.of_collection(col))
+    for owner in get_slot_owners(item_collection):
+        add(owner, identity, variants.of_collection(owner))
     for inst_col, to_world, inst in _iter_instance_occurrences(item_objects):
-        for col in get_item_attachment_collections(inst_col):
-            add(col, to_world, variants.of_object(inst))
+        for owner in get_slot_owners(inst_col):
+            add(owner, to_world, variants.of_object(inst))
 
     return list(configs.values())
+
+
+# -----------------------------
+# placement patches
+# -----------------------------
+def get_patches(col: bpy.types.Collection | None):
+    """placement patch list of a collection, None if it has none"""
+    props = getattr(col, CollectionProp.ATTACHMENT_SLOTS, None) if col is not None else None
+    return props.patches if props is not None else None
+
+def get_patch_warnings(patch) -> list[str]:
+    warnings = []
+    if patch.edge_a is None or patch.edge_b is None:
+        warnings.append("Needs a curve for edge A and edge B")
+    elif patch.edge_a == patch.edge_b:
+        warnings.append("Edge A and edge B are the same curve")
+    else:
+        for label, obj in (("A", patch.edge_a), ("B", patch.edge_b)):
+            if len(curve_polylines(obj)) > 1:
+                warnings.append(f"Edge {label} has several splines, only the first is used")
+    if not patch.group.strip():
+        warnings.append("No group: nothing can snap onto this patch attachment")
+    return warnings
+
+def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
+    """world space points of edge A and edge B (first spline of each), resampled to the same count by arc length
+    fraction, about point_spacing apart; None if an edge is missing or empty"""
+    if patch.edge_a is None or patch.edge_b is None:
+        return None
+    lines_a, lines_b = curve_polylines(patch.edge_a), curve_polylines(patch.edge_b)
+    if not lines_a or not lines_b:
+        return None
+    a, b = Polyline(lines_a[0]), Polyline(lines_b[0])
+    if len(a.points) < 2 or len(b.points) < 2:
+        return None
+    spacing = max(patch.point_spacing, 0.05)
+    n = max(2, math.ceil(max(a.length, b.length) / spacing - 1e-6) + 1)
+    edge_a = [a.point_at(a.length * i / (n - 1)) for i in range(n)]
+    edge_b = [b.point_at(b.length * i / (n - 1)) for i in range(n)]
+    if patch.reverse:
+        edge_a.reverse()
+        edge_b.reverse()
+    return edge_a, edge_b
+
+def patch_objects(patch) -> list[bpy.types.Object]:
+    return [o for o in (patch.edge_a, patch.edge_b) if o is not None]
+
+def source_objects(source) -> list[bpy.types.Object]:
+    """the objects a slot source uses (points, emitter, curve, reference)"""
+    objs: list[bpy.types.Object] = []
+    if source.kind == SOURCE_COLLECTION and source.collection is not None:
+        objs = sorted((o for o in source.collection.all_objects if _is_point_empty(o)), key=lambda o: o.name)
+    elif source.kind == SOURCE_EMPTY and source.empty is not None:
+        objs = [source.empty]
+    elif source.kind == SOURCE_PARTICLES and source.object is not None:
+        objs = [source.object]
+    elif source.kind == SOURCE_CURVE and source.curve is not None:
+        objs = [source.curve]
+    uses_reference = source.kind == SOURCE_CURVE or source.point_orientation == ORIENT_TOWARD_REFERENCE
+    if uses_reference and source.reference is not None:
+        objs.append(source.reference)
+    return objs
+
+def get_patch_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[PatchAttachmentConfig]:
+    """one PatchAttachmentConfig per patch of the item, its variants and the collections it instances (once per
+    instance); edges relative to the item origin"""
+    offset = Vector(get_offset_from_item_origin(item_objects) or (0.0, 0.0, 0.0))
+    variants = variants or VariantResolver(item_collection)
+    configs: list[PatchAttachmentConfig] = []
+
+    def add(owner: bpy.types.Collection, to_world: Matrix, variant: str | None) -> None:
+        for patch in get_patches(owner) or ():
+            edges = get_patch_edges(patch)
+            if edges is None:
+                continue
+            def local(points):
+                return [Vec3.from_seq(to_world @ p - offset) for p in points]
+            configs.append(PatchAttachmentConfig(
+                Name=patch.name or None, Variant=variant, Group=patch.group.strip() or "Border",
+                EdgeA=local(edges[0]), EdgeB=local(edges[1]), Yaw=round(patch.frame_yaw, 4)))
+
+    identity = Matrix.Identity(4)
+    for owner in get_slot_owners(item_collection):
+        add(owner, identity, variants.of_collection(owner))
+    for inst_col, to_world, inst in _iter_instance_occurrences(item_objects):
+        for owner in get_slot_owners(inst_col):
+            add(owner, to_world, variants.of_object(inst))
+    return configs
 
 
 # -----------------------------
@@ -294,19 +590,3 @@ def _particle_matrices(obj_eval: bpy.types.Object, psys, depsgraph) -> list[Matr
             rot = p.rotation.normalized()   # particle quaternions are not guaranteed to be unit length
             matrices.append(Matrix.Translation(p.location) @ rot.to_matrix().to_4x4())
     return matrices
-
-def _particles_source(col: bpy.types.Collection) -> list[Matrix]:
-    """every particle of the particle systems of the objects in the collection (emitter: location/rotation,
-    hair: root pointing along the hair), read at the current frame. No additional objects are needed."""
-    objs = [o for o in col.objects if o.particle_systems and not getattr(o, ObjectProp.IGNORE, False)]
-    if not objs:
-        return []
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    matrices: list[Matrix] = []
-    for obj in sorted(objs, key=lambda o: o.name):
-        obj_eval = obj.evaluated_get(depsgraph)
-        for psys in obj_eval.particle_systems:
-            matrices += _particle_matrices(obj_eval, psys, depsgraph)
-    return matrices
-
-register_locator_source("PARTICLES", _particles_source)

@@ -7,10 +7,12 @@ public class ConvertAssetPayload
 
     public string AssetPath { get; set; } = "";
     public BitmapConfig? BitmapPayload { get; set; }
+    public SoundConfig? SoundPayload { get; set; }
 }
 public enum AssetType
 {
     Bitmap,
+    Sound,
 }
 
 public class ConvertAsset : ICommand
@@ -49,6 +51,19 @@ public class ConvertAsset : ICommand
                 }
                 break;
 
+            case AssetType.Sound:
+                if (Payload.SoundPayload is null)
+                {
+                    Console.WriteLine("SoundPayload is missing.");
+                    return (int)ExitCodes.InvalidPayload;
+                }
+                var soundResult = new CPlugSoundConverter().ConvertAndSave(Payload.SoundPayload, Payload.AssetPath);
+                if (soundResult.IsFailure)
+                {
+                    Console.WriteLine($"Failed to convert sound: {soundResult.ErrorCode} {soundResult.Data}");
+                    return (int)ExitCodes.UnknownError;
+                }
+                break;
 
             default:
                 throw new NotImplementedException($"Asset type {Payload.AssetType} is not implemented.");

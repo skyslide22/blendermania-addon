@@ -11,11 +11,10 @@ from mathutils import Quaternion
 
 from ...properties.PropertyIdentifiers import CollectionProp
 from ..config import parse_vec3
+from ...utils.PatchFill import fill_from_dict
 
 SECTIONS = ("Placement",)
 
-_FILL_DIR = {"U": "LEFT/RIGHT", "V": "FRONT/BACK", 0: "LEFT/RIGHT", 1: "FRONT/BACK"}
-_FILL_ALIGN = {"Center": "CENTER", "Begin": "FRONT", "End": "BACK", 0: "CENTER", 1: "FRONT", 2: "BACK"}
 
 
 def apply(ctx) -> None:
@@ -106,16 +105,6 @@ def _apply_placement_class(p, pc: dict) -> None:
     for i, layout in enumerate(pc.get("PatchLayouts") or []):
         plp = p.LI_patchLayouts.add()
         plp.name = f"Patch Layout {i + 1}"
-        count = int(layout.get("ItemCount", 0) or 0)
-        plp.autoItemCount = count == 0
-        if count:
-            plp.itemCount = count
-        plp.itemSpacing = float(layout.get("ItemSpacing", 0))
-        plp.fillDirection = _FILL_DIR.get(layout.get("FillDir"), "LEFT/RIGHT")
-        plp.fillAlignment = _FILL_ALIGN.get(layout.get("FillAlign"), "CENTER")
-        plp.fillOffsetU = float(layout.get("FillOffsetU", 0))
-        plp.fillOffsetV = float(layout.get("FillOffsetV", 0))
-        plp.normedPos = float(layout.get("NormedPos", 0.5))
-        plp.altitude = float(layout.get("Altitude", 0))
+        fill_from_dict(plp, layout)
         for group in layout.get("OnlyOnGroups") or []:
             plp.validForGroups.add().name = str(group)

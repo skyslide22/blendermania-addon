@@ -1,7 +1,9 @@
 """Evaluator for Trackmania fx system expressions (effect node expressions, conditions, variable updates).
 
 Language as listed in Trackmania.exe (SPlugExpr): numbers, 'strings', identifiers (Time in ms, variables, context
-inputs), + - * / %, comparisons, && || !, member access (.x .y .z .w), indexing, and the functions below.
+inputs), + - * / %, comparisons, && ||, member access (.x .y .z .w), indexing, and the functions below.
+Game rules found in tests (FxResearch/findings.md): binary operators of equal precedence group RIGHT to left,
+&& / || bind tighter than comparisons, '!' and the words and/or are not accepted, unknown functions / names crash.
 Values are floats, vectors (tuples) or strings; vector operations work per component.
 
 Used by the viewport preview only (not exported, not the game): unknown context inputs (DecorationColorHSL,
@@ -9,6 +11,7 @@ UISequence, ...) evaluate to 0, which matched the game for items (DecorationColo
 Stateful functions (val_follow, angle_follow) return their target.
 
 compile_expr(text) -> Expr with .const (True when it uses no Time/variables/rand) and .eval(env, rnd).
+check_expr(text, variables) -> (errors, warnings) for the exporter.
 """
 import math
 import re
@@ -172,6 +175,8 @@ FUNCTIONS = {
     "val_follow": (2, 4, lambda cur, target, *rest: target),
     "angle_follow": (2, 4, lambda cur, target, *rest: target),
     "normalize_angle": (1, 1, lambda a, r: math.atan2(math.sin(a), math.cos(a))),
+    # item fx have no events: IsEvent('...') is always true in items (tested: Checkpoint, Waypoint, Trigger, Finish)
+    "IsEvent": (1, 1, lambda a, r: 1.0),
 }
 _RANDOM = {"rand", "rand01"}
 _BINARY = {
@@ -189,13 +194,52 @@ _BINARY = {
 }
 
 
-# ------------------------------------------------------------------ parser -> closures
+# Functions the game knows (SPlugExpr names in Trackmania.exe). Anything else - fmod, cond, floor, ... - crashed the
+# game in tests (unknown function / unknown name = crash on map load), so the exporter refuses it.
+GAME_FUNCTIONS = {
+    "min", "max", "clamp", "sat", "lerp", "pow", "sqrt", "sqr", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "frac", "abs", "sign", "dot", "cross", "len", "normalize", "yaw", "comp", "rad2deg", "deg2rad", "rand", "rand01",
+    "smoothstep", "select", "mod", "div", "not", "and", "normalize_angle", "val_follow", "angle_follow",
+    "float2", "float3", "float4", "IsEvent",
+}
+# UISequence values that crash: 'UIInteraction' crashed the editor right after validation (tested, FxEvents2)
+CRASHING_SEQUENCES = ("UIInteraction",)
+# Context inputs that need no InputClassId (Time in ms). Other names must be variables of the fx system.
+GAME_INPUTS = {"Time"}
+# Inputs of the Nadeo podium / decoration context (InputClassId 0x2F0D8000)
+CONTEXT_INPUTS = {"DecorationColorHSL", "UISequence"}
+MAX_STACK = 128        # nesting 128 worked in game, 256 crashed
+
+# Binary operators, loosest first. Tested in game: equal precedence groups RIGHT to left (8-4-2 = 6, 24/4/2 = 12,
+# 12/8*4 = 12/(8*4)); && and || bind tighter than comparisons ('2 < 3 && 1 < 2' is false, '2 > 3 || 3 < 2' true).
+_LEVELS = (("<", "<=", ">", ">=", "==", "!="), ("&&", "||"), ("+", "-"), ("*", "/", "%"))
+
+
+def _deep(fn):
+    """the parser recurses ~10 frames per nesting level: allow the game's 128 levels (Python default limit 1000)"""
+    import sys
+
+    def wrapper(*a, **kw):
+        old = sys.getrecursionlimit()
+        if old < 4000:
+            sys.setrecursionlimit(4000)
+        try:
+            return fn(*a, **kw)
+        finally:
+            sys.setrecursionlimit(old)
+    return wrapper
+
+
 class _Parser:
-    """recursive descent; every rule returns (fn(env, rnd), dynamic)"""
+    """recursive descent, game rules (see _LEVELS); every rule returns (fn(env, rnd), dynamic, stack)
+    where stack is the evaluation stack depth the expression needs."""
 
     def __init__(self, text):
         self.toks = _tokens(text)
         self.i = 0
+        self.names = set()        # identifiers read (inputs / variables)
+        self.functions = set()    # functions called
+        self.problems = []        # syntax the game does not accept (parsed anyway for the preview)
 
     def peek(self, value=None):
         if self.i >= len(self.toks):
@@ -210,57 +254,50 @@ class _Parser:
         self.i += 1
         return t
 
+    @_deep
     def parse(self):
-        fn = self.or_()
+        r = self.binary(0)
         if self.peek() is not None:
             raise ExprError(f"unexpected {self.peek()[1]!r}")
-        return fn
+        return r
 
-    def _chain(self, sub, ops):
-        left, dyn = sub()
-        while self.peek() is not None and self.peek()[1] in ops:
+    def binary(self, level):
+        if level >= len(_LEVELS):
+            return self.unary()
+        left, dyn, st = self.binary(level + 1)
+        t = self.peek()
+        if t is not None and t[0] == "op" and t[1] in _LEVELS[level]:
             op = self.take()[1]
-            right, d2 = sub()
-            left, dyn = self._bin(op, left, right), dyn or d2
-        return left, dyn
+            right, d2, st2 = self.binary(level)            # right to left
+            return self._bin(op, left, right), dyn or d2, max(st, 1 + st2)
+        if t is not None and t[0] == "id" and t[1] in ("and", "or"):
+            raise ExprError(f"'{t[1]}' is no operator in the game: use {t[1]}(a, b)" if t[1] == "and"
+                            else "'or' is no operator in the game: use (a) || (b)")
+        return left, dyn, st
 
     def _bin(self, op, l, r):
-        if op in ("&&", "||", "and", "or"):
-            if op in ("&&", "and"):
-                return lambda e, rnd: 1.0 if _truth(l(e, rnd)) and _truth(r(e, rnd)) else 0.0
+        if op == "&&":
+            return lambda e, rnd: 1.0 if _truth(l(e, rnd)) and _truth(r(e, rnd)) else 0.0
+        if op == "||":
             return lambda e, rnd: 1.0 if _truth(l(e, rnd)) or _truth(r(e, rnd)) else 0.0
         f = _BINARY[op]
         return lambda e, rnd: f(l(e, rnd), r(e, rnd))
-
-    def or_(self):
-        return self._chain(self.and_, ("||", "or"))
-
-    def and_(self):
-        return self._chain(self.cmp, ("&&", "and"))
-
-    def cmp(self):
-        return self._chain(self.add, ("<", "<=", ">", ">=", "==", "!="))
-
-    def add(self):
-        return self._chain(self.mul, ("+", "-"))
-
-    def mul(self):
-        return self._chain(self.unary, ("*", "/", "%"))
 
     def unary(self):
         t = self.peek()
         if t is not None and t[1] in ("-", "+", "!") and t[0] == "op":
             self.take()
-            fn, dyn = self.unary()
+            fn, dyn, st = self.unary()
             if t[1] == "-":
-                return (lambda e, rnd: _map1(lambda x: -x, _num(fn(e, rnd)))), dyn
+                return (lambda e, rnd: _map1(lambda x: -x, _num(fn(e, rnd)))), dyn, st
             if t[1] == "!":
-                return (lambda e, rnd: 0.0 if _truth(fn(e, rnd)) else 1.0), dyn
-            return fn, dyn
+                self.problems.append("'!' does not work in the game (the expression is ignored): use not(a)")
+                return (lambda e, rnd: 0.0 if _truth(fn(e, rnd)) else 1.0), dyn, st
+            return fn, dyn, st
         return self.postfix()
 
     def postfix(self):
-        fn, dyn = self.primary()
+        fn, dyn, st = self.primary()
         while True:
             if self.peek("."):
                 self.take(".")
@@ -268,42 +305,45 @@ class _Parser:
                 fn = (lambda f, n: lambda e, rnd: _member(f(e, rnd), n))(fn, name)
             elif self.peek("["):
                 self.take("[")
-                idx, d2 = self.or_()
+                idx, d2, st2 = self.binary(0)
                 self.take("]")
                 fn = (lambda f, ix: lambda e, rnd: (lambda v, k: v[int(k)] if _vec(v) and 0 <= int(k) < len(v) else 0.0)(f(e, rnd), ix(e, rnd)))(fn, idx)
-                dyn = dyn or d2
+                dyn, st = dyn or d2, max(st, 1 + st2)
             else:
-                return fn, dyn
+                return fn, dyn, st
 
     def primary(self):
         kind, value = self.take()
         if kind == "num":
             v = float(value.rstrip("fF"))
-            return (lambda e, rnd: v), False
+            return (lambda e, rnd: v), False, 1
         if kind == "str":
             s = value[1:-1]
-            return (lambda e, rnd: s), False
+            return (lambda e, rnd: s), False, 1
         if value == "(":
-            fn = self.or_()
+            r = self.binary(0)
             self.take(")")
-            return fn
+            return r
         if kind == "id":
             if self.peek("("):
                 return self.call(value)
             if value in ("true", "True"):
-                return (lambda e, rnd: 1.0), False
+                return (lambda e, rnd: 1.0), False, 1
             if value in ("false", "False"):
-                return (lambda e, rnd: 0.0), False
+                return (lambda e, rnd: 0.0), False, 1
             name = value
-            return (lambda e, rnd: e.get(name, 0.0)), True    # Time, variables; unknown inputs = 0
+            self.names.add(name)
+            return (lambda e, rnd: e.get(name, 0.0)), True, 1    # Time, variables; unknown inputs = 0
         raise ExprError(f"unexpected {value!r}")
 
     def call(self, name):
         self.take("(")
-        args, dyn = [], name in _RANDOM
+        self.functions.add(name)
+        args, dyn, st = [], name in _RANDOM, 1
         if not self.peek(")"):
             while True:
-                fn, d = self.or_()
+                fn, d, s = self.binary(0)
+                st = max(st, len(args) + s)
                 args.append(fn)
                 dyn = dyn or d
                 if not self.peek(","):
@@ -311,18 +351,20 @@ class _Parser:
                 self.take(",")
         self.take(")")
         spec = FUNCTIONS.get(name)
-        if spec is None:
+        if spec is None or name not in GAME_FUNCTIONS:
             raise ExprError(f"unknown function {name}()")
         lo, hi, f = spec
         if not lo <= len(args) <= hi:
             raise ExprError(f"{name}() takes {lo}..{hi} arguments, got {len(args)}")
-        return (lambda e, rnd: f(*[a(e, rnd) for a in args], rnd)), dyn
+        return (lambda e, rnd: f(*[a(e, rnd) for a in args], rnd)), dyn, st
 
 
 class Expr:
     def __init__(self, text: str):
         self.text = text
-        fn, self.dynamic = _Parser(text).parse()
+        p = _Parser(text)
+        fn, self.dynamic, self.stack = p.parse()
+        self.names, self.functions, self.problems = p.names, p.functions, p.problems
         self._fn = fn
         self.const = not self.dynamic
         self._value = fn({}, lambda: 0.5) if self.const else None
@@ -344,9 +386,40 @@ def compile_expr(text):
     if text not in _cache:
         try:
             _cache[text] = Expr(text)
-        except (ExprError, KeyError, IndexError, ValueError, TypeError, ZeroDivisionError):
+        except (ExprError, KeyError, IndexError, ValueError, TypeError, ZeroDivisionError, RecursionError):
             _cache[text] = None
     return _cache[text]
+
+
+def check_expr(text, variables=(), context=False) -> tuple[list, list]:
+    """(errors, warnings) of one expression for the game. errors crash the game (unknown function, unknown name,
+    too deep); warnings make the game ignore the expression (syntax it does not accept, '!')."""
+    if not text or not str(text).strip():
+        return [], []
+    text = str(text)
+    p = _Parser.__new__(_Parser)
+    try:
+        p.__init__(text)
+        _fn, _dyn, stack = p.parse()
+    except RecursionError:
+        return [f"'{text[:40]}...' is nested too deep (max {MAX_STACK}: crashes the game)"], []
+    except ExprError as e:
+        msg = str(e)
+        if msg.startswith("unknown function"):
+            return [f"{msg} in '{text}' (crashes the game)"], []
+        return [], [f"'{text}': {msg} (the game ignores it)"]
+    known = set(GAME_INPUTS) | set(variables) | (CONTEXT_INPUTS if context else set())
+    errors = [f"unknown name '{n}' in '{text}' (not a variable of this fx: crashes the game)"
+              for n in sorted(p.names - known)]
+    if stack > MAX_STACK:
+        errors.append(f"'{text[:40]}...' is nested {stack} deep (max {MAX_STACK}: crashes the game)")
+    for seq in CRASHING_SEQUENCES:
+        if f"'{seq}'" in text:
+            errors.append(f"'{text}': UISequence '{seq}' crashes the editor (tested)")
+    warnings = [f"'{text}': {w}" for w in p.problems]
+    if "IsEvent" in p.functions:
+        warnings.append(f"'{text}': IsEvent() is always true in items (items get no events, tested)")
+    return errors, warnings
 
 
 def truthy(v) -> bool:

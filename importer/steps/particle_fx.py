@@ -1,6 +1,6 @@
 """ParticleFx -> particle fx empties (ObjectProp.PARTICLE_FX) at the scene node of the same name, fx data loaded
-with FX.api.import_fx. Bitmap members of the fx are asset ids in the config; they are resolved to Bitmap asset
-materials first (the FX editor references bitmaps by asset material name).
+with FX.api.import_fx. Bitmap and sound members of the fx are asset ids in the config; they are resolved to Bitmap /
+Sound asset materials first (the FX editor references them by asset material name).
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import copy
 import bpy
 
 from ...properties.PropertyIdentifiers import ObjectProp
-from ..assets import resolve_bitmap_asset
+from ..assets import resolve_bitmap_asset, resolve_sound_asset
 from ..structure import move_object, owner_collection
 
 SECTIONS = ("ParticleFx",)
@@ -18,7 +18,7 @@ SECTIONS = ("ParticleFx",)
 def apply(ctx) -> None:
     from ...FX import api as fx_api
 
-    bitmap_ids = {aid: a for aid, a in ctx.config.assets.items() if a.get("Type") == "Bitmap"}
+    bitmap_ids = {aid: a for aid, a in ctx.config.assets.items() if a.get("Type") in ("Bitmap", "Sound")}
     resolved: dict[str, str] = {}
 
     for fx_cfg in ctx.config.list("ParticleFx"):
@@ -27,9 +27,9 @@ def apply(ctx) -> None:
         if obj is None:
             obj = bpy.data.objects.new(name, None)
             ctx.collection.objects.link(obj)
-            ctx.warn(f"particle fx '{name}' was not in the scene, created at the item origin")
+            ctx.warn(f"FX '{name}' was not in the scene, created at the item origin")
         elif obj.type != "EMPTY":
-            ctx.warn(f"particle fx '{name}' is not an empty in the scene, skipped")
+            ctx.warn(f"FX '{name}' is not an empty in the scene, skipped")
             continue
 
         setattr(obj, ObjectProp.PARTICLE_FX, True)   # update callback initializes the fx data
@@ -37,7 +37,7 @@ def apply(ctx) -> None:
         if doc:
             doc = _replace_bitmaps(ctx, copy.deepcopy(doc), bitmap_ids, resolved)
             for warning in fx_api.import_fx(obj, doc) or []:
-                ctx.warn(f"particle fx '{name}': {warning}")
+                ctx.warn(f"FX '{name}': {warning}")
         if fx_cfg.get("Variant"):
             move_object(obj, owner_collection(ctx, fx_cfg["Variant"]))
 
@@ -50,7 +50,9 @@ def _replace_bitmaps(ctx, node, bitmap_ids: dict, resolved: dict):
         return [_replace_bitmaps(ctx, v, bitmap_ids, resolved) for v in node]
     if isinstance(node, str) and node in bitmap_ids:
         if node not in resolved:
-            mat = resolve_bitmap_asset(bitmap_ids[node], lambda m: ctx.warn(f"particle fx: {m}"))
+            asset = bitmap_ids[node]
+            resolve = resolve_sound_asset if asset.get("Type") == "Sound" else resolve_bitmap_asset
+            mat = resolve(asset, lambda m: ctx.warn(f"FX: {m}"))
             resolved[node] = mat.name if mat is not None else ""
         return resolved[node]
     return node

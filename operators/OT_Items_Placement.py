@@ -2,7 +2,6 @@ from bpy.types import (Operator)
 from ..properties.PlacementProperties import PlacementProperties
 from ..properties.AttachmentProperties import ATTACHMENT_PRESETS, ATTACHMENTS_PRESETS, apply_attachment_preset
 from ..properties.PropertyIdentifiers import CollectionProp
-from ..utils.Constants import COLLECTION_GROUP_ATTACHMENT
 from ..properties.Functions import *
 from ..utils.Functions import *
 from ..utils.NadeoXML import * 
@@ -204,52 +203,196 @@ def draw_nightonly_option(self, context):
     row.prop(context.object.data, "night_only", text="Night & Sunset only")
 
 
-class TM_OT_Items_Attachment_LoadPreset(Operator):
-    bl_idname = "view3d.tm_load_attachment_preset"
-    bl_label = "Insert Attachment Preset"
-    bl_description = "Choose a predefined attachment config and add its options"
+class TM_OT_Items_Attachment_SelectSources(Operator):
+    bl_idname = "view3d.tm_attachment_select_sources"
+    bl_label = "Select Sources"
+    bl_description = "Select the objects this attachment uses (points, emitters, curves, reference curves) in the viewport"
     bl_options = {"REGISTER", "UNDO"}
 
-    preset: bpy.props.StringProperty(default="", options={'SKIP_SAVE'})
-
-    def invoke(self, context, event):
-        attachment = getattr(context, "tm_attachment", None)
-        if attachment is None:
+    def execute(self, context):
+        from ..utils.Attachments import source_objects, patch_objects
+        slot = getattr(context, "tm_slot", None)
+        patch = getattr(context, "tm_patch", None)
+        if slot is not None:
+            objs = [o for s in slot.sources for o in source_objects(s)]
+        elif patch is not None:
+            objs = patch_objects(patch)
+        else:
             self.report({'ERROR'}, "No attachment in context")
             return {'CANCELLED'}
-        if self.preset:
-            return self.execute(context)
-
-        def draw(menu, _context):
-            menu.layout.context_pointer_set("tm_attachment", attachment)
-            for name in ATTACHMENT_PRESETS:
-                menu.layout.operator(self.bl_idname, text=name).preset = name
-
-        context.window_manager.popup_menu(draw, title="Insert Attachment Preset")
+        layer = context.view_layer
+        for o in layer.objects:
+            if o.select_get():
+                o.select_set(False)
+        selected, hidden = [], 0
+        for o in dict.fromkeys(objs):
+            if layer.objects.get(o.name) is o and o.visible_get():
+                o.select_set(True)
+                selected.append(o)
+            else:
+                hidden += 1
+        if selected:
+            layer.objects.active = selected[0]
+        msg = f"Selected {len(selected)} object(s)" + (f", {hidden} hidden or excluded" if hidden else "")
+        self.report({'INFO'} if selected else {'WARNING'}, msg)
         return {'FINISHED'}
 
+
+CREATE_TARGETS = [
+    ("TARGET", "Source", "The source's object / collection"),
+    ("REFERENCE", "Reference", "The reference curve of the source"),
+    ("EDGE_A", "Edge A", "Edge A curve of the patch"),
+    ("EDGE_B", "Edge B", "Edge B curve of the patch"),
+]
+
+
+def _slot_of_source(source):
+    """the slot a source belongs to (sources live in slot.sources)"""
+    path = source.path_from_id()          # tm_attachment_slots.slots[2].sources[0]
+    return source.id_data.path_resolve(path.rsplit(".sources", 1)[0])
+
+
+def _new_curve(name, start, direction, length=8.0):
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(1)
+    for i, p in enumerate(sp.bezier_points):
+        p.co = start + direction * (length * i)
+        p.handle_left_type = p.handle_right_type = 'AUTO'
+    return bpy.data.objects.new(name, cu)
+
+
+def _new_emitter(name, location):
+    me = bpy.data.meshes.new(name)
+    s = 2.0
+    me.from_pydata([(-s, -s, 0), (s, -s, 0), (s, s, 0), (-s, s, 0)], [], [(0, 1, 2, 3)])
+    ob = bpy.data.objects.new(name, me)
+    ob.location = location
+    mod = ob.modifiers.new("Points", 'PARTICLE_SYSTEM')
+    ps = mod.particle_system.settings
+    ps.type = 'HAIR'
+    ps.count = 20
+    ps.hair_length = 1.0
+    ps.emit_from = 'FACE'
+    ps.use_even_distribution = True
+    return ob
+
+
+class TM_OT_Items_Attachment_CreateSource(Operator):
+    bl_idname = "view3d.tm_attachment_create_source"
+    bl_label = "Create"
+    bl_description = ("Create the helper for this field at the 3D cursor (points collection with an empty, empty, "
+                      "emitter plane with a hair particle system or curve) in the attachment's container of the "
+                      "_attachments_ collection")
+    bl_options = {"REGISTER", "UNDO"}
+
+    target: bpy.props.EnumProperty(items=CREATE_TARGETS, default="TARGET")
+
     def execute(self, context):
-        attachment = getattr(context, "tm_attachment", None)
-        if attachment is None or not apply_attachment_preset(attachment, self.preset):
-            self.report({'ERROR'}, "Preset could not be applied")
+        from mathutils import Vector
+        from ..utils.AttachmentSlots import get_or_create_container, slot_container, PATCHES_KEY
+        from ..properties.AttachmentProperties import SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE
+        cursor = context.scene.cursor.location.copy()
+        made = None
+        if self.target in ("EDGE_A", "EDGE_B"):
+            patch = getattr(context, "tm_patch", None)
+            if patch is None:
+                return {'CANCELLED'}
+            owner = patch.id_data
+            container = get_or_create_container(owner, PATCHES_KEY, "Patches")
+            offset = Vector((0.0, 0.0, 0.0)) if self.target == "EDGE_A" else Vector((2.0, 0.0, 0.0))
+            made = _new_curve(f"{patch.name} {self.target[-1]}", cursor + offset, Vector((0.0, 1.0, 0.0)))
+            container.objects.link(made)
+            setattr(patch, self.target.lower(), made)
+        else:
+            source = getattr(context, "tm_slot_source", None)
+            if source is None:
+                return {'CANCELLED'}
+            slot = _slot_of_source(source)
+            owner = source.id_data
+            container = slot_container(owner, slot)
+            if self.target == "REFERENCE":
+                made = _new_curve(f"{slot.name} Reference", cursor + Vector((0.0, 4.0, 0.0)), Vector((1.0, 0.0, 0.0)))
+                container.objects.link(made)
+                source.reference = made
+            elif source.kind == SOURCE_COLLECTION:
+                made = bpy.data.objects.new(f"{slot.name} Point", None)
+                made.empty_display_type = 'ARROWS'
+                made.location = cursor
+                container.objects.link(made)
+                source.collection = container
+            elif source.kind == SOURCE_EMPTY:
+                made = bpy.data.objects.new(f"{slot.name} Point", None)
+                made.empty_display_type = 'ARROWS'
+                made.location = cursor
+                container.objects.link(made)
+                source.empty = made
+            elif source.kind == SOURCE_PARTICLES:
+                made = _new_emitter(f"{slot.name} Emitter", cursor)
+                container.objects.link(made)
+                source.object = made
+            elif source.kind == SOURCE_CURVE:
+                made = _new_curve(f"{slot.name} Curve", cursor, Vector((1.0, 0.0, 0.0)))
+                container.objects.link(made)
+                source.curve = made
+        if made is not None and context.view_layer.objects.get(made.name) is made:
+            for o in context.view_layer.objects:
+                if o.select_get():
+                    o.select_set(False)
+            made.select_set(True)
+            context.view_layer.objects.active = made
+        return {'FINISHED'}
+
+
+class TM_OT_Items_Patch_SwapEdges(Operator):
+    bl_idname = "view3d.tm_patch_swap_edges"
+    bl_label = "Swap Edges"
+    bl_description = "Swap edge A and edge B (the patch side U 0 / U 1 changes)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        patch = getattr(context, "tm_patch", None)
+        if patch is None:
+            self.report({'ERROR'}, "No patch in context")
             return {'CANCELLED'}
+        patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
         return {'FINISHED'}
 
 
 class TM_OT_Items_Attachment_HidePlaceholder(Operator):
     bl_idname = "view3d.tm_attachment_hide_placeholder"
-    bl_label = "Hide Placeholder"
-    bl_description = "Hide the placeholder models of this attachment (viewport preview)"
+    bl_label = "Hide Placeholders"
+    bl_description = "Hide the placeholder models of all variant attachments of this item / variant (viewport preview)"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        col = getattr(context, "tm_attachment_collection", None)
-        if col is None:
-            self.report({'ERROR'}, "No attachment collection in context")
+        owner = getattr(context, "tm_slot_owner", None)
+        if owner is None:
+            self.report({'ERROR'}, "No slot owner in context")
             return {'CANCELLED'}
-        from ..utils.Attachments import release_particle_placeholders
-        col["tm_placeholder_hidden"] = True
-        release_particle_placeholders(col.objects)   # render object set by older addon versions
+        for slot in getattr(owner, CollectionProp.ATTACHMENT_SLOTS).slots:
+            slot.show_placeholder = False
+        for area in context.screen.areas:
+            area.tag_redraw()
+        return {'FINISHED'}
+
+
+class TM_OT_Items_Patch_ShowAll(Operator):
+    bl_idname = "view3d.tm_patch_show_all"
+    bl_label = "Show / Hide Patch Outlines"
+    bl_description = "Show or hide the viewport outline of all patch attachments of this item / variant"
+    bl_options = {"REGISTER", "UNDO"}
+
+    show: bpy.props.BoolProperty(name="Show", default=True)
+
+    def execute(self, context):
+        owner = getattr(context, "tm_slot_owner", None)
+        if owner is None:
+            self.report({'ERROR'}, "No attachment owner in context")
+            return {'CANCELLED'}
+        for patch in getattr(owner, CollectionProp.ATTACHMENT_SLOTS).patches:
+            patch.show_preview = self.show
         for area in context.screen.areas:
             area.tag_redraw()
         return {'FINISHED'}
@@ -257,30 +400,30 @@ class TM_OT_Items_Attachment_HidePlaceholder(Operator):
 
 class TM_OT_Items_Attachment_ParticlePlaceholder(Operator):
     bl_idname = "view3d.tm_attachment_particle_placeholder"
-    bl_label = "Show Placeholder on Particles"
-    bl_description = "Show the placeholder model matching the attachment type (Spectator for PilotSlot, car for Slot) at the attachment points"
+    bl_label = "Show Placeholders"
+    bl_description = "Show the placeholder model matching each variant attachment's options (Spectator for PilotSlot, car for Slot, ...) at its points"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        col = getattr(context, "tm_attachment_collection", None)
-        if col is None:
-            self.report({'ERROR'}, "No attachment collection in context")
+        owner = getattr(context, "tm_slot_owner", None)
+        if owner is None:
+            self.report({'ERROR'}, "No slot owner in context")
             return {'CANCELLED'}
-        from ..utils.Attachments import release_particle_placeholders, get_particle_placeholder, get_attachment_placeholder_kind
-        from ..utils.FunctionsV2 import is_attachment_collection
-        # create the placeholders of all attachments of the scene (the viewport preview of empties needs them)
-        for c in [col, *context.scene.collection.children_recursive]:
-            if is_attachment_collection(c):
-                kind = get_attachment_placeholder_kind(getattr(c, CollectionProp.ATTACHMENT, None))
+        from ..utils.Attachments import get_particle_placeholder, get_attachment_placeholder_kind, get_slots
+        # create the placeholders of all slots of the scene (the viewport overlay draws every slot that shows one)
+        kinds = set()
+        for c in [owner, *context.scene.collection.children_recursive]:
+            for slot in get_slots(c) or ():
+                kind = get_attachment_placeholder_kind(slot)
                 if kind:
-                    get_particle_placeholder(kind)
-        kind = get_attachment_placeholder_kind(getattr(col, CollectionProp.ATTACHMENT, None))
-        if kind is None:
-            self.report({'INFO'}, "No placeholder model for this attachment type")
-        # drawn by the viewport overlay at the attachment points (real size, same rotation as exported);
-        # older addon versions rendered the particles as the placeholder object: undo that
-        release_particle_placeholders(col.objects)
-        col["tm_placeholder_hidden"] = False
+                    kinds.add(kind)
+        for kind in kinds:
+            get_particle_placeholder(kind)
+        own = getattr(owner, CollectionProp.ATTACHMENT_SLOTS).slots
+        for slot in own:
+            slot.show_placeholder = True
+        if not any(get_attachment_placeholder_kind(slot) for slot in own):
+            self.report({'INFO'}, "No placeholder model for these attachments' options")
         for area in context.screen.areas:
             area.tag_redraw()
         return {'FINISHED'}
@@ -289,21 +432,21 @@ class TM_OT_Items_Attachment_ParticlePlaceholder(Operator):
 class TM_OT_Items_Attachments_LoadPreset(Operator):
     bl_idname = "view3d.tm_load_attachments_preset"
     bl_label = "Insert Attachments Preset"
-    bl_description = "Choose a predefined set of attachments and create one attachment sub-collection for each"
+    bl_description = "Choose a predefined set of slots: adds the slots, each with one empty (in the slot storage) at the 3D cursor"
     bl_options = {"REGISTER", "UNDO"}
 
     preset: bpy.props.StringProperty(default="", options={'SKIP_SAVE'})
 
     def invoke(self, context, event):
-        parent = getattr(context, "tm_attachments_collection", None)
-        if parent is None:
-            self.report({'ERROR'}, "No attachments collection in context")
+        owner = getattr(context, "tm_slot_owner", None)
+        if owner is None:
+            self.report({'ERROR'}, "No slot owner in context")
             return {'CANCELLED'}
         if self.preset:
             return self.execute(context)
 
         def draw(menu, _context):
-            menu.layout.context_pointer_set("tm_attachments_collection", parent)
+            menu.layout.context_pointer_set("tm_slot_owner", owner)
             for name in ATTACHMENTS_PRESETS:
                 menu.layout.operator(self.bl_idname, text=name).preset = name
 
@@ -311,24 +454,36 @@ class TM_OT_Items_Attachments_LoadPreset(Operator):
         return {'FINISHED'}
 
     def execute(self, context):
-        parent = getattr(context, "tm_attachments_collection", None)
+        from ..utils.AttachmentSlots import get_or_create_slot_storage
+        from ..properties.AttachmentProperties import SOURCE_EMPTY
+        owner = getattr(context, "tm_slot_owner", None)
         names = ATTACHMENTS_PRESETS.get(self.preset)
-        if parent is None or names is None:
+        if owner is None or names is None:
             self.report({'ERROR'}, "Preset could not be applied")
             return {'CANCELLED'}
-        for preset_name, slot in names:
-            name = f"{preset_name} {slot:02d}" if slot is not None else preset_name
-            col = bpy.data.collections.new(name)
-            parent.children.link(col)
-            setattr(col, CollectionProp.COLLECTION_TYPE, COLLECTION_GROUP_ATTACHMENT)   # also adds the name infix
-            attachment = getattr(col, CollectionProp.ATTACHMENT)
-            apply_attachment_preset(attachment, preset_name, slot)
-            # attachment point at the 3D cursor, move/rotate it afterwards
+        from ..utils.AttachmentSlots import link_container, slot_key
+        storage = get_or_create_slot_storage(owner)
+        # the preset's points go into one container of their own (named after the preset), linked to its slots
+        container = bpy.data.collections.new(self.preset)
+        storage.children.link(container)
+        setattr(container, CollectionProp.COLLECTION_TYPE, COLLECTION_GROUP_CONTAINER)
+        slots = getattr(owner, CollectionProp.ATTACHMENT_SLOTS)
+        for preset_name, number in names:
+            name = f"{preset_name} {number:02d}" if number is not None else preset_name
+            slot = slots.slots.add()
+            slot.name = name
+            apply_attachment_preset(slot, preset_name, number)
+            # point at the 3D cursor, move/rotate it afterwards
             empty = bpy.data.objects.new(f"{name} Point", None)
             empty.empty_display_type = 'ARROWS'
             empty.empty_display_size = 1.0
             empty.location = context.scene.cursor.location
-            col.objects.link(empty)
+            container.objects.link(empty)
+            link_container(container, slot_key(slot))
+            source = slot.sources.add()
+            source.kind = SOURCE_EMPTY
+            source.empty = empty
+        slots.slots_index = len(slots.slots) - 1
         return {'FINISHED'}
 
 

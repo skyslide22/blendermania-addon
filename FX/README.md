@@ -33,7 +33,20 @@ to **Bitmap assets** of the asset library, exactly like the veget tree propagati
 the asset is added to `ItemConfig.Assets` and the member holds its id. The converter references the
 `.Texture.Gbx` as a file instead of embedding it.
 
-Not assets (by design, for now): material/shader/mesh/sound references and anonymous (`Uxx`) bitmap
+`EffectNode.Sound` (sound emitter, Type 5) is a pointer to a **Sound asset** (`utils/SoundAssets.py`): its audio
+file is stored in the library like an image, the export writes a `.Sound.Gbx` next to it (dotnet `convert-asset`,
+AssetType Sound) or uses a copied game `.Sound.Gbx` as it is, and the item references it as a file
+(converter `AssetType.Sound`, `schema.ARCHIVE_ASSET_REFS`). `U17` = Play once (1: one-shot when the node becomes
+active, 0: repeats while active, cut when inactive; tested in game). The preview plays sound nodes while the
+preview clock runs (`preview._sound_tick`, not positional).
+Item import: referenced `.Sound.Gbx` files become Sound assets (`importer/assets.resolve_sound_asset`: the
+library asset that exports the file, else a local asset using the file as it is).
+Sound node fields (tested): U19 volume, linear, "4" = 100 %; U21 pitch + speed; U22 intensity input: picks the
+file of a multi sound with InputMapping Scale (0 = first file); U17 play once. Sound asset variations = multi sound
+(Random / By Intensity), fades = FadePlay / FadeStop (fade-out when the node turns inactive). Embedded sounds of
+imported items are written to GbxAssets/ImportedSounds.
+
+Not assets (by design, for now): material/shader/mesh references and anonymous (`Uxx`) bitmap
 members of chunks – they are plain `.Gbx` path strings, empty by default.
 
 ## Workflow
@@ -54,6 +67,19 @@ of the member value (`null` = no node). Named → `node.<Name>`; `Unn` → `GetC
 Enums as ints, vectors as arrays, blobs as hex, refs as strings (asset id or .Gbx path), curves as
 `{"version":3,"flags":int,"points":[[t,v]…]}` (flag bits: 1 step, 2 smooth, 0x10 hermite, 0x20 tangent).
 Only fields whose GBX.NET condition holds are written (e.g. `EffectNode.Emitter` only for `Type == 4`).
+
+## Expressions and variables (tested in game, details in `FxResearch/findings.md`)
+* Variables: declare them in *Variables* with **Type 2** (float; Type 0 is bool and can't hold a number), default =
+  U02 float bits; Min/Max (U09/U10) are not enforced. Assign with an *Update variable* node (Type 3). Variables read
+  each other in any node order. U01 = ResetToDefaultIfInactive.
+* Operators of equal precedence group **right to left** (`8-4-2` = 6, `12/8*4` = `12/(8*4)`); `&&` / `||` bind
+  tighter than comparisons: write `(a < b) && (c < d)`. `!a` and the words `and`/`or` are ignored: use `not(a)`,
+  `and(a, b)`. The preview (`fxexpr.py`) follows these rules.
+* **Crash the game** (export refuses them, panel shows why): unknown functions (`fmod`, `cond`, `floor`...),
+  names that are neither `Time` nor a variable, updating an undeclared variable, nesting deeper than 128.
+* Offsets, direction and hue are read when a particle spawns (an animated offset leaves a trail).
+* `Time` (ms) matches moving groups only in the editor: in play mode the offset differs on every play, and a
+  placement's Phase Offset does not shift fx. Fx can't follow moving parts in play mode.
 
 ## Known limits
 * `EffectNode.Type` labels come from the members GBX.NET reads per type.
@@ -92,3 +118,13 @@ disc of *Spawn Radius* around the *Emission Positions* (relative to the tree mod
 Rate factor, fall speed, leaf life and spin are preview-only (the game shows fewer leaves than *Leaves Per Second* suggests; defaults matched by eye: rate factor 0.1, leaf life 8 s) (no tree setting is known for how long leaves live).
 Not used: *Ground Point Count* (meaning unknown) and the normal bitmap. *Scale Variation* is the tree's random size
 (`ScaleVar01`), not a propagation setting.
+
+## Naming, game phase, templates (2026-12-20)
+- UI name is "FX" (was "Particle FX"): an FX system also holds sounds, conditions and variables. Internal names
+  (`_particleFX_` infix, `ObjectProp.PARTICLE_FX`, `ItemConfig.ParticleFx`, templates/particle_fx) stay for old files.
+- Preview > Game Phase simulates UISequence (Editor = no phase, Playing, Intro, Finish, EndRound, Podium); the
+  simulation and variable caches are keyed by it.
+- Checks: `IsEvent()` allowed with a warning (always true in items), `'UIInteraction'` is an error (crashes the
+  editor). Sound nodes without a sound are left out on export (warning).
+- Templates from tested recipes (generator `FxResearch/tools/make_addon_templates.py`): Firework Rocket, Podium
+  Burst, Finish Fireworks, Smoke While Driving, Spiral Sprinkler.

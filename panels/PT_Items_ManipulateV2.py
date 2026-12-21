@@ -21,7 +21,8 @@ from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp, LightPr
 from ..ui.widgets.lists import *
 from ..ui.widgets.foldouts import *
 from ..ui.drawers.placement import draw_item_placement_editor, draw_item_placement_template_selection
-from ..ui.drawers.attachments import draw_attachments_collection, draw_attachment_collection
+from ..ui.drawers.attachments import draw_attachments_collection, draw_attachment_slots
+from ..utils.Attachments import get_slot_owner
 from ..ui.drawers.collection_types import draw_collection_type_toggle, draw_collection_type_toggles
 from ..utils.CollectionTypes import get_type_def
 from ..ui.drawers.variants import draw_item_mode, draw_variant_collection
@@ -83,7 +84,7 @@ class TM_PT_ObjectManipulationsV2(ViewPanelMixin, Panel):
             "- No Merge: keep the mesh separate in the item",
             "- Spawn: location and rotation are used for respawns",
             "- Override Lightmap Size, shading, transform locks (Blender only)",
-            "- Empties: Particle FX; lights: day/night, color, power, radius",
+            "- Empties: FX; lights: day/night, color, power, radius",
         )
 
 
@@ -365,7 +366,7 @@ class TM_PT_Items_ObjectManipulationV2(Panel):
             if not is_collection_instance(obj):
                 row = col.row(align=True)
                 row.enabled = not getattr(obj, ObjectProp.IGNORE)
-                row.prop(obj, ObjectProp.PARTICLE_FX, text="Particle FX", icon="PARTICLES", toggle=True)
+                row.prop(obj, ObjectProp.PARTICLE_FX, text="FX", icon="PARTICLES", toggle=True)
 
             if is_collection_instance(obj):
                 col = col.column()
@@ -722,6 +723,80 @@ class TM_PT_ItemCollection_Placement(Panel):
             draw_item_placement_template_selection(layout, context, placement_ref, section="Placement Template")
 
 
+class TM_PT_ItemCollection_AttachmentSlots(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Attachments"
+    bl_idname = "TM_PT_ItemCollection_AttachmentSlots"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    bl_options = {"DEFAULT_CLOSED"}
+    # endregion
+
+    @classmethod
+    def poll(cls, context):
+        current_collection = get_active_item_collection()
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
+
+    def draw_header(self, context):
+        col = get_active_item_collection()
+        count = len(getattr(col, CollectionProp.ATTACHMENT_SLOTS).slots) if col is not None else 0
+        if count:
+            self.layout.label(text=f"({count})")
+
+    def draw(self, context):
+        current_collection = get_active_item_collection()
+        if current_collection is not None:
+            draw_attachment_slots(self.layout, current_collection)
+
+
+class TM_PT_GroupCollection_AttachmentSlots(Panel):
+    """slots of a variant, or of the item / variant owning the active slot storage"""
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Attachments"
+    bl_idname = "TM_PT_GroupCollection_AttachmentSlots"
+    bl_parent_id = "TM_PT_Items_SpecialCollectionManipulationV2"
+    # endregion
+
+    @staticmethod
+    def _owner():
+        col = get_active_group_collection()
+        if col is None:
+            return None
+        if is_variant_collection(col) or is_attachments_collection(col) or is_inside_attachments_collection(col):
+            return get_slot_owner(col)
+        return None
+
+    @classmethod
+    def poll(cls, context):
+        return cls._owner() is not None
+
+    def draw_header(self, context):
+        owner = self._owner()
+        if owner is not None:
+            self.layout.label(text=f"of {owner.name}")
+
+    def draw(self, context):
+        owner = self._owner()
+        if owner is not None:
+            draw_attachment_slots(self.layout, owner)
+
+
+def _group_targets(g) -> tuple[list[str], bool]:
+    """names of the objects behind a lightmap group's nodes (the instance empty for instanced nodes) and whether
+    one of them is selected"""
+    names, selected = [], False
+    view_objects = bpy.context.view_layer.objects
+    for n in g.nodes:
+        target = n.instance_obj if n.instance_obj else n.obj
+        if target is None:
+            continue
+        names.append(target.name)
+        if not selected and target.name in view_objects and target.select_get():
+            selected = True
+    return names, selected
+
+
 class TM_PT_ItemCollection_Lightmap(Panel):
     # region bl_
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
@@ -765,8 +840,12 @@ class TM_PT_ItemCollection_Lightmap(Panel):
             row = header_row.row(align=True)
             row.prop(g, "show_expanded", text="", emboss=False,
                         icon='TRIA_DOWN' if g.show_expanded else 'TRIA_RIGHT')
-            row.label(text=f"", icon='GROUP')
-            row.label(text=f"{g.group_type} [{len(g.nodes)}]")
+            # one of its objects selected (outliner / viewport): orange icon (ui text has no colour, the collection
+            # colour icons have) on a framed button; click selects the group's objects
+            targets, selected = _group_targets(g)
+            op = row.operator("view3d.select_node_objects", text=f"{g.group_type} [{len(g.nodes)}]",
+                              icon='COLLECTION_COLOR_02' if selected else 'GROUP', emboss=selected)
+            op.obj_names = "|".join(targets)
            
 
             row = header_row.row(align=True)
@@ -787,13 +866,6 @@ class TM_PT_ItemCollection_Lightmap(Panel):
                     f"Lightmap size of shared part '{g.shared_part}': set it on the part's objects (Override Lightmap "
                     "Size of each object). The part is its own file used by every item that uses it, an override "
                     "here would only belong to this item")
-            else:
-                row.prop(g, "override_lightmap_size", text="", icon=ICON_DAYTIME, toggle=True)
-            if g.override_lightmap_size and not g.shared_part:
-                # own row: in the header the field squeezed the group name and buttons
-                size_row = box.row(align=True)
-                size_row.separator(factor=2)
-                size_row.prop(g, "lightmap_size", text="Override Lightmap Size")
 
             if g.shared_part:
                 # own row: next to the group type and buttons the name did not fit at the default sidebar width
@@ -809,6 +881,14 @@ class TM_PT_ItemCollection_Lightmap(Panel):
 
             if not g.show_expanded:
                 continue
+            if not g.shared_part:
+                # own line: in the header the toggle and field squeezed the group name and buttons
+                size_row = box.row(align=True)
+                size_row.separator(factor=2)
+                size_row.prop(g, "override_lightmap_size", text="Override Lightmap Size", icon=ICON_DAYTIME, toggle=True)
+                field = size_row.row(align=True)
+                field.enabled = g.override_lightmap_size
+                field.prop(g, "lightmap_size", text="")
             uv_overlap = box.column(align=True)
             row = uv_overlap.row(align=True)
             row.separator(factor=2)
@@ -1132,15 +1212,12 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         is_container = getattr(current_collection, CollectionProp.CONTAINER_GROUP, False)
         is_attachments = getattr(current_collection, CollectionProp.ATTACHMENTS_GROUP, False)
 
-        # a collection below an _attachments_ collection can become an attachment (own type), otherwise the group types
-        if is_attachment_collection(current_collection) or is_inside_attachments_collection(current_collection):
+        # inside the slot storage: only containers (organisation), the slots are drawn by TM_PT_GroupCollection_AttachmentSlots
+        if is_inside_attachments_collection(current_collection):
             row = toggle_area.row(align=True)
             row.enabled = col.enabled
-            draw_collection_type_toggle(row, current_collection, get_type_def(COLLECTION_GROUP_ATTACHMENT))
-            if is_attachment_collection(current_collection):
-                draw_attachment_collection(col, current_collection)
-            else:
-                col.label(text="Enable Attachment to configure this collection", icon='INFO')
+            draw_collection_type_toggle(row, current_collection, get_type_def(COLLECTION_GROUP_CONTAINER))
+            draw_attachments_collection(col, current_collection)
             return
     
         draw_collection_type_toggles(toggle_area, current_collection, enabled=col.enabled)
@@ -1168,6 +1245,12 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
             row.prop(current_collection, CollectionProp.KINEMATIC_IS_KINEMATIC, text="Is Kinematic", toggle=True)
             row.prop(current_collection, CollectionProp.KINEMATIC_CAST_SHADOW, text="Cast Shadow", toggle=True)
 
+            from ..ui.widgets.template_picker import draw_template_buttons
+            from ..utils import TemplateLibrary as TL
+            row = col.row(align=True)
+            row.context_pointer_set("tm_collection", current_collection)
+            draw_template_buttons(row, TL.KIND_MOVING, text="Moving Group Template...")
+
             if False: # disable until we know what it does and where
                 row = col.row(align=True)
                 row.prop(current_collection, CollectionProp.KINEMATIC_PERIODIC_SC, text="PeriodicSC", toggle=True)
@@ -1179,11 +1262,11 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                 row.prop(current_collection, CollectionProp.KINEMATIC_TEXTURE_ID, text="TextureID", toggle=True)
 
             from ..utils.Animations import active_segment
-            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_trans_anims", "Translation",
+            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_trans_anims", "Translation", TL.KIND_MOVING_TRANSLATION,
                               CollectionProp.KINEMATIC_HAS_TRANSLATION, CollectionProp.KINEMATIC_TRANS_AXIS,
                               CollectionProp.KINEMATIC_TRANS_MIN, CollectionProp.KINEMATIC_TRANS_MAX,
                               CollectionProp.KINEMATIC_TRANS_ANIMS, active_segment(current_collection, "TRANS"))
-            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_rot_anims", "Rotation",
+            self.draw_channel(col, tm_props, current_collection, "CB_cfg_show_rot_anims", "Rotation", TL.KIND_MOVING_ROTATION,
                               CollectionProp.KINEMATIC_HAS_ROTATION, CollectionProp.KINEMATIC_ROT_AXIS,
                               CollectionProp.KINEMATIC_ROT_MIN, CollectionProp.KINEMATIC_ROT_MAX,
                               CollectionProp.KINEMATIC_ROT_ANIMS, active_segment(current_collection, "ROT"))
@@ -1196,6 +1279,7 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
                                                   enable_owner=current_collection,
                                                   label=f"Flipbook Texture Animation",
                                                   indent = UI_FOLDOUT_INDENT)
+            self.draw_header_templates(tex_header, current_collection, TL.KIND_MOVING_FLIPBOOK)
             if tex_body:
                 # no Num Textures field: the export writes per line x per column (MovingTexturePreview.grid)
                 row = tex_body.row(align=True)
@@ -1234,19 +1318,30 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
         if is_container:
             row = col.row(align=True)
 
-    def draw_channel(self, layout, tm_props, coll, show_prop, label, enable_prop, axis_prop, min_prop, max_prop,
-                     anims_prop, active):
+    @staticmethod
+    def draw_header_templates(header, coll, kind):
+        """template buttons at the right of a channel foldout header (usable while the channel is off or collapsed:
+        using a template turns the channel on)"""
+        from ..ui.widgets.template_picker import draw_template_buttons
+        row = header.row(align=True)
+        row.alignment = 'RIGHT'
+        row.context_pointer_set("tm_collection", coll)
+        draw_template_buttons(row, kind, text="Template")
+
+    def draw_channel(self, layout, tm_props, coll, show_prop, label, template_kind, enable_prop, axis_prop, min_prop,
+                     max_prop, anims_prop, active):
         """translation / rotation foldout: enable toggle (off = default values in the export), axis, min/max and the
         segments, one row each; active = (index, progress) of the segment the preview plays"""
         anims = getattr(coll, anims_prop)
         count = len(anims)
-        body, _header = foldout_toggle(layout,
+        body, header = foldout_toggle(layout,
                                        tm_props,
                                        show_prop,
                                        enable_prop=enable_prop,
                                        enable_owner=coll,
                                        label=f"{label} Animations ({count}/{MAX_ANIMS})",
                                        indent=UI_FOLDOUT_INDENT)
+        self.draw_header_templates(header, coll, template_kind)
         if not body:
             return
         if not getattr(coll, enable_prop):

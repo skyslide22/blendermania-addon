@@ -1,7 +1,7 @@
 from pydoc import text
 import bpy
 from bpy.types import Panel
-from ..ui.widgets.panels import VIEW_REGISTRY, all_views, get_prefs, is_hidden
+from ..ui.widgets.panels import VIEW_REGISTRY, all_views, visible_views, get_prefs, is_hidden
 
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 
@@ -71,6 +71,7 @@ class TM_PT_Settings(Panel):
         row.operator("view3d.tm_checkfornewaddonrelease",   text="", icon=ICON_UPDATE)
         row.operator("view3d.tm_installaddonversion",       text="", icon="RECOVER_LAST")
         row.operator("view3d.tm_debug_all",                 text="", icon=ICON_DEBUG)
+        row.operator("view3d.tm_create_bug_report",         text="", icon="ERROR")
         
 
         if AddonUpdate.new_addon_available:
@@ -389,7 +390,7 @@ class TM_PT_Settings_Views(Panel):
  
         # build groups from the registry, keep declaration order
         groups = {}
-        for cls in all_views():
+        for cls in visible_views():
             groups.setdefault(cls.view_group, []).append(cls)
  
         for group, classes in groups.items():

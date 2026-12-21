@@ -1,0 +1,22 @@
+{
+  "Options": [
+    [
+      [
+        "Type",
+        "Screen"
+      ],
+      [
+        "Size",
+        "2x1"
+      ],
+      [
+        "Placement",
+        "Show"
+      ],
+      [
+        "Variant",
+        "B"
+      ]
+    ]
+  ]
+}

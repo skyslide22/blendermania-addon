@@ -29,7 +29,7 @@ def apply(ctx) -> None:
             setattr(col, CollectionProp.COLLECTION_TYPE, COLLECTION_GROUP_VARIANT)
         props = getattr(col, CollectionProp.VARIANT)
         props.hidden_in_manual_cycle = bool(variant.get("HiddenInManualCycle", False))
-        set_option_entries(props.tags, variant.get("Tags") or {})
+        set_option_entries(props.tags, variant.get("Tags") or [])
         ctx.variant_collections[name] = col
 
     for name, mesh_cfg in ctx.config.meshes.items():
@@ -38,10 +38,12 @@ def apply(ctx) -> None:
             move_object(obj, owner_collection(ctx, mesh_cfg["Variant"]))
 
 
-def set_option_entries(option, pairs: dict) -> None:
-    """key/value pairs into an AttachmentOptionProperties (Slot/PilotSlot are ints, written as 01, 02, ...)"""
+def set_option_entries(option, pairs) -> None:
+    """key/value pairs into an AttachmentOptionProperties (Slot/PilotSlot are ints, written as 01, 02, ...).
+    pairs: dict, or a list of [key, value] (variant tags, duplicate keys allowed)"""
     option.entries.clear()
-    for key, value in pairs.items():
+    items = pairs.items() if isinstance(pairs, dict) else (tuple(p) if isinstance(p, (list, tuple)) else (p.get("Key", ""), p.get("Value", "")) for p in pairs)
+    for key, value in items:
         entry = option.entries.add()
         entry.key = str(key)
         if key in ATTACHMENT_INT_KEYS:

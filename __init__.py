@@ -65,11 +65,12 @@ from .properties.LinkedMaterialsProperties  import *
 from .properties.MapObjectProperties        import *
 from .properties.PannelsPropertyGroup       import *
 from .properties.PlacementProperties        import *
-from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties
+from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, ItemPatchProperties, AttachmentSlotsProperties
 from .properties.VariantProperties          import VariantProperties
 from .properties.VegetTreeProperties        import PositionProperties, VegetTreeProperties
 from .properties.CollectionProperties       import *
 from .properties.ObjectProperties           import *
+from .properties.PatchFillProperties   import PatchFillProperties
 from .properties.PlacementPatchProperties   import *
 from .properties.LightProperties            import *
 from .properties.ItemConfigProperties       import *
@@ -79,6 +80,8 @@ from .properties.AssetProperties            import register_asset_properties, un
 from .operators.OT_Map_Manipulate          import *
 from .operators.OT_NinjaRipper             import *
 from .operators.OT_Settings                import *
+from .operators.OT_BugReport               import TM_OT_CreateBugReport
+from .operators.OT_LibraryRepair           import TM_OT_RepairLibraryMaterials
 from .operators.OT_Items_Export            import *
 from .operators.OT_Materials               import *
 from .operators.OT_TextureMods             import TEXTURE_MOD_CLASSES
@@ -155,9 +158,14 @@ object_eventlistner_owner = object()
 
 # register order matters for UI panel ordering
 classes = (
+    PatchFillProperties,
     AttachmentOptionEntryProperties,
     AttachmentOptionProperties,
     AttachmentProperties,
+    AttachmentSlotSourceProperties,
+    AttachmentSlotProperties,
+    ItemPatchProperties,
+    AttachmentSlotsProperties,
     VariantProperties,
     PositionProperties,
     VegetTreeProperties,
@@ -204,6 +212,7 @@ classes = (
     TM_OT_Settings_InstallGameAssetsLIbrary,
     TM_OT_Settings_InstallBlendermaniaDotnet,
     TM_OT_Settings_UpdateAddon,
+    TM_OT_AddonRestart,
     TM_OT_Settings_UpdateAddonResetSettings,
     TM_OT_Settings_UpdateAddonCheckForNewRelease,
     TM_OT_Settings_InstallAddonVersion,
@@ -212,6 +221,8 @@ classes = (
     TM_OT_Settings_OpenBlendermaniaFolder,
     TM_OT_Settings_ClearCache,
     TM_OT_Settings_DebugAll,
+    TM_OT_CreateBugReport,
+    TM_OT_RepairLibraryMaterials,
     TM_OT_Settings_OpenConvertReport,
     TM_PT_Settings_Experimentals,
     TM_PT_Settings_Views,
@@ -225,11 +236,13 @@ classes = (
     TM_PT_ItemCollection_Lightmap,
     TM_PT_ItemCollection_Scale,
     TM_PT_ItemCollection_Placement,
+    TM_PT_ItemCollection_AttachmentSlots,
     TM_PT_ItemCollection_LOD,
     TM_PT_ItemCollection_Icon,
     TM_PT_ItemCollection_Advanced,
 
     TM_PT_Items_SpecialCollectionManipulationV2,
+    TM_PT_GroupCollection_AttachmentSlots,
     TM_PT_Items_ObjectManipulationV2,
     TM_OT_Items_ObjectManipulationAddSocketItem,
     TM_OT_Items_ObjectManipulationAddTriggerItem,
@@ -305,10 +318,13 @@ classes = (
     TM_OT_Items_ItemConfig_UpdateBlendPlacementTemplate,
     TM_OT_Items_ItemConfig_RemoveUnusedBlendPlacementTemplates,
     *template_picker_classes,
-    TM_OT_Items_Attachment_LoadPreset,
     TM_OT_Items_Attachments_LoadPreset,
+    TM_OT_Items_Patch_ShowAll,
     TM_OT_Items_Attachment_ParticlePlaceholder,
     TM_OT_Items_Attachment_HidePlaceholder,
+    TM_OT_Items_Attachment_SelectSources,
+    TM_OT_Items_Patch_SwapEdges,
+    TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2
     # TM_PT_Items_ItemPlacement,
@@ -434,20 +450,22 @@ from collections import Counter
 # register classes 
 def _add_nice_view_polls():
     """NICE is a submodule (upstream gbx-py, no local commits): its panels get the Views toggle and
-    tab order from here (the importer panel only exists with deps)"""
+    tab order from here (the importer panel only exists with deps); shown in the Legacy workflow only"""
     from .ui.widgets.panels import add_view_poll, NICE_VIEW_ID
     from .NICE.nice import TM_PT_NICE_installer
     TM_PT_NICE_installer.bl_order = 80
-    add_view_poll(TM_PT_NICE_installer, NICE_VIEW_ID)
+    add_view_poll(TM_PT_NICE_installer, NICE_VIEW_ID, legacy_only=True)
     try:
         from .NICE.blender.importer import TM_PT_NICE
         TM_PT_NICE.bl_order = 80
-        add_view_poll(TM_PT_NICE, NICE_VIEW_ID)
+        add_view_poll(TM_PT_NICE, NICE_VIEW_ID, legacy_only=True)
     except ModuleNotFoundError:
         pass
 
 
 def register():
+    from .utils import Log
+    Log.install(f"Blendermania {AddonUpdate.addon_version_label} | Blender {bpy.app.version_string}")
 
     register_panel_widgets()
 
@@ -501,6 +519,8 @@ def register():
     register_light_properties()
     register_placement_callbacks()
     register_attachment_callbacks()
+    from .utils.AttachmentSlots import register_attachment_slots
+    register_attachment_slots()
     register_animation_preview()
     from .utils import ObjectAnimation, ExternalData
     ObjectAnimation.register()
@@ -614,6 +634,8 @@ def unregister():
 
     unregister_placement_callbacks()
     unregister_attachment_callbacks()
+    from .utils.AttachmentSlots import unregister_attachment_slots
+    unregister_attachment_slots()
     unregister_animation_preview()
     from .utils import ObjectAnimation, ExternalData
     ExternalData.unregister()
@@ -671,6 +693,8 @@ def unregister():
     unregister_header_menus()
     from .panels.PT_Animation import unregister_preview_header
     unregister_preview_header()
+    from .utils import Log
+    Log.uninstall()
 
 @persistent
 def on_save_pre(what, idontknow) -> None:

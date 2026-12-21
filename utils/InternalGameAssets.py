@@ -143,7 +143,20 @@ def get_internal_assets_root() -> Path | None:
 
 
 def get_built_internal_assets() -> Path | None:
-    """folder of the registered internal game asset library, None if not built"""
+    """folder of the internal game asset library, None if not installed: the registered entry, else the install
+    folder on disk (the entry lives only in the user preferences: missing until ensure_registered ran, e.g. in
+    load_post on startup, or when the preferences weren't saved)"""
+    path = _registered_path()
+    if path is not None:
+        return path
+    root = get_internal_assets_root()
+    if root is not None and (root / INTERNAL_ASSETS_BLEND).is_file():
+        return root
+    return None
+
+
+def _registered_path() -> Path | None:
+    """folder of a valid registered library entry only (ensure_registered)"""
     try:
         libs = bpy.context.preferences.filepaths.asset_libraries
     except AttributeError:
@@ -174,7 +187,7 @@ def ensure_registered() -> str | None:
     """startup: the library entry lives only in the user preferences (lost when they weren't saved, with another
     BLENDER_USER_CONFIG, a new Blender version or factory settings) while the installed files stay in Items.
     Re-registers an installed library that has no valid entry; only marks the preferences dirty, never saves them."""
-    if get_built_internal_assets() is not None:
+    if _registered_path() is not None:
         return None
     root = get_internal_assets_root()
     if root is None or not (root / INTERNAL_ASSETS_BLEND).is_file():
@@ -514,7 +527,8 @@ def build(pak_root: Path, out_root: Path, data_json: Path, payload_out: Path) ->
             if target is not None:
                 setattr(ts, TEXTURE_SET_SLOTS[key], target)
         color = ts.color_image or ts.color_texture
-        _set_type_preview(mat, color.tm_asset_properties.image if color else None, "TEXTURESET")
+        from .AssetLibraryFunctions import asset_image
+        _set_type_preview(mat, asset_image(color.tm_asset_properties) if color else None, "TEXTURESET")
         from .AssetLibraryFunctions import sync_preview
         sync_preview(mat)
         stats["texture_sets"] += 1
@@ -568,12 +582,13 @@ def _write_convert_payload(out_root: Path, payload_out: Path) -> int:
     """convert-assets payload for every bitmap asset of the open internal library blend"""
     from ..properties.AssetProperties import bitmap_to_config
     from .Dotnet import ComplexEncoder
+    from .AssetLibraryFunctions import asset_image, resolve_image_file
     payload = []
     for mat in bpy.data.materials:
         props = mat.tm_asset_properties
-        if mat.library is None and props.is_asset and props.asset_type == "BITMAP" and props.image:
+        if mat.library is None and props.is_asset and props.asset_type == "BITMAP" and asset_image(props):
             config = bitmap_to_config(props.bitmap)
-            config["ImageFile"] = str((out_root / props.image.tm_image_asset.rel_path).resolve())
+            config["ImageFile"] = str(resolve_image_file(asset_image(props)).resolve())
             payload.append({"AssetType": 0, "AssetPath": str(out_root / props.relative_path), "BitmapPayload": config})
     payload_out.write_text(json.dumps({"Assets": payload}, cls=ComplexEncoder), encoding="utf-8")
     return len(payload)
@@ -857,7 +872,7 @@ def finish_build(state: _BuildState) -> str:
         return f"Release files written: {Path(state.result).parent} (upload all files to tag {Path(state.result).parent.name})"
     register_internal_assets_library(get_internal_assets_root())
     if state.kind == "install":
-        return (f"Internal game assets {state.result} installed. Ready to use in custom materials. Bitmaps (particle fx, trees) "
+        return (f"Internal game assets {state.result} installed. Ready to use in custom materials. Bitmaps (FX, trees) "
                 f"need their Texture.Gbx: open the library blend and run Export Asset Library once")
     return (f"Internal game assets built: {s.get('custom_materials', 0)} custom materials, "
             f"{s.get('bitmaps', 0)} bitmaps, {s.get('images', 0)} images, "

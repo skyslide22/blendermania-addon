@@ -26,7 +26,7 @@ def _get_moving_fx_issues(objs, fx_objs) -> list[str]:
     for obj in sorted(fx_objs, key=lambda o: o.name):
         group = get_object_moving_group(obj)
         if group is not None:
-            errors.append(f"<{obj.name}>: particle fx in moving groups are not supported (moving group <{group.name}>)")
+            errors.append(f"<{obj.name}>: FX in moving groups are not supported (moving group <{group.name}>)")
 
     # instancing empties in a moving group (item level and nested) whose collection contains fx, nested instances included
     empties = {o.name: o for o in objs if is_collection_instance(o)}
@@ -41,6 +41,6 @@ def _get_moving_fx_issues(objs, fx_objs) -> list[str]:
             continue
         fx = get_instanced_particle_fx([empty])
         if fx:
-            errors.append(f"<{empty.name}>: instances a collection with particle fx ({', '.join(sorted(o.name for o in fx))}) "
-                          f"inside moving group <{group.name}>, particle fx in moving groups are not supported")
+            errors.append(f"<{empty.name}>: instances a collection with FX ({', '.join(sorted(o.name for o in fx))}) "
+                          f"inside moving group <{group.name}>, FX in moving groups are not supported")
     return errors

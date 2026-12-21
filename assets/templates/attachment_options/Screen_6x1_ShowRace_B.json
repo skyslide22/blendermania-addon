@@ -1,0 +1,22 @@
+{
+  "Options": [
+    [
+      [
+        "Type",
+        "Screen"
+      ],
+      [
+        "Size",
+        "6x1"
+      ],
+      [
+        "Placement",
+        "ShowRace"
+      ],
+      [
+        "Variant",
+        "B"
+      ]
+    ]
+  ]
+}

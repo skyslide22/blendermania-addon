@@ -6,7 +6,7 @@ from ..ui.drawers.bitmap import draw_bitmap
 from ..properties.AssetProperties import ASSET_TYPES
 from ..operators.OT_AssetLibrary import TM_OT_CreateMaterialAsset, TM_OT_ExportAssetLibrary, TM_OT_RemoveMaterialAsset, TM_OT_RenameMaterialAsset, TM_OT_ImportImage, TM_OT_CopyAssetErrors, TM_OT_OpenLibraryFolder
 
-from ..utils.AssetLibraryFunctions import active_asset, all_assets, is_reference_record, gbx_rel_path
+from ..utils.AssetLibraryFunctions import active_asset, all_assets, asset_image, is_reference_record, gbx_rel_path
 from ..utils.AssetLibraryImporter import last_errors
 from ..ui.widgets.progress import draw_task_status, get_state, is_running
 from ..ui.widgets.asset_picker import draw_asset_field
@@ -125,10 +125,18 @@ def draw_common(layout, mat):
         layout.label(text="Linked (read-only)", icon="LINKED")
     col = layout.column()
     col.enabled = mat.library is None
+    if props.asset_type == "BITMAP":
+        from ..ui.widgets.asset_picker import draw_asset_field
+        draw_asset_field(col, props, "image_asset", "IMAGE", text="Image Asset", icon="IMAGE_DATA")
     row = col.row(align=True)
     row.enabled = False
-    img = getattr(props, "image", None)
-    if img:
+    img = asset_image(props)
+    if props.asset_type == "BITMAP" and props.image_asset is not None:
+        if img is None:
+            row.label(text=f"'{props.image_asset.name}' has no image", icon="ERROR")
+        else:
+            row.label(text=f"{img.name} (from Image asset)", icon="LINKED")
+    elif img:
         if is_reference_record(img):  # shared original (e.g. internal game assets), not a copy in this library
             row.label(text=f"{img.name} (shared, not copied)", icon="LINKED")
         else:
@@ -288,6 +296,110 @@ class TM_PT_AssetLibrary_LightAnimation(AssetLibrary_TypePanel, Panel):
             sub.label(text=str(e), icon="ERROR")
 
 
+class TM_PT_AssetLibrary_Sound(AssetLibrary_TypePanel, Panel):
+    bl_idname = "TM_PT_AssetLibrary_Sound"
+    bl_label = "Sound"
+    asset_type = "SOUND"
+
+    def draw(self, context):
+        from ..operators.OT_AssetLibrary import TM_OT_ImportAudio, TM_OT_ImportGameSound, TM_OT_PlaySoundAsset
+        from ..utils import SoundAssets
+        mat = active_asset(context)
+        props = mat.tm_asset_properties
+        s = props.sound
+        col = _draw_container_header(self.layout, mat)
+
+        # source
+        box = col.box()
+        src = None
+        try:
+            src = SoundAssets.sound_source_file(mat)
+        except RuntimeError as e:
+            box.label(text=str(e), icon="ERROR")
+        if s.game_sound:
+            from pathlib import Path
+            box.label(text=f"Sound file: {Path(s.game_sound).name}", icon="WORLD")
+            sub = box.column(align=True)
+            sub.enabled = False
+            sub.label(text=str(Path(s.game_sound).parent).replace("\\", "/"))
+            files = SoundAssets.game_sound_audio(s.game_sound, mat)
+            if len(files) > 1:
+                sub.label(text=f"{len(files)} audio files, one per play (Play: the 1st)")
+            elif not files:
+                box.label(text="Its audio files are missing", icon="ERROR")
+            box.label(text="Used as it is (its own volume and distance)", icon="INFO")
+        elif s.audio is not None:
+            rec = s.audio.tm_sound_asset
+            box.label(text=rec.rel_path, icon="SOUND")
+            row = box.row()
+            row.enabled = False
+            fmt = SoundAssets.describe_format(src) if src is not None and src.is_file() else "file missing"
+            length = SoundAssets.audio_length(src) if src is not None and src.is_file() else 0.0
+            row.label(text=f"{fmt}, {length:.2f} s" + (f" (converted from {rec.original_name})" if rec.converted else ""))
+            if src is not None and src.is_file() and not SoundAssets.is_game_ready(src):
+                box.label(text="Not game-ready: import it again to convert", icon="ERROR")
+        else:
+            box.label(text="No audio assigned", icon="ERROR")
+        stereo = SoundAssets.stereo_files(mat)
+        if stereo:
+            warn = box.column(align=True)
+            warn.alert = True
+            warn.label(text=f"{stereo[0].name} is stereo: silent as 3D sound", icon="ERROR")
+            warn.label(text="Import it again (converts to mono) or use Mode 2D")
+        row = box.row(align=True)
+        row.operator(TM_OT_ImportAudio.bl_idname, icon="IMPORT")
+        row.operator(TM_OT_ImportGameSound.bl_idname, icon="WORLD")
+        playing = SoundAssets.is_playing(("asset", mat.name_full))
+        box.operator(TM_OT_PlaySoundAsset.bl_idname, text="Stop" if playing else "Play",
+                     icon="PAUSE" if playing else "PLAY")
+
+        # variations (more audio files -> multi sound)
+        if not s.game_sound:
+            vbox = col.box()
+            head = vbox.row()
+            head.label(text=f"Variations ({len(s.variations)})" if s.variations else "Variations", icon="MOD_NOISE")
+            head.operator("tm.add_sound_variation", text="", icon="ADD")
+            for i, v in enumerate(s.variations):
+                row = vbox.row(align=True)
+                f = SoundAssets.resolve_sound_file(v.audio) if v.audio is not None else None
+                ok = f is not None and f.is_file()
+                row.label(text=v.audio.tm_sound_asset.rel_path if v.audio else "(missing)",
+                          icon="SOUND" if ok else "ERROR")
+                row.operator("tm.remove_sound_variation", text="", icon="X").index = i
+            if s.variations:
+                sub = vbox.column()
+                sub.use_property_split = True
+                sub.use_property_decorate = False
+                sub.prop(s, "pick")
+                sub.prop(s, "avoid_repeats")
+            sub = vbox.column(align=True)
+            sub.use_property_split = True
+            sub.use_property_decorate = False
+            sub.prop(s, "pitch_variance")
+            sub.prop(s, "volume_variance")
+
+        # settings (written into the .Sound.Gbx)
+        if not s.game_sound:
+            sub = col.column()
+            sub.use_property_split = True
+            sub.use_property_decorate = False
+            sub.prop(s, "mode")
+            sub.prop(s, "volume_db", text="Volume (dB)")
+            sub.prop(s, "pitch")
+            sub.prop(s, "looping")
+            fades = sub.column(align=True)
+            fades.prop(s, "fade_in")
+            fades.prop(s, "fade_out")
+            if s.mode != "Direct":
+                sub.prop(s, "ref_distance")
+                row = sub.row(heading="Max Distance")
+                row.prop(s, "use_max_distance", text="")
+                r = row.row()
+                r.active = s.use_max_distance
+                r.prop(s, "max_distance", text="")
+        draw_target(self.layout, mat)
+
+
 class TM_PT_AssetLibraryExport(GBXPanelBase, Panel):
     bl_idname = "TM_PT_AssetLibraryExport"
     bl_label = "Export"
@@ -318,6 +430,7 @@ classes = (
     TM_PT_AssetLibrary_TextureSet,
     TM_PT_AssetLibrary_CustomMaterial,
     TM_PT_AssetLibrary_LightAnimation,
+    TM_PT_AssetLibrary_Sound,
     TM_PT_AssetLibraryExport,
 )
 

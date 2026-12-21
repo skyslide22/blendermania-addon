@@ -9,7 +9,8 @@ from ..properties import PlacementProperties
 
 from ..utils.FunctionsV2 import get_addon_templates_path
 
-from ..utils.ItemsExportV2Models import FILL_ALIGN_MAP, FILL_DIR_MAP, PlacementClass, _decode
+from ..utils.ItemsExportV2Models import PlacementClass, Vec3, _decode
+from ..utils.PatchFill import fill_from_layout
 
 
 _template_cache = None
@@ -38,6 +39,8 @@ def placement_class_dict(placement_parameter: PlacementProperties) -> dict:
         pl["FillDir"] = _FILL_DIR_NAMES.get(pl.get("FillDir"), pl.get("FillDir"))
         pl["FillAlign"] = _FILL_ALIGN_NAMES.get(pl.get("FillAlign"), pl.get("FillAlign"))
     d.pop("GroupCurPatchLayouts", None)
+    x, y, z = placement_parameter.PT_worldDir           # Blender space -> game space, like the built-in templates
+    d["WorldDir"] = _encode(Vec3(x, z, -y))
     return d
 
 def apply_placement_class_dict(placement_parameter: PlacementProperties, data: dict):
@@ -59,7 +62,9 @@ def apply_placement_class_template(placement_properties: PlacementProperties, pl
     placement_properties.CB_alwaysUp = placement_class.AlwaysUp
     placement_properties.CB_alignToInterior = placement_class.AlignToInterior
     placement_properties.CB_alignToWorldDir = placement_class.AlignToWorldDir
-    placement_properties.PT_worldDir = (placement_class.WorldDir.X, placement_class.WorldDir.Y, placement_class.WorldDir.Z)
+    # templates are game space (Y up); PT_worldDir is Blender space (Z up), the converter maps it back (x, z, -y)
+    wd = placement_class.WorldDir
+    placement_properties.PT_worldDir = (wd.X, -wd.Z, wd.Y)
     
     placement_properties.LI_compatibleGroups.clear()
     for group in placement_class.CompatibleGroupsIds:
@@ -69,15 +74,7 @@ def apply_placement_class_template(placement_properties: PlacementProperties, pl
     for i, patch_layout in enumerate(placement_class.PatchLayouts):
         pl = placement_properties.LI_patchLayouts.add()
         pl.name = f"Patch Layout {i+1}"
-        pl.autoItemCount = patch_layout.ItemCount == 0
-        pl.itemCount = patch_layout.ItemCount
-        pl.itemSpacing = patch_layout.ItemSpacing
-        pl.fillAlignment = FILL_ALIGN_MAP[patch_layout.FillAlign]
-        pl.fillDirection = FILL_DIR_MAP[patch_layout.FillDir]
-        pl.fillOffsetU = patch_layout.FillOffsetU
-        pl.fillOffsetV = patch_layout.FillOffsetV
-        pl.normedPos = patch_layout.NormedPos
-        pl.altitude = patch_layout.Altitude
+        fill_from_layout(pl, patch_layout)
 
         pl.validForGroups.clear()
         for group in patch_layout.OnlyOnGroups:

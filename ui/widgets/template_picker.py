@@ -1,11 +1,23 @@
 """
 Shared template picker, save and manage operators for every template kind (utils/TemplateLibrary.py).
 
-Context pointers (set by the drawing code, only present during invoke):
+Each kind registers one KindHandler (register_kind) with what the generic operators need:
+    get_data(context)              -> (data, error)  current values for "save as local template"
+    apply(context, data, action)   -> message         use a template's data (INSERT / ADD)
+    check(context)                 -> error or ""    before the picker opens (optional)
+Placement parameters are special (assigned by name, blend file templates): pick_items / pick_apply.
+
+Context pointers (set by the drawing code with layout.context_pointer_set, only present during invoke; the picker
+keeps them for its execute):
     tm_placement      PlacementProperties  - placement insert / save, placement class insert / save
     tm_placement_ref  PlacementPropertiesRef - placement assignment by name
+    tm_attachment     AttachmentSlotProperties - attachment option templates
+    tm_collection     Collection - moving group templates
 Particle fx use the active particle fx empty, light animations the first selected light (as the light panel).
 """
+from dataclasses import dataclass
+from typing import Callable
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import Operator
@@ -14,7 +26,9 @@ from ...utils import TemplateLibrary as TL
 
 ACTIONS = [("ASSIGN", "Assign", "Use the template by name (placement parameters)"),
            ("INSERT", "Insert", "Copy the template's values"),
-           ("ADD", "Add", "Add the template's emitters to the current effect")]
+           ("ADD", "Add", "Add the template's entries to the current ones")]
+
+CONTEXT_KEYS = ("tm_placement", "tm_placement_ref", "tm_attachment", "tm_collection")
 
 _items_cache: list = []        # Blender keeps no reference to dynamic enum strings
 _target: dict = {}             # context pointers of the running pick (only in the context during invoke)
@@ -24,6 +38,105 @@ def _owner(context, key):
     return getattr(context, key, None) or _target.get(key)
 
 
+def _require(context, key, what):
+    v = _owner(context, key)
+    if v is None:
+        raise RuntimeError(f"no {what} in context")
+    return v
+
+
+def _warn(warnings: list) -> str:
+    for w in warnings:
+        print("tm template:", w)
+    return f"{len(warnings)} warning(s), see console: {warnings[0]}" if warnings else ""
+
+
+# ------------------------------------------------------------------ kind handlers
+@dataclass
+class KindHandler:
+    get_data: Callable                       # context -> (data | None, error)
+    apply: Callable = None                   # (context, data, action) -> message
+    check: Callable = None                   # context -> error ("" = ok)
+    pick_items: Callable = None              # () -> [(id, label, description, icon)], default: built-in + local files
+    pick_apply: Callable = None              # (context, choice id, action) -> message, default: read file + apply
+    after_local_change: Callable = None      # () -> None
+
+
+HANDLERS: dict[str, KindHandler] = {}
+
+
+def register_kind(kind: str, handler: KindHandler, label: str | None = None):
+    HANDLERS[kind] = handler
+    if label:
+        TL.KIND_LABELS[kind] = label
+
+
+def _owner_data(key, what, to_data):
+    """get_data for kinds that read one context pointer"""
+    def get(context):
+        owner = _owner(context, key)
+        if owner is None:
+            return None, f"No {what} in context"
+        return to_data(owner), ""
+    return get
+
+
+# placement parameters (assigned by name; blend file templates)
+def _placement_items():
+    from ...utils.ItemsExportV2Models import list_placement_templates
+    return [(tid, tid, TL.SOURCE_LABELS[source], TL.SOURCE_ICONS[source]) for tid, source, _t in list_placement_templates()]
+
+
+def _placement_pick(context, choice, action):
+    from ...utils.ItemsExportV2Models import load_itemconfig_placement_template
+    if action == "ASSIGN":
+        _require(context, "tm_placement_ref", "placement reference").template_name = choice
+    else:
+        load_itemconfig_placement_template(_require(context, "tm_placement", "placement"), choice)
+    return ""
+
+
+def _placement_reload():
+    from ...operators.OT_Settings import reload_local_placement_templates
+    reload_local_placement_templates()
+
+
+def _placement_dict(p):
+    from ...utils.FunctionsV2 import props_to_dict
+    return props_to_dict(p)
+
+
+def _placement_class_dict(p):
+    from ...utils.Placement import placement_class_dict
+    return placement_class_dict(p)
+
+
+def _placement_class_apply(context, data, action):
+    from ...utils.Placement import apply_placement_class_dict
+    apply_placement_class_dict(_require(context, "tm_placement", "placement"), data)
+    return ""
+
+
+# particle fx
+def _fx_settings(context):
+    from ...FX.props import settings_of
+    return settings_of(context)
+
+
+def _fx_data(context):
+    s = _fx_settings(context)
+    if s is None:
+        return None, "Select an FX empty"
+    from ...FX import bridge
+    return bridge.export_document(s), ""
+
+
+def _fx_apply(context, data, action):
+    from ...FX import templates as fx_templates
+    return _warn(fx_templates.apply(_fx_settings(context), data, add=action == "ADD"))
+
+
+# light animation
 def _light_animation(context):
     """(light, its light animation) of the first selected object, the one the light panel shows"""
     from ...properties.PropertyIdentifiers import LightProp
@@ -32,22 +145,98 @@ def _light_animation(context):
     return light, getattr(light, LightProp.LIGHT_ANIM, None) if light is not None else None
 
 
-def _fx_settings(context):
-    from ...FX.props import settings_of
-    return settings_of(context)
+def _light_data(context):
+    light, anim = _light_animation(context)
+    if anim is None:
+        return None, "Select a light with an animation"
+    from ...utils.LightAnimations import template_from
+    return template_from(anim, light), ""
+
+
+def _light_apply(context, data, action):
+    # only the ramp: period/timer belong to the lights; changes every light using this animation
+    _light, anim = _light_animation(context)
+    if anim is None or anim.library is not None:
+        raise RuntimeError("select a light with an editable (not linked) animation")
+    from ...utils.LightAnimations import apply_template
+    apply_template(anim, data)
+    return ""
+
+
+# attachment options (appended to the slot's options)
+def _options_data(slot):
+    from ...properties.AttachmentProperties import option_template_from
+    return option_template_from(slot)
+
+
+def _options_apply(context, data, action):
+    from ...properties.AttachmentProperties import apply_option_template
+    n = apply_option_template(_require(context, "tm_attachment", "attachment"), data)
+    return "" if n else "The template has no options"
+
+
+# moving group: whole + per channel
+def _moving_apply(context, data, action):
+    from ...utils.MovingTemplates import apply_moving
+    return _warn(apply_moving(_require(context, "tm_collection", "moving group"), data))
+
+
+def _channel_handler(channel):
+    from ...utils import MovingTemplates as MT
+
+    def get(context):
+        coll = _owner(context, "tm_collection")
+        if coll is None:
+            return None, "No moving group in context"
+        return MT.channel_dict(coll, channel), ""
+
+    def apply(context, data, action):
+        return _warn(MT.apply_channel(_require(context, "tm_collection", "moving group"), channel, data))
+    return KindHandler(get_data=get, apply=apply)
+
+
+def _moving_data(coll):
+    from ...utils.MovingTemplates import moving_dict
+    return moving_dict(coll)
+
+
+def _register_builtin_kinds():
+    from ...utils import MovingTemplates as MT
+    register_kind(TL.KIND_PLACEMENT, KindHandler(get_data=_owner_data("tm_placement", "placement", _placement_dict),
+                                                 pick_items=_placement_items, pick_apply=_placement_pick,
+                                                 after_local_change=_placement_reload))
+    register_kind(TL.KIND_PLACEMENT_CLASS, KindHandler(
+        get_data=_owner_data("tm_placement", "placement", _placement_class_dict), apply=_placement_class_apply))
+    register_kind(TL.KIND_PARTICLE_FX, KindHandler(
+        get_data=_fx_data, apply=_fx_apply, check=lambda c: "" if _fx_settings(c) is not None else "Select an FX empty"))
+    register_kind(TL.KIND_LIGHT_ANIMATION, KindHandler(get_data=_light_data, apply=_light_apply))
+    register_kind(TL.KIND_ATTACHMENT_OPTIONS, KindHandler(
+        get_data=_owner_data("tm_attachment", "attachment", _options_data), apply=_options_apply))
+    register_kind(TL.KIND_MOVING, KindHandler(
+        get_data=_owner_data("tm_collection", "moving group", _moving_data), apply=_moving_apply))
+    register_kind(TL.KIND_MOVING_TRANSLATION, _channel_handler(MT.CHANNEL_TRANSLATION))
+    register_kind(TL.KIND_MOVING_ROTATION, _channel_handler(MT.CHANNEL_ROTATION))
+    register_kind(TL.KIND_MOVING_FLIPBOOK, _channel_handler(MT.CHANNEL_FLIPBOOK))
+
+
+_register_builtin_kinds()
+
+
+def _handler(kind: str) -> KindHandler:
+    h = HANDLERS.get(kind)
+    if h is None:
+        raise RuntimeError(f"unknown template kind {kind}")
+    return h
 
 
 # ------------------------------------------------------------------ items per kind
 def template_items(kind: str) -> list:
     """(id, label, description, icon, number) for a picker"""
-    items = []
-    if kind == TL.KIND_PLACEMENT:
-        from ...utils.ItemsExportV2Models import list_placement_templates
-        for tid, source, _t in list_placement_templates():
-            items.append((tid, tid, TL.SOURCE_LABELS[source], TL.SOURCE_ICONS[source]))
+    h = HANDLERS.get(kind)
+    if h is not None and h.pick_items is not None:
+        items = h.pick_items()
     else:
-        for e in TL.file_entries(kind):
-            items.append((e.id, e.label, TL.SOURCE_LABELS[e.source], TL.SOURCE_ICONS[e.source]))
+        items = [(e.id, e.label, TL.SOURCE_LABELS[e.source], TL.SOURCE_ICONS[e.source]) for e in TL.file_entries(kind)]
     return [(i, lbl, desc, icon, n) for n, (i, lbl, desc, icon) in enumerate(items)]
 
 
@@ -59,37 +248,16 @@ def _pick_items(self, context):
 
 def _local_data(kind: str, context):
     """data of the current thing for 'save as local template', or (None, error)"""
-    if kind == TL.KIND_PLACEMENT:
-        placement = _owner(context, "tm_placement")
-        if placement is None:
-            return None, "No placement in context"
-        from ...utils.FunctionsV2 import props_to_dict
-        return props_to_dict(placement), ""
-    if kind == TL.KIND_PLACEMENT_CLASS:
-        placement = _owner(context, "tm_placement")
-        if placement is None:
-            return None, "No placement in context"
-        from ...utils.Placement import placement_class_dict
-        return placement_class_dict(placement), ""
-    if kind == TL.KIND_PARTICLE_FX:
-        s = _fx_settings(context)
-        if s is None:
-            return None, "Select a particle fx empty"
-        from ...FX import bridge
-        return bridge.export_document(s), ""
-    if kind == TL.KIND_LIGHT_ANIMATION:
-        light, anim = _light_animation(context)
-        if anim is None:
-            return None, "Select a light with an animation"
-        from ...utils.LightAnimations import template_from
-        return template_from(anim, light), ""
-    return None, f"Unknown template kind {kind}"
+    h = HANDLERS.get(kind)
+    if h is None:
+        return None, f"Unknown template kind {kind}"
+    return h.get_data(context)
 
 
 def _after_local_change(kind: str):
-    if kind == TL.KIND_PLACEMENT:
-        from ...operators.OT_Settings import reload_local_placement_templates
-        reload_local_placement_templates()
+    h = HANDLERS.get(kind)
+    if h is not None and h.after_local_change is not None:
+        h.after_local_change()
 
 
 def _redraw(context):
@@ -111,12 +279,14 @@ class TM_OT_TemplatePick(Operator):
 
     def invoke(self, context, event):
         _target.clear()
-        for key in ("tm_placement", "tm_placement_ref"):
+        for key in CONTEXT_KEYS:
             v = getattr(context, key, None)
             if v is not None:
                 _target[key] = v
-        if self.kind == TL.KIND_PARTICLE_FX and _fx_settings(context) is None:
-            self.report({"ERROR"}, "Select a particle fx empty")
+        h = HANDLERS.get(self.kind)
+        err = h.check(context) if h is not None and h.check is not None else ""
+        if err:
+            self.report({"ERROR"}, err)
             return {"CANCELLED"}
         context.window_manager.invoke_search_popup(self)
         return {"RUNNING_MODAL"}
@@ -137,39 +307,13 @@ class TM_OT_TemplatePick(Operator):
         return {"FINISHED"}
 
     def _apply(self, context) -> str:
-        if self.kind == TL.KIND_PLACEMENT:
-            from ...utils.ItemsExportV2Models import load_itemconfig_placement_template
-            if self.action == "ASSIGN":
-                ref = _owner(context, "tm_placement_ref")
-                if ref is None:
-                    raise RuntimeError("no placement reference")
-                ref.template_name = self.choice
-            else:
-                load_itemconfig_placement_template(_owner(context, "tm_placement"), self.choice)
-            return ""
+        h = _handler(self.kind)
+        if h.pick_apply is not None:
+            return h.pick_apply(context, self.choice, self.action)
         entry = TL.find_entry(self.kind, self.choice)
         if entry is None:
             raise RuntimeError("template not found")
-        data = TL.read(entry)
-        if self.kind == TL.KIND_PLACEMENT_CLASS:
-            from ...utils.Placement import apply_placement_class_dict
-            apply_placement_class_dict(_owner(context, "tm_placement"), data)
-            return ""
-        if self.kind == TL.KIND_PARTICLE_FX:
-            from ...FX import templates as fx_templates
-            warnings = fx_templates.apply(_fx_settings(context), data, add=self.action == "ADD")
-            for w in warnings:
-                print("tm template:", w)
-            return f"{len(warnings)} warning(s), see console: {warnings[0]}" if warnings else ""
-        if self.kind == TL.KIND_LIGHT_ANIMATION:
-            # only the ramp: period/timer belong to the lights; changes every light using this animation
-            _light, anim = _light_animation(context)
-            if anim is None or anim.library is not None:
-                raise RuntimeError("select a light with an editable (not linked) animation")
-            from ...utils.LightAnimations import apply_template
-            apply_template(anim, data)
-            return ""
-        raise RuntimeError(f"unknown kind {self.kind}")
+        return h.apply(context, TL.read(entry), self.action)
 
 
 class TM_OT_TemplateSaveLocal(Operator):

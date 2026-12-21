@@ -63,7 +63,17 @@ def _get_ST_materialLinkSearchLibrary(self) -> str:
 def _set_ST_materialLinkSearchLibrary(self, value: str) -> None:
     """V2 link search field: only existing links of the selected collection can be chosen"""
     from ..utils.materialLib import get_materiallibrary_material_names
-    if value in get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary)):
+    names = get_materiallibrary_material_names(str(self.LI_materialCollectionLibrary))
+    if value not in names and value:
+        # a Material Library asset dropped from the Asset Browser types its name (TM_RoadTech_asset): its MaterialLib name
+        try:
+            from ..utils.MaterialAssetsLibrary import materiallib_entry_for_asset
+            found = materiallib_entry_for_asset(value)
+        except Exception:
+            found = None
+        if found is not None and found[1] in names:
+            value = found[1]
+    if value in names:
         self.LI_materialLinkLibrary = value
 
 
@@ -113,7 +123,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     # stored flag (kept for saved files): True = Standard workflow, False = Legacy
     CB_blendermaniaV2           : BoolProperty(  name=NAME_EXTENDED, default=True, description=f"On: {NAME_EXTENDED} ({CONVERTER_EXTENDED}). Off: {NAME_CLASSIC} ({CONVERTER_CLASSIC})", update=lambda s, c: disable_animation_preview())
     # the checkbox shown in Settings, inverse view of CB_blendermaniaV2
-    CB_legacyWorkflow           : BoolProperty(  name=NAME_CLASSIC, description=f"On: {NAME_CLASSIC}, the original workflow that exports with the {CONVERTER_CLASSIC} (Nadeo's NadeoImporter.exe), UI unchanged. Off (default): {NAME_EXTENDED}, exports with the {CONVERTER_EXTENDED} (variants, tree models, particle FX, assets, attachments)",
+    CB_legacyWorkflow           : BoolProperty(  name=NAME_CLASSIC, description=f"On: {NAME_CLASSIC}, the original workflow that exports with the {CONVERTER_CLASSIC} (Nadeo's NadeoImporter.exe), UI unchanged. Off (default): {NAME_EXTENDED}, exports with the {CONVERTER_EXTENDED} (variants, tree models, FX, assets, attachments)",
                                                  get=lambda s: not s.CB_blendermaniaV2,
                                                  set=lambda s, v: setattr(s, "CB_blendermaniaV2", not v))
 
@@ -260,7 +270,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     CB_icon_badgePodium     : BoolProperty(name="Podium",      default=True, description="Top row: the item has podium slots")
     CB_icon_badgeSpectator  : BoolProperty(name="Spectators",  default=True, description="Top row: the item spawns spectators")
     CB_icon_badgePlacement  : BoolProperty(name="Placement",   default=True, description="Top row: complex placement (attaches to placement groups or has patch layouts)")
-    CB_icon_badgeParticleFx : BoolProperty(name="Particle FX", default=True, description="Top row: the item has particle effects")
+    CB_icon_badgeParticleFx : BoolProperty(name="FX", default=True, description="Top row: the item has FX")
     CB_icon_badgeLights     : BoolProperty(name="Lights",      default=True, description="Top row: the item has lights (moon = night only)")
     CB_icon_badgeVegetTree  : BoolProperty(name="Veget Tree",  default=True, description="Top row: the item has vegetation trees")
     CB_icon_badgeEmbedded   : BoolProperty(name="Embedded",    default=True, description="Top row: the item uses own textures/assets, which get embedded into the map")
@@ -385,7 +395,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     #materials          
     ST_selectedExistingMaterial : StringProperty(name="Material",                 update=updateMaterialSettings)
     #LI_materials                : EnumProperty(name="Material",                   items=getMaterials, update=updateMaterialSettings)
-    LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions())
+    LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions(), update=onMaterialActionChanged)
     LI_materialKind             : EnumProperty(name="Material Type", default="LINK", items=[
         # display order: Linked (default), Custom, Texture Set; the numbers are the stored values
         ("LINK", "Linked", "Default. A game material from the material library, optionally with color, physics or "

@@ -137,8 +137,12 @@ def _stamp(path: Path, library: str) -> dict:
             return [st.st_size, st.st_mtime_ns]
         except OSError:
             return []
+    converter = get_blendermania_dotnet_path()
+    # the mapping library next to the exe changes on its own in local converter builds
+    mapping = Path(converter).with_name("TM_GenericMapping.dll") if converter else None
     return {"Source": os.path.realpath(str(path)), "File": file_stamp(path), "Library": library,
-            "LibraryFile": file_stamp(library), "Converter": file_stamp(get_blendermania_dotnet_path())}
+            "LibraryFile": file_stamp(library), "Converter": file_stamp(converter),
+            "Mapping": file_stamp(mapping) if mapping else []}
 
 
 def _read_cache(folder: Path, stamp: dict) -> ImportBundle | None:
@@ -151,8 +155,23 @@ def _read_cache(folder: Path, stamp: dict) -> ImportBundle | None:
     glb, cfg = folder / "item.glb", folder / "item.json"
     if saved.get("Stamp") != json.loads(json.dumps(stamp)) or not glb.is_file():
         return None
+    if cfg.is_file() and _missing_extracted_files(cfg):
+        return None                         # sounds written out of the item were deleted: convert again
     return ImportBundle(source=Path(stamp["Source"]), scene=glb, config=cfg if cfg.is_file() else None,
                         warnings=list(saved.get("Warnings") or []))
+
+
+def _missing_extracted_files(cfg: Path) -> bool:
+    """True if a Sound asset file of the config is gone (e.g. a sound the converter wrote out of the item into
+    Folders.gbx_assets_sub("ImportedSounds") was deleted): converting again writes it again"""
+    import json
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            assets = json.load(f).get("Assets") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(a.get("Type") == "Sound" and a.get("Path") and not os.path.isfile(a["Path"])
+               for a in assets if isinstance(a, dict))
 
 
 def _convert(path: Path, glb: Path, cfg: Path, library: str) -> tuple[list[str], str]:

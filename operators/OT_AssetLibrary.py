@@ -180,6 +180,8 @@ class TM_OT_ImportImage(Operator, ImportHelper):
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
 
+        if props.asset_type == "BITMAP" and props.image_asset is not None:
+            props.image_asset = None    # an imported image replaces the Image asset reference
         props.image = img           # update callback re-syncs the preview
         assign_image(mat, img)      # explicit, in case the value did not change
 
@@ -194,6 +196,171 @@ class TM_OT_ImportImage(Operator, ImportHelper):
             self.report({"INFO"}, f"{how if created else 'Reused existing'}: {rel}")
         props.exported_path = str(blend_dir() / rel)
         return {"FINISHED"}
+
+
+def _active_sound_asset(context):
+    mat = active_asset(context)
+    if mat is None or mat.library is not None or mat.tm_asset_properties.asset_type != "SOUND":
+        return None
+    return mat
+
+
+class TM_OT_ImportAudio(Operator, ImportHelper):
+    bl_idname = "tm.import_audio"
+    bl_options = {"UNDO"}
+    bl_label = "Import Audio"
+    bl_description = ("Pick an audio file for the active sound asset. A 16-bit mono 44.1 kHz .wav is stored as it is "
+                      "(edit it later in place), anything else (mp3, ogg, flac, stereo...) is converted to one")
+
+    filter_glob: StringProperty(default="*.wav;*.ogg;*.mp3;*.flac;*.aif;*.aiff;*.m4a", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_audio_file
+        mat = _active_sound_asset(context)
+        props = mat.tm_asset_properties
+        try:
+            snd, created, converted = import_audio_file(self.filepath)
+        except Exception as e:
+            self.report({"ERROR"}, f"Could not import audio: {e}")
+            return {"CANCELLED"}
+        props.sound.audio = snd
+        props.sound.game_sound = ""
+        props.exported_path = ""
+        rel = snd.tm_sound_asset.rel_path
+        if converted:
+            self.report({"INFO"}, f"Converted to a game-ready wav: {rel}")
+        else:
+            self.report({"INFO"}, f"{'Stored' if created else 'Reused existing'}: {rel}")
+        return {"FINISHED"}
+
+
+class TM_OT_AddSoundVariation(Operator, ImportHelper):
+    bl_idname = "tm.add_sound_variation"
+    bl_options = {"UNDO"}
+    bl_label = "Add Variation"
+    bl_description = ("Add more audio files to the active sound asset: the game plays one of them each time "
+                      "(written as multi sound). Stored / converted like Import Audio")
+
+    filter_glob: StringProperty(default="*.wav;*.ogg;*.mp3;*.flac;*.aif;*.aiff;*.m4a", options={"HIDDEN"})
+    files: bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})
+    directory: StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        mat = _active_sound_asset(context)
+        return mat is not None and not mat.tm_asset_properties.sound.game_sound
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_audio_file
+        mat = _active_sound_asset(context)
+        s = mat.tm_asset_properties.sound
+        paths = [str(Path(self.directory) / f.name) for f in self.files if f.name] or [self.filepath]
+        added = 0
+        for path in paths:
+            try:
+                snd, _created, _converted = import_audio_file(path)
+            except Exception as e:
+                self.report({"ERROR"}, f"Could not import {Path(path).name}: {e}")
+                continue
+            if snd == s.audio or any(v.audio == snd for v in s.variations):
+                continue
+            s.variations.add().audio = snd
+            added += 1
+        mat.tm_asset_properties.exported_path = ""
+        self.report({"INFO"}, f"{added} variation(s) added")
+        return {"FINISHED"} if added else {"CANCELLED"}
+
+
+class TM_OT_RemoveSoundVariation(Operator):
+    bl_idname = "tm.remove_sound_variation"
+    bl_options = {"UNDO"}
+    bl_label = "Remove Variation"
+    bl_description = "Remove this audio file from the sound asset (the file stays in the library)"
+
+    index: bpy.props.IntProperty(default=-1, options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        s = _active_sound_asset(context).tm_asset_properties.sound
+        if not 0 <= self.index < len(s.variations):
+            return {"CANCELLED"}
+        s.variations.remove(self.index)
+        return {"FINISHED"}
+
+
+class TM_OT_ImportGameSound(Operator, ImportHelper):
+    bl_idname = "tm.import_game_sound"
+    bl_options = {"UNDO"}
+    bl_label = "Add Game Sound"
+    bl_description = ("Pick a game .Sound.Gbx (e.g. from a pak extract). It is copied into the library with the audio "
+                      "files it references and used as it is (its own volume / distance settings)")
+
+    filter_glob: StringProperty(default="*.Sound.Gbx;*.sound.gbx", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _active_sound_asset(context) is not None
+
+    def execute(self, context):
+        from ..utils.SoundAssets import import_game_sound
+        mat = _active_sound_asset(context)
+        props = mat.tm_asset_properties
+        try:
+            rel, missing = import_game_sound(self.filepath)
+        except Exception as e:
+            self.report({"ERROR"}, f"Could not copy the game sound: {e}")
+            return {"CANCELLED"}
+        props.sound.game_sound = rel
+        props.sound.audio = None
+        props.exported_path = ""
+        if missing:
+            self.report({"WARNING"}, f"Copied {rel}, but these files were not found next to it: {', '.join(missing)}")
+        else:
+            self.report({"INFO"}, f"Copied {rel}")
+        return {"FINISHED"}
+
+
+class TM_OT_PlaySoundAsset(Operator):
+    bl_idname = "tm.play_sound_asset"
+    bl_label = "Play"
+    bl_description = "Play / stop the active sound asset (volume and pitch applied, not positional)"
+
+    @classmethod
+    def poll(cls, context):
+        mat = active_asset(context)
+        return mat is not None and mat.tm_asset_properties.asset_type == "SOUND"
+
+    def execute(self, context):
+        from ..utils import SoundAssets
+        mat = active_asset(context)
+        key = ("asset", mat.name_full)
+        if SoundAssets.is_playing(key):
+            SoundAssets.stop(key)
+            return {"FINISHED"}
+        if not SoundAssets.play_asset(key, mat, intensity=1.0):
+            self.report({"WARNING"}, "Nothing to play (no audio, or Blender can't read it)")
+            return {"CANCELLED"}
+        _redraw_while_playing(key)
+        return {"FINISHED"}
+
+
+def _redraw_while_playing(key) -> None:
+    """keeps the Play / Stop button current: redraws the sidebars until the sound has ended"""
+    def tick():
+        from ..utils import SoundAssets
+        for win in bpy.context.window_manager.windows:
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+        return 0.25 if SoundAssets.is_playing(key) else None
+    bpy.app.timers.register(tick, first_interval=0.25)
 
 
 class TM_OT_ExportAssetLibrary(ProgressTaskMixin, Operator):
@@ -376,9 +543,13 @@ class TM_OT_InstallInternalAssets(_InternalAssetsJob, Operator):
     task_title = "Installing internal game assets"
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_confirm(self, event, title="Install internal game assets?",
-                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces Items/_Blendermania/Assets/InternalGameAssets",
-                                                     confirm_text="Install")
+        mode, latest = internal_assets_install_mode()
+        title, confirm = {"INSTALL": ("Install internal game assets?", "Install"),
+                          "UPDATE": (f"Update internal game assets to {latest}?", "Update"),
+                          "REINSTALL": ("Download internal game assets again?", "Download Again")}[mode]
+        return context.window_manager.invoke_confirm(self, event, title=title,
+                                                     message="Downloads ~2.7 GB (~4.5 GB installed) and replaces the installed internal game assets",
+                                                     confirm_text=confirm)
 
     def start_job(self, context):
         from ..utils.InternalGameAssets import start_release_install
@@ -431,6 +602,55 @@ def get_update_check_result(key):
     return _update_check_results.get(key)
 
 
+_auto_checked = set()      # keys checked in the background this session (once each)
+
+
+def request_update_check(key):
+    """background check of one library, once per session (panel draw: no network on the main thread).
+    Only with Blender's Allow Online Access on; the refresh button still checks again any time."""
+    if key in _auto_checked or key in _update_check_results or not getattr(bpy.app, "online_access", False):
+        return
+    _auto_checked.add(key)
+    from ..utils import InternalGameAssets
+    if key == "default" and InternalGameAssets.is_release_repository_configured():
+        check = InternalGameAssets.check_for_update
+    else:
+        return
+    done = []
+
+    def run():
+        try:
+            result = check()
+        except Exception as e:  # offline, rate limit
+            result = {"error": str(e) or type(e).__name__}
+        _update_check_results.setdefault(key, result)    # a manual check meanwhile wins
+        done.append(True)
+
+    def poll():     # main thread: redraw once the thread is done
+        if not done:
+            return 0.5
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                area.tag_redraw()
+        return None
+
+    import threading
+    threading.Thread(target=run, daemon=True).start()
+    bpy.app.timers.register(poll, first_interval=0.5)
+
+
+def internal_assets_install_mode():
+    """("INSTALL" | "UPDATE" | "REINSTALL", latest version or None) for the install button: not installed -> install,
+    a newer release known -> update, else (up to date, or not checked yet / check failed) -> download again"""
+    from ..utils.InternalGameAssets import get_internal_assets_info
+    if not get_internal_assets_info():
+        return "INSTALL", None
+    result = get_update_check_result("default") or {}
+    if result.get("update"):
+        return "UPDATE", result.get("latest")
+    return "REINSTALL", result.get("latest")
+
+
 class TM_OT_CheckAssetUpdates(Operator):
     bl_idname = "tm.check_asset_updates"
     bl_label = "Check for Updates"
@@ -481,6 +701,53 @@ def draw_update_check(layout, key, prefix=""):
 
 
 from ..ui.widgets.asset_picker import TM_OT_PickAsset, TM_OT_AssignSelectedAsset, TM_OT_ClearAssetField
+
+
+class TM_OT_MaterialLinkFromAsset(Operator):
+    bl_idname = "tm.material_link_from_asset"
+    bl_label = "Use Selected Asset"
+    bl_description = ("Set Environment and Link from the material selected in the Asset Browser "
+                      "(TM2020 Material Library or a Blendermania linked material; click it there first)")
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    def execute(self, context):
+        from ..ui.widgets.asset_picker import _selected_browser_assets
+        from ..utils.MaterialAssetsLibrary import materiallib_entry_for_asset
+        from ..utils.materialLib import (get_materiallibrary_material_names, is_experimental_material,
+                                         sync_link_search_collection, GROUP_SUPPORTED, GROUP_EXPERIMENTAL)
+        from ..utils.Functions import get_global_props, redraw_all_panels
+
+        assets = [a for a in _selected_browser_assets(context) if a.id_type == "MATERIAL"]
+        if not assets:
+            self.report({"WARNING"}, "Select a material in an Asset Browser first")
+            return {"CANCELLED"}
+        asset = assets[0]
+        found = None
+        local = asset.local_id          # a material of this file: its own link settings
+        if local is not None and getattr(local, "isLibraryMaterial", False) and getattr(local, "link", ""):
+            found = (getattr(local, "libraryEnvironment", "") or "Stadium", local.link)
+        if found is None:
+            found = materiallib_entry_for_asset(asset.name)
+        if found is None:
+            self.report({"ERROR"}, f"'{asset.name}' has no game material in the MaterialLib.txt")
+            return {"CANCELLED"}
+        collection, link = found
+
+        tm_props = get_global_props()
+        current = str(tm_props.LI_materialCollectionLibrary)
+        if link not in get_materiallibrary_material_names(current):     # keep the selection if it holds the link
+            target = GROUP_EXPERIMENTAL if is_experimental_material(link) else GROUP_SUPPORTED
+            if link not in get_materiallibrary_material_names(target):
+                target = collection
+            tm_props.LI_materialCollectionLibrary = target              # its update selects the first link
+        tm_props.LI_materialLinkLibrary = link
+        sync_link_search_collection(str(tm_props.LI_materialCollectionLibrary))
+        if len(assets) > 1:
+            self.report({"WARNING"}, f"{len(assets)} materials selected, using '{asset.name}'")
+        else:
+            self.report({"INFO"}, f"Link: {link}")
+        redraw_all_panels()
+        return {"FINISHED"}
 
 
 class TM_OT_UpdateOnlineMaterialLibrary(Operator):
@@ -616,8 +883,10 @@ class TM_OT_AskOnlineMaterialLibrary(Operator):
 
     def execute(self, context):
         if not getattr(bpy.app, "online_access", False):
+            from ..utils.MaterialAssetsLibrary import ask_again_when_online
             bpy.ops.extensions.userpref_allow_online_popup("INVOKE_DEFAULT")
-            self.report({"WARNING"}, "Allow Online Access, then use Asset Library > Add Online Library")
+            # the question comes back once online access is on
+            ask_again_when_online()
             return {"CANCELLED"}
         return bpy.ops.tm.add_online_material_library("EXEC_DEFAULT")
 
@@ -645,6 +914,7 @@ classes = (
     TM_OT_ClearAssetField,
     TM_OT_AddOnlineMaterialLibrary,
     TM_OT_UpdateOnlineMaterialLibrary,
+    TM_OT_MaterialLinkFromAsset,
     TM_OT_AskOnlineMaterialLibrary,
     TM_OT_BigthirstyExtra,
     TM_OT_DownloadOnlineMaterialLib,
@@ -657,6 +927,11 @@ classes = (
     TM_OT_RenameMaterialAsset,
     TM_OT_RemoveMaterialAsset,
     TM_OT_ImportImage,
+    TM_OT_ImportAudio,
+    TM_OT_AddSoundVariation,
+    TM_OT_RemoveSoundVariation,
+    TM_OT_ImportGameSound,
+    TM_OT_PlaySoundAsset,
     TM_OT_ExportAssetLibrary,
     TM_OT_CopyAssetErrors,
     TM_OT_OpenLibraryFolder,

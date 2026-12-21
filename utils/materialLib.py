@@ -76,8 +76,43 @@ def get_materiallibrary_collection_names() -> list:
     return sorted(get_materiallibrary_materials().keys())
 
 
+# Environment choices above the real MaterialLib collections: all materials of every collection, split by whether the
+# game supports them for items. Experimental ones are the "BEGIN EXPERIMENTAL NATIVE MATERIALS" section of the
+# Blendermania MaterialLib, all named Experimental_<collection>_<link>.
+GROUP_SUPPORTED = "TM2020_SUPPORTED"
+GROUP_EXPERIMENTAL = "TM2020_EXPERIMENTAL"
+GROUPS = (GROUP_SUPPORTED, GROUP_EXPERIMENTAL)
+EXPERIMENTAL_PREFIX = "experimental_"
+
+
+def is_experimental_material(material_name: str) -> bool:
+    return material_name.lower().startswith(EXPERIMENTAL_PREFIX)
+
+
+def _group_materials(group: str) -> dict:
+    """material name -> (collection, entry) of a group; a name in several collections keeps Stadium, else the first"""
+    want_experimental = group == GROUP_EXPERIMENTAL
+    result = {}
+    lib = get_materiallibrary_materials()
+    for collection in sorted(lib, key=lambda c: (c != "Stadium", c)):
+        for name, entry in lib[collection].items():
+            if is_experimental_material(name) == want_experimental:
+                result.setdefault(name, (collection, entry))
+    return result
+
+
 def get_materiallibrary_material_names(collection_name: str) -> list:
+    if collection_name in GROUPS:
+        return sorted(_group_materials(collection_name), key=str.lower)
     return sorted(get_materiallibrary_materials().get(collection_name, {}).keys())
+
+
+def resolve_collection(material_name: str, collection_name: str) -> str:
+    """the real MaterialLib collection of a material: a group (Supported / Experimental) -> the collection holding it"""
+    if collection_name not in GROUPS:
+        return collection_name
+    found = _group_materials(collection_name).get(material_name)
+    return found[0] if found else "Stadium"
 
 
 def get_materiallibrary_materials() -> dict:
@@ -91,6 +126,7 @@ def material_supports_color(material_name: str, collection_name: str) -> bool:
     True if the linked game material has the native TargetColor parameter (the converter writes colors as TargetColor).
     DColor0 is NOT the right indicator (it marks vertex color usage), "Custom*" by name is too broad (CustomMod* use color tables).
     """
+    collection_name = resolve_collection(material_name, collection_name)
     material = get_materiallibrary_materials().get(collection_name, {}).get(material_name)
     if material is not None and material.get("LinkFull"):
         return material["LinkFull"].lower() in LINKED_MATERIALS_WITH_TARGET_COLOR_LINKFULL

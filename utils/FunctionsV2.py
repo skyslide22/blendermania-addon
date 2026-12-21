@@ -252,11 +252,11 @@ def is_helper_collection(col: bpy.types.Collection) -> bool:
 # attachments
 
 def is_attachments_collection(col: bpy.types.Collection) -> bool:
-    """the _attachments_ collection itself"""
+    """the _attachments_ storage collection itself"""
     return is_collection_of_type(col, COLLECTION_GROUP_ATTACHMENTS)
 
 def is_inside_attachments_collection(col: bpy.types.Collection) -> bool:
-    """collection below an _attachments_ collection (so a collection which defines one attachment)"""
+    """collection below an _attachments_ storage collection (containers, old attachment collections)"""
     if col is None:
         return False
     scene = bpy.context.scene
@@ -274,35 +274,7 @@ def is_attachment_collection(col: bpy.types.Collection) -> bool:
     return is_collection_of_type(col, COLLECTION_GROUP_ATTACHMENT)
 
 def can_convert_to_attachments_collection(col: bpy.types.Collection) -> bool:
-    if col is None: return False
-    # only meant for collections that hold attachment collections, not objects
-    return len(col.objects) == 0
-
-def get_item_attachment_collections(item: bpy.types.Collection) -> list[bpy.types.Collection]:
-    """all collections defining an attachment of the item, found through containers and moving groups"""
-    result: list[bpy.types.Collection] = []
-    seen: set[str] = set()
-
-    def walk_attachments(col: bpy.types.Collection) -> None:
-        for child in col.children:
-            if child.name in seen or is_collection_ignored(child):
-                continue
-            seen.add(child.name)
-            if is_attachment_collection(child):
-                result.append(child)
-            walk_attachments(child)
-
-    def walk(col: bpy.types.Collection) -> None:
-        for child in col.children:
-            if is_collection_ignored(child):
-                continue
-            if is_attachments_collection(child):
-                walk_attachments(child)
-            elif is_group_collection(child):
-                walk(child)
-
-    walk(item)
-    return result
+    return col is not None   # the storage holds helper objects and containers
 
 def get_active_group_collection() -> bpy.types.Collection:
     col = get_active_collection()
@@ -607,6 +579,10 @@ def is_object_exportable(obj: bpy.types.Object, hidden_ok: bool = False)-> bool:
 
     if getattr(obj, ObjectProp.IGNORE, False):
         return False
+    if obj.particle_systems:
+        from .Attachments import is_slot_particle_source   # late: Attachments imports this module
+        if is_slot_particle_source(obj):
+            return False   # emitter of an attachment slot: a helper
     # ignored group (container/moving group) on the way up to the item root hides its objects
     col   = obj.users_collection[0] if obj.users_collection else None
     scene = bpy.context.scene
@@ -774,8 +750,13 @@ def props_to_dict(group):
     return out
 
 def props_from_dict(group, d):
+    # a group that redeclares `name` lists it twice; .get() returns the read-only builtin one
+    props = {}
+    for p in group.bl_rna.properties:
+        if p.identifier not in props or props[p.identifier].is_readonly:
+            props[p.identifier] = p
     for pid, val in d.items():
-        prop = group.bl_rna.properties.get(pid)
+        prop = props.get(pid)
         if prop is None or prop.is_readonly and prop.type not in {'POINTER', 'COLLECTION'}:
             continue
         try:

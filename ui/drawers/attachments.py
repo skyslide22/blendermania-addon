@@ -5,18 +5,27 @@ from gpu_extras.batch import batch_for_shader
 
 from ...properties.AttachmentProperties import (
     AttachmentOptionProperties,
+    AttachmentSlotProperties,
+    AttachmentSlotsProperties,
+    AttachmentSlotSourceProperties,
+    ItemPatchProperties,
     ATTACHMENT_INT_KEYS,
     ATTACHMENT_KNOWN_KEYS,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
     get_podium_slots,
 )
 from ...properties.PropertyIdentifiers import CollectionProp
 from ...utils.Constants import *
 from ...utils.Attachments import (
-    get_attachment_locators, get_item_attachment_warnings, _empties_source,
+    get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object,
+    get_patches, get_patch_edges, get_patch_warnings,
 )
-from ...utils.FunctionsV2 import get_item_root, is_attachment_collection, is_collection_ignored
+from ...utils.FunctionsV2 import (
+    get_item_root, is_attachments_collection, is_collection_ignored, is_inside_attachments_collection,
+)
 from ...ui.widgets.lists import *
+from .patch_fill import draw_patch_fill
 from ...ui.widgets.foldouts import *
 
 
@@ -26,15 +35,45 @@ def _attachment_entry_added(owner, item, index):
     used = {e.key for e in owner.entries if e != item}
     item.key = next((k for k in ATTACHMENT_KNOWN_KEYS if k not in used), item.key)
 
+def _slot_added(owner, item, index):
+    if not item.name or item.name == "Slot":
+        item.name = f"Attachment {index + 1}"
+
+def _patch_added(owner, item, index):
+    if not item.name or item.name == "Patch":
+        item.name = f"Patch {index + 1}"
+
+def _draw_patch_row(layout, item, index):
+    row = layout.row(align=True)
+    row.prop(item, "name", text="", emboss=False, icon='MOD_CURVE')
+    sub = row.row(align=True)
+    sub.alignment = 'RIGHT'
+    sub.label(text=item.group or "-")
+
+def _draw_slot_row(layout, item, index):
+    row = layout.row(align=True)
+    row.prop(item, "name", text="", emboss=False, icon='EMPTY_AXIS')
+    sub = row.row(align=True)
+    sub.alignment = 'RIGHT'
+    sub.label(text=f"L{item.layout}  {len(item.sources)} src  {len(item.options)} opt")
+
 def register_attachment_callbacks():
     global _draw_handle
     register_list_hooks(AttachmentOptionProperties, "entries", after_add=_attachment_entry_added)
+    register_list_hooks(AttachmentSlotsProperties, "slots", after_add=_slot_added)
+    register_row_drawer(AttachmentSlotProperties, _draw_slot_row)
+    register_list_hooks(AttachmentSlotsProperties, "patches", after_add=_patch_added)
+    register_row_drawer(ItemPatchProperties, _draw_patch_row)
     if _draw_handle is None:
         _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_attachment_placeholders, (), 'WINDOW', 'POST_VIEW')
 
 def unregister_attachment_callbacks():
     global _draw_handle
     unregister_list_hooks(AttachmentOptionProperties, "entries")
+    unregister_list_hooks(AttachmentSlotsProperties, "slots")
+    unregister_row_drawer(AttachmentSlotProperties)
+    unregister_list_hooks(AttachmentSlotsProperties, "patches")
+    unregister_row_drawer(ItemPatchProperties)
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, 'WINDOW')
         _draw_handle = None
@@ -144,33 +183,122 @@ def _get_placeholder_batch(mesh):
         _batch_cache[key] = batch
     return batch
 
-_attachment_cols = [None, 0.0, ()]
+_slot_cols = [None, 0.0, ()]
 
 
-def _attachment_collections(scene) -> tuple:
-    """attachment collections of the scene, found again every half second: the draw runs on every viewport redraw
-    (each preview frame) and children_recursive + type checks over all collections are slow in big maps"""
+def _slot_owner_collections(scene) -> tuple:
+    """collections of the scene that have attachment slots, found again every half second: the draw runs on every
+    viewport redraw (each preview frame) and children_recursive over all collections is slow in big maps"""
     import time
     now = time.monotonic()
-    if _attachment_cols[0] != scene.as_pointer() or now - _attachment_cols[1] > 0.5:
-        found = tuple(c for c in scene.collection.children_recursive if is_attachment_collection(c))
-        _attachment_cols[:] = [scene.as_pointer(), now, found]
-    return _attachment_cols[2]
+    if _slot_cols[0] != scene.as_pointer() or now - _slot_cols[1] > 0.5:
+        found = tuple(c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c))
+        _slot_cols[:] = [scene.as_pointer(), now, found]
+    return _slot_cols[2]
+
+
+_curve_slots: list = []
+_preview_patches: list = []
+_PATCH_COLOR_A = (1.0, 0.55, 0.1, 1.0)    # edge A orange
+_PATCH_COLOR_B = (0.2, 0.8, 1.0, 1.0)     # edge B cyan
+_PATCH_COLOR_RUNG = (0.9, 0.9, 0.9, 0.5)
+
+
+def _draw_patches():
+    """outline of the placement patches: edge A orange, edge B cyan, a rung every few points, an arrow along V"""
+    pos, col = [], []
+    for patch in _preview_patches:
+        try:
+            edges = get_patch_edges(patch)
+        except ReferenceError:
+            continue
+        if edges is None:
+            continue
+        a, b = edges
+        for pts, c in ((a, _PATCH_COLOR_A), (b, _PATCH_COLOR_B)):
+            for p, q in zip(pts, pts[1:]):
+                pos += [p[:], q[:]]
+                col += [c, c]
+        step = max(1, len(a) // 16)
+        for i in list(range(0, len(a), step)) + [len(a) - 1]:
+            pos += [a[i][:], b[i][:]]
+            col += [_PATCH_COLOR_RUNG] * 2
+        # arrow at the start, in the middle between the edges, pointing along V
+        if len(a) >= 2:
+            mid0 = (a[0] + b[0]) / 2
+            mid1 = (a[1] + b[1]) / 2
+            d = mid1 - mid0
+            if d.length > 1e-6:
+                d.normalize()
+                tip = mid0 + d * 1.5
+                pos += [mid0[:], tip[:]]
+                col += [_PATCH_COLOR_RUNG] * 2
+    _preview_patches.clear()
+    if not pos:
+        return
+    shader = gpu.shader.from_builtin('SMOOTH_COLOR')
+    batch = batch_for_shader(shader, 'LINES', {"pos": pos, "color": col})
+    gpu.state.line_width_set(2.0)
+    gpu.state.blend_set('ALPHA')
+    gpu.state.depth_test_set('LESS_EQUAL')
+    batch.draw(shader)
+    gpu.state.depth_test_set('NONE')
+    gpu.state.blend_set('NONE')
+    gpu.state.line_width_set(1.0)
+_AXIS_LEN = 0.75
+_AXIS_COLORS = ((1.0, 0.25, 0.25, 1.0), (0.3, 1.0, 0.3, 1.0), (0.35, 0.55, 1.0, 1.0))
+
+
+def _draw_curve_points():
+    """small axes (X red / Y green / Z blue) at the generated points of curve sources: they have no object of their own"""
+    pos, col = [], []
+    for slot in _curve_slots:
+        try:
+            sources = [s for s in slot.sources if s.kind == SOURCE_CURVE]
+        except ReferenceError:
+            continue
+        for source in sources:
+            for m in get_source_matrices(source):
+                o = m.to_translation()
+                for axis in range(3):
+                    tip = o + m.col[axis].xyz.normalized() * _AXIS_LEN
+                    pos += [o[:], tip[:]]
+                    col += [_AXIS_COLORS[axis]] * 2
+    _curve_slots.clear()
+    if not pos:
+        return
+    shader = gpu.shader.from_builtin('SMOOTH_COLOR')
+    batch = batch_for_shader(shader, 'LINES', {"pos": pos, "color": col})
+    gpu.state.line_width_set(2.0)
+    gpu.state.depth_test_set('LESS_EQUAL')
+    batch.draw(shader)
+    gpu.state.depth_test_set('NONE')
+    gpu.state.line_width_set(1.0)
 
 
 def _draw_attachment_placeholders():
-    # placeholder kind -> world matrices of the attachment points of all attachments showing it
+    # placeholder kind -> world matrices of the points of all slots showing it
     by_kind: dict[str, list] = {}
-    for c in _attachment_collections(bpy.context.scene):
+    depsgraph = None
+    for c in _slot_owner_collections(bpy.context.scene):
         try:
             c.name
         except ReferenceError:          # removed since the list was made
             continue
-        if not is_attachment_collection(c) or c.hide_viewport or is_collection_ignored(c) or c.get("tm_placeholder_hidden"):
+        if c.hide_viewport or is_collection_ignored(c):
             continue
-        kind = get_attachment_placeholder_kind(getattr(c, CollectionProp.ATTACHMENT, None))
-        if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholder"
-            by_kind.setdefault(kind, []).extend(get_attachment_locators(c))
+        _preview_patches.extend(p for p in get_patches(c) or () if p.show_preview)
+        for slot in get_slots(c) or ():
+            if not slot.show_placeholder:
+                continue
+            if any(s.kind == SOURCE_CURVE for s in slot.sources):
+                _curve_slots.append(slot)
+            kind = get_attachment_placeholder_kind(slot)
+            if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholders"
+                depsgraph = depsgraph or bpy.context.evaluated_depsgraph_get()
+                by_kind.setdefault(kind, []).extend(get_slot_matrices_cached(slot))
+    _draw_curve_points()
+    _draw_patches()
     if not by_kind:
         return
 
@@ -212,18 +340,6 @@ def draw_attachment_option(layout, item, index):
               show_move=True,
               inline_buttons=True)
 
-def draw_attachments_collection(layout, collection):
-    """settings of the _attachments_ collection itself"""
-    col = layout.column(align=True)
-    col.label(text="Collections inside define one attachment each.", icon='INFO')
-    col.label(text="Nothing inside is exported as fbx.")
-    preset_row = layout.row(align=True)
-    preset_row.context_pointer_set("tm_attachments_collection", collection)
-    preset_row.operator("view3d.tm_load_attachments_preset", text="Insert from Preset...", icon=ICON_IMPORT)
-    item = get_item_root(collection, bpy.context.scene)
-    if item is not None:
-        _draw_warnings(layout, get_item_attachment_warnings(item))
-
 def _draw_warnings(layout, warnings):
     if not warnings:
         return
@@ -232,41 +348,189 @@ def _draw_warnings(layout, warnings):
     for warning in warnings:
         warn_box.label(text=warning, icon='ERROR')
 
-def draw_attachment_collection(layout, collection):
-    """settings of a collection which defines one attachment"""
-    attachment = getattr(collection, CollectionProp.ATTACHMENT)
 
+def draw_attachments_collection(layout, collection):
+    """settings of the _attachments_ storage collection (and of collections inside it)"""
+    col = layout.column(align=True)
+    col.label(text="Storage for attachment helpers (empties, emitters, curves).", icon='INFO')
+    col.label(text="Nothing inside is exported, containers are allowed.")
+    owner = get_slot_owner(collection)
+    if owner is not None:
+        col.label(text=f"Attachments are set up on '{owner.name}' (Attachments panel).")
+
+
+def _create_button(layout, source, target="TARGET"):
+    sub = layout.row(align=True)
+    sub.context_pointer_set("tm_slot_source", source)
+    sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
+
+
+def _pointer_row(layout, source, prop, text="", target="TARGET"):
     row = layout.row(align=True)
-    row.prop(attachment, "layout", text="Layout")
-    preset_row = layout.row(align=True)
-    preset_row.context_pointer_set("tm_attachment", attachment)
-    preset_row.operator("view3d.tm_load_attachment_preset", text="Insert from Preset...", icon=ICON_IMPORT)
+    row.prop(source, prop, text=text)
+    if getattr(source, prop) is None:
+        _create_button(row, source, target)
+    return row
 
-    # locators: empties, generated particle points, ...
-    locator_count = len(get_attachment_locators(collection))
+
+def _draw_world_dir(layout, source):
     row = layout.row(align=True)
-    row.label(text=f"Attachment points: {locator_count}", icon='EMPTY_AXIS')
-    if locator_count == 0:
-        layout.label(text="Add empties or objects with particle systems (position/rotation)", icon='INFO')
-    ph_row = layout.row(align=True)
-    ph_row.context_pointer_set("tm_attachment_collection", collection)
-    ph_row.operator("view3d.tm_attachment_particle_placeholder", text="Show Placeholder", icon=ICON_OBJECT)
-    ph_row.operator("view3d.tm_attachment_hide_placeholder", text="Hide Placeholder", icon='HIDE_ON')
+    row.label(text="Facing")
+    row.prop(source, "world_dir", text="")
 
-    option_count = len(attachment.options)
-    warnings = []
-    if get_podium_slots(attachment) is not None:
-        item = get_item_root(collection, bpy.context.scene)
-        if item is not None:
-            warnings = get_item_attachment_warnings(item)
-    _draw_warnings(layout, warnings)
-    box = layout.box()
-    box.label(text=f"Options ({option_count})", icon='PRESET')
-    item_list(box,
-              attachment,
-              "options",
-              draw_item=draw_attachment_option,
-              add=WIDGET_ADD_BUTTON_BOTTOM,
-              add_text="Add Option",
-              show_move=True, show_clipboard=True,
-              copy_on_add=WIDGET_NEW_ENTRY_MODE_LAST)
+
+def draw_slot_source(layout, source, index):
+    # one box per source (the only box level) with a gap below: where a source ends is visible at a glance
+    col = layout.box().column()
+    layout.separator(factor=1.5)
+    row = col.row(align=True)
+    kind = row.row(align=True)
+    kind.ui_units_x = 6
+    kind.prop(source, "kind", text="")
+    target = {SOURCE_COLLECTION: "collection", SOURCE_EMPTY: "empty", SOURCE_PARTICLES: "object",
+              SOURCE_CURVE: "curve"}[source.kind]
+    row.prop(source, target, text="")
+    if getattr(source, target) is None:
+        _create_button(row, source)
+
+    if source.kind == SOURCE_PARTICLES:
+        sub = col.row(align=True)
+        sub.prop(source, "particle_system", text="", icon='PARTICLES')
+        sub.prop(source, "ignore_rotation", text="", icon='ORIENTATION_GLOBAL', toggle=True)
+        obj = source.object
+        if obj is not None and obj.type == 'MESH' and not any(is_inside_attachments_collection(c) or is_attachments_collection(c)
+                                                             for c in obj.users_collection):
+            col.label(text="Emitter outside the _attachments_ collection (not exported)", icon='INFO')
+
+    if source.kind == SOURCE_CURVE:
+        _pointer_row(col, source, "reference", text="Reference", target="REFERENCE")
+        sub = col.row(align=True)
+        sub.prop(source, "orientation", text="")
+        sub.prop(source, "yaw_offset", text="Yaw")
+        if source.orientation == ORIENT_WORLD_DIR:
+            _draw_world_dir(col, source)
+        col.separator(type='LINE')
+        col.label(text="Fill", icon='CURVE_PATH')
+        draw_patch_fill(col, source.fill)
+    else:
+        sub = col.row(align=True)
+        sub.prop(source, "point_orientation", text="")
+        # a single empty keeping its own rotation is rotated on the empty itself; yaw is for many points at once
+        if not (source.kind == SOURCE_EMPTY and source.point_orientation == ORIENT_OWN) or source.yaw_offset:
+            sub.prop(source, "yaw_offset", text="Yaw")
+        if source.point_orientation == ORIENT_TOWARD_REFERENCE:
+            _pointer_row(col, source, "reference", text="Reference", target="REFERENCE")
+        elif source.point_orientation == ORIENT_WORLD_DIR:
+            _draw_world_dir(col, source)
+
+
+def _draw_slot_detail(layout, slot, index):
+    box = layout.column()     # no box: the sources / options inside have theirs
+    row = box.row(align=True)
+    row.prop(slot, "name", text="")
+    row.prop(slot, "layout", text="Layout")
+    row.prop(slot, "show_placeholder", text="", icon='HIDE_OFF' if slot.show_placeholder else 'HIDE_ON')
+    row.context_pointer_set("tm_slot", slot)
+    row.operator("view3d.tm_attachment_select_sources", text="", icon='RESTRICT_SELECT_OFF')
+
+    points = len(get_slot_matrices_cached(slot))
+    box.label(text=f"Points: {points}", icon='EMPTY_AXIS')
+    _draw_warnings(box, get_slot_warnings(slot))
+
+    header, body = box.panel("TM_PT_attachment_slot_sources", default_closed=False)
+    header.label(text=f"Sources ({len(slot.sources)})", icon='OUTLINER_COLLECTION')
+    if body is not None:
+        item_list(body,
+                  slot,
+                  "sources",
+                  draw_item=draw_slot_source,
+                  add=WIDGET_ADD_BUTTON_BOTTOM,
+                  add_text="Add Source",
+                  show_move=True, show_clipboard=True,inline_buttons=False)
+
+    box.separator(type='LINE')
+
+    header, body = box.panel("TM_PT_attachment_slot_options", default_closed=False)
+    header.label(text=f"Options ({len(slot.options)})", icon='PRESET')
+    head = header.row(align=True)
+    head.context_pointer_set("tm_attachment", slot)
+    from ..widgets.template_picker import draw_template_buttons
+    from ...utils import TemplateLibrary as TL
+    draw_template_buttons(head, TL.KIND_ATTACHMENT_OPTIONS, text="Template")
+    if body is not None:
+        item_list(body,
+                  slot,
+                  "options",
+                  draw_item=draw_attachment_option,
+                  add=WIDGET_ADD_BUTTON_BOTTOM,
+                  add_text="Add Option",
+                  show_move=True, show_clipboard=True,
+                  copy_on_add=WIDGET_NEW_ENTRY_MODE_LAST)
+
+
+def draw_attachment_slots(layout, owner):
+    """variant and patch attachments of an item / variant collection: two sections on the same level"""
+    props = getattr(owner, CollectionProp.ATTACHMENT_SLOTS)
+    item = get_item_root(owner, bpy.context.scene)
+    if item is not None:
+        _draw_warnings(layout, get_item_attachment_warnings(item))
+
+    header, body = layout.panel("TM_PT_attachments_variant", default_closed=False)
+    header.label(text=f"Variant Attachments ({len(props.slots)})", icon='EMPTY_AXIS')
+    if body is not None:
+        row = body.row(align=True)
+        row.context_pointer_set("tm_slot_owner", owner)
+        row.operator("view3d.tm_load_attachments_preset", text="Insert from Preset...", icon=ICON_IMPORT)
+        row.operator("view3d.tm_attachment_particle_placeholder", text="", icon='HIDE_OFF')
+        row.operator("view3d.tm_attachment_hide_placeholder", text="", icon='HIDE_ON')
+        list_inspector(body, props, "slots", "slots_index",
+                       draw_detail=_draw_slot_detail, rows=3,
+                       show_move=True, show_clipboard=True,
+                       copy_on_add=WIDGET_NEW_ENTRY_MODE_SELECTED)   # + duplicates the selected slot
+        if not props.slots:
+            body.label(text="Points + options a variant must fit", icon='INFO')
+
+    header, body = layout.panel("TM_PT_attachments_patch", default_closed=not props.patches)
+    header.label(text=f"Patch Attachments ({len(props.patches)})", icon='MOD_CURVE')
+    if body is not None:
+        row = body.row(align=True)
+        row.context_pointer_set("tm_slot_owner", owner)
+        row.label(text="Outlines")
+        row.operator("view3d.tm_patch_show_all", text="", icon='HIDE_OFF').show = True
+        row.operator("view3d.tm_patch_show_all", text="", icon='HIDE_ON').show = False
+        list_inspector(body, props, "patches", "patches_index",
+                       draw_detail=_draw_patch_detail, rows=2,
+                       show_move=True, show_clipboard=True,
+                       copy_on_add=WIDGET_NEW_ENTRY_MODE_SELECTED)
+        if not props.patches:
+            body.label(text="Strips between 2 curves, PlacementClass items snap onto them", icon='INFO')
+
+
+def _draw_patch_detail(layout, patch, index):
+    box = layout.column()
+    row = box.row(align=True)
+    row.prop(patch, "name", text="")
+    row.prop(patch, "show_preview", text="", icon='HIDE_OFF' if patch.show_preview else 'HIDE_ON')
+    row.context_pointer_set("tm_patch", patch)
+    row.operator("view3d.tm_attachment_select_sources", text="", icon='RESTRICT_SELECT_OFF')
+    box.prop(patch, "group")
+    col = box.column(align=True)
+    for prop, target in (("edge_a", "EDGE_A"), ("edge_b", "EDGE_B")):
+        r = col.row(align=True)
+        r.prop(patch, prop, icon='MOD_CURVE')
+        if getattr(patch, prop) is None:
+            sub = r.row(align=True)
+            sub.context_pointer_set("tm_patch", patch)
+            sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
+    row = col.row(align=True)
+    row.context_pointer_set("tm_patch", patch)
+    row.prop(patch, "reverse", toggle=True, icon='ARROW_LEFTRIGHT')
+    row.operator("view3d.tm_patch_swap_edges", icon='UV_SYNC_SELECT')
+    edges = get_patch_edges(patch)
+    if edges is not None:
+        length = sum((q - p).length for p, q in zip(edges[0], edges[0][1:]))
+        box.label(text=f"{len(edges[0])} points per edge, edge A {length:.2f} m", icon='INFO')
+    _draw_warnings(box, get_patch_warnings(patch))
+    adv = box.column(align=True)
+    adv.prop(patch, "point_spacing")
+    adv.prop(patch, "frame_yaw")

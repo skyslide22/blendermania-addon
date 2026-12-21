@@ -20,6 +20,10 @@ public class ConvertGbxToGltfPayload
 
     /// <summary>Required. Where the ItemConfig (.json) is written.</summary>
     public string ConfigOutputPath { get; set; } = "";
+
+    /// <summary>Optional. Folder (inside Items) where sounds embedded in the item's particle fx are written as their
+    /// own .Sound.Gbx (&lt;folder&gt;/&lt;item name&gt;/), so the config can reference them as Sound assets.</summary>
+    public string? ExtractDirectory { get; set; }
 }
 
 /// <summary>
@@ -80,7 +84,7 @@ public class ConvertGbxToGltf : ICommand
         using (var materialLibraryStream = File.OpenRead(input.MaterialLibraryPath))
             materialLibrary = DMaterialLibraryParser.Parse(materialLibraryStream);
 
-        var result = new GbxFbxConverter(materialLibrary).Convert(item, input.GbxPath);
+        var result = new GbxFbxConverter(materialLibrary) { ExtractDirectory = input.ExtractDirectory }.Convert(item, input.GbxPath);
         if (result.IsFailure)
         {
             string detail = result.Data switch

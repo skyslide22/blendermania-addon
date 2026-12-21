@@ -728,6 +728,18 @@ def updateMaterialSettings(self, context):
         except TypeError:
             pass
 
+    # physic / gameplay of the selected material (else the Create inputs stay in the fields)
+    for prop, value in (
+        ("CB_materialUsePhysicsId", matToUpdate.usePhysicsId),
+        ("CB_materialUseGameplayId", matToUpdate.useGameplayId),
+        ("LI_materialGameplayId", matToUpdate.gameplayId),
+        ("CB_materialUseCustomColor", matToUpdate.useColor),
+    ):
+        try:
+            setattr(tm_props, prop, value)
+        except (TypeError, ValueError):
+            pass
+
     # V2 (materiallib) material panel values, only touches the V2 properties
     if getattr(matToUpdate, "isLibraryMaterial", False):
         for prop, value in (
@@ -755,6 +767,58 @@ def updateMaterialSettings(self, context):
     
     setCurrentMatBackupColor()
     redraw_panels(self,context)
+
+
+# Create and Update share the material fields: the Create inputs are kept while Update shows a material.
+# Restore order matters: the environment refills the link list, a new link rewrites the name (both in Create)
+_CREATE_INPUT_PROPS = (
+    "LI_materialKind", "LI_materialCollectionLibrary", "LI_materialLinkLibrary",
+    "LI_materialCollection", "LI_materialModel", "ST_selectedLinkedMat", "ST_materialBaseTexture",
+    "LI_materialChooseSource", "CB_materialUseAssetLibraryShader",
+    "CB_materialUsePhysicsId", "LI_materialPhysicsId", "CB_materialUseGameplayId", "LI_materialGameplayId",
+    "CB_materialUseCustomColor", "NU_materialCustomColor",
+    "ST_materialAddName",
+)
+_create_inputs: dict = {}                   # in memory only: not saved, gone after a restart
+
+
+def _stash_create_inputs(props) -> None:
+    values = {}
+    for name in _CREATE_INPUT_PROPS:
+        try:
+            value = getattr(props, name)
+        except AttributeError:
+            continue
+        values[name] = tuple(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
+    _create_inputs.clear()
+    _create_inputs.update(values)
+
+
+def _restore_create_inputs(props) -> None:
+    values = _create_inputs
+    for name in _CREATE_INPUT_PROPS:
+        if name in values:
+            try:
+                setattr(props, name, values[name])
+            except (TypeError, ValueError, AttributeError):
+                pass        # enum item gone (other environment / library): keep the current value
+
+
+def onMaterialActionChanged(self, context):
+    """Update: the fields show the selected material (the active object's material if none is selected);
+    back to Create: the Create inputs typed before come back"""
+    if self.LI_materialAction != "UPDATE":
+        _restore_create_inputs(self)
+        redraw_panels(self, context)
+        return
+    _stash_create_inputs(self)
+    if bpy.data.materials.get(self.ST_selectedExistingMaterial) is None:
+        ob = getattr(context, "object", None)
+        mat = getattr(ob, "active_material", None) if ob is not None else None
+        if mat is not None:
+            self.ST_selectedExistingMaterial = mat.name     # its update callback fills the fields
+            return
+    updateMaterialSettings(self, context)
 
 
 def setCurrentMatBackupColor() -> None:
@@ -1049,18 +1113,25 @@ _material_links_library       = ERROR_ENUM_PROPS
 
 def getMaterialCollectionTypesLibrary(self=None, context=None)->list:
     global _material_collections_library
-    from ..utils.materialLib import get_materiallibrary_collection_names
+    from ..utils.materialLib import get_materiallibrary_collection_names, GROUP_SUPPORTED, GROUP_EXPERIMENTAL
 
     names = get_materiallibrary_collection_names()
     if not names:
         return ERROR_ENUM_PROPS
 
+    # the two groups first (Supported = index 0 = default), a separator line, then the MaterialLib collections
     enum_items = EnumProps()
+    enum_items.add(id=GROUP_SUPPORTED, name="TM2020 Supported",
+                   desc="All materials the game supports for items, from every environment", icon="CHECKMARK")
+    enum_items.add(id=GROUP_EXPERIMENTAL, name="Experimental",
+                   desc="Native game materials that are not officially supported for items (Experimental_*). "
+                        "They may look or behave wrong in game", icon="EXPERIMENTAL")
     for name in names:
         try:    icon = get_addon_icon(f"ENVI_{name.upper()}")
         except  Exception: icon = "NONE"
         enum_items.add(id=name, name=name, desc=name, icon=icon)
-    _material_collections_library = enum_items.to_list()
+    items = enum_items.to_list()
+    _material_collections_library = items[:2] + [None] + items[2:]
     return _material_collections_library
 
 

@@ -118,15 +118,30 @@ def draw_preview(l, ctx):
     s = ctx.scene
     fx = getattr(s, "tm_fx_preview", None)
 
-    row = l.row(align=True)
-    row.prop(s, "tm_preview_enabled", text="Moving", toggle=True, icon='ANIM')
-    if fx is not None:
-        row.prop(fx, "show", text="Particles", toggle=True, icon='PARTICLES')
-        row.prop(fx, "show_trees", text="Leaves", toggle=True, icon='OUTLINER_OB_FORCE_FIELD')
+    # toggles in two rows: one column per kind (FX with its sound below it)
+    grid = l.row(align=False)
+    c = grid.column(align=True)
+    c.prop(s, "tm_preview_enabled", text="Moving", toggle=True, icon='ANIM')
     if hasattr(s, "tm_preview_uv_anims"):
-        row.prop(s, "tm_preview_uv_anims", text="UV", toggle=True, icon='UV')
+        c.prop(s, "tm_preview_uv_anims", text="UV", toggle=True, icon='UV')
+    if fx is not None:
+        c = grid.column(align=True)
+        c.prop(fx, "show", text="FX", toggle=True, icon='PARTICLES')
+        r = c.row(align=True)
+        r.active = fx.show
+        r.prop(fx, "sound", text="Sound", toggle=True, icon='SPEAKER')
+    c = grid.column(align=True)
+    if fx is not None:
+        c.prop(fx, "show_trees", text="Leaves", toggle=True, icon='OUTLINER_OB_FORCE_FIELD')
     if hasattr(s, "tm_preview_light_anims"):
-        row.prop(s, "tm_preview_light_anims", text="Lights", toggle=True, icon='LIGHT')
+        c.prop(s, "tm_preview_light_anims", text="Lights", toggle=True, icon='LIGHT')
+    if fx is not None and fx.show:
+        header, body = l.panel("tm_preview_fx_options", default_closed=True)
+        header.label(text="FX Options", icon='PARTICLES')
+        if body is not None:
+            body.use_property_split = True
+            body.use_property_decorate = False
+            body.prop(fx, "game_phase")
     if getattr(s, "tm_preview_light_anims", False) and not _viewport_shows_lights(ctx):
         l.label(text="Lights show in Rendered view, or Material Preview with Scene Lights", icon='INFO')
 
@@ -178,12 +193,12 @@ class TM_PT_Animation_Preview(ViewPanelMixin, Panel):
     def draw_header_preset(self, ctx):
         from .LibraryInstallUI import draw_info_button
         draw_info_button(self.layout, "Preview", (
-            "One clock for all previews: moving parts, particle effects and tree leaves",
+            "One clock for all previews: moving parts, FX and tree leaves",
             "",
             "Moving Parts: moves the objects of moving groups while active,",
             "-> they are restored when switched off and before every export",
-            "Particles / Tree Leaves: viewport overlays only, nothing is added to the scene",
-            "-> their settings are in the particle fx / tree model panels",
+            "FX / Tree Leaves: viewport overlays only, nothing is added to the scene",
+            "-> their settings are in the FX / tree model panels",
             "",
             f"Quick access: viewport header (play, time, ▾ for all settings), {PLAY_SHORTCUT}",
             "-> the header controls can be hidden in Settings > Views",

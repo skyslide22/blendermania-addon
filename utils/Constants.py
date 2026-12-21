@@ -401,7 +401,7 @@ SPECIAL_NAME_INFIXES = (
     SPECIAL_NAME_INFIX_MAGNET           := "_magnet_",
     
     SPECIAL_NAME_INFIX_NOMERGE           := "_noMerge_",
-    SPECIAL_NAME_INFIX_PARTICLEFX        := "_particleFX_",
+    SPECIAL_NAME_INFIX_PARTICLEFX        := "_FX_",
 
     SPECIAL_NAME_INFIX_TRIGGERWAYPOINT  := "_triggerWaypoint_",
     SPECIAL_NAME_INFIX_TRIGGEREFFECT   := "_triggerEffect_",
@@ -725,6 +725,7 @@ CUSTOM_IMPORTER_ITEM_TYPES = (
 )
 
 
+# patch groups of Stadium.Collection.Gbx (ItemPlacementGroups) + BorderMultiSize (used by vanilla blocks, not listed there)
 PLACEMENT_KNOWN_PATCH_GROUPS = [
     "Border",
     "BorderDecoWall",
@@ -736,7 +737,11 @@ PLACEMENT_KNOWN_PATCH_GROUPS = [
     "BorderPlatformWater",
     "BorderRallyRoadDirt",
     "BorderTrackWall",
+    "BorderWall",
+    "BorderWater",
     "BorderWaterSmall",
+    "DocksContainerYard",
+    "Rig",
     "Road",
     "RoadBump",
     "RoadDirt",
@@ -757,7 +762,33 @@ PLACEMENT_KNOWN_PATCH_GROUPS = [
     "RoadWarp",
     "RoadWater",
     "StructureSupport",
+    "Top",
+    "Wall",
 ]
+
+# attachment SizeGroup: the game's size table (Common/Common.ItemPlacementGroups.Gbx), in its order.
+# (name, footprint X, height Y, Z, vanilla items using it). Tested in game (OpenTechRoadCurve2, 9 m wide BorderOpen strip):
+# the footprint must fit the block's patch strip (Z across it), else the item does not snap; the position across the
+# strip is clamped to keep it inside. Empty or unknown names never snap.
+PLACEMENT_SIZE_GROUPS = [
+    ("0x0",    0.1,  0, 0.1, "lamps, flags, road signs, screens, light tubes"),
+    ("1x1",    1,    0, 1,   "trees, cactuses, inflatable borders"),
+    ("2x2",    2,    0, 2,   "2 m pillars"),
+    ("4x4",    4,    0, 4,   "4 m pillars, 4 m pushers"),
+    ("6x6",    6,    0, 6,   ""),
+    ("8x8",    8,    0, 8,   "8 m pillars, inflatable tubes, gate supports"),
+    ("12x12",  12,   0, 12,  ""),
+    ("16x16",  16,   0, 16,  "16 m pillars, castle towers"),
+    ("0.25x2", 0.25, 0, 2,   ""),
+    ("1x8",    1,    0, 8,   ""),
+    ("8x16",   8,    0, 16,  ""),
+    ("1x4",    1,    0, 4,   "4 m barriers"),
+    ("4x6",    4,    0, 6,   ""),
+    ("4x8",    4,    0, 8,   "8 m pushers"),
+    ("4x12",   4,    0, 12,  "ramps"),
+    ("3x3x10", 3,    3, 10,  ""),
+]
+PLACEMENT_SIZE_GROUP_NAMES = [s[0] for s in PLACEMENT_SIZE_GROUPS]
 
 MAX_TEXTURE_ANIMS = 12
 MAX_ANIMS = 4

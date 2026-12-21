@@ -5,7 +5,7 @@ from bpy.props import *
 
 from ..properties.ItemPlanProperties import FbxGbxPlanProperties
 from ..properties.ItemConfigProperties import ItemConfigProperties
-from ..properties.AttachmentProperties import AttachmentProperties
+from ..properties.AttachmentProperties import AttachmentProperties, AttachmentSlotsProperties
 from ..properties.VariantProperties import VariantProperties
 from ..properties.VegetTreeProperties import VegetTreeProperties
 from .Functions import has_infix, has_prefix, apply_collection_type, set_name_prefix, toggle_infix
@@ -13,7 +13,7 @@ from .PropertyFunctions import enum_items, subscribe_to_msgbus
 from .PropertyIdentifiers import CollectionProp
 from ..utils.Constants import *
 from ..utils.CollectionTypes import (
-    COLLECTION_TYPE_ENUM_ITEMS, ITEM_MODE_ENUM_ITEMS, ITEM_MODE_SINGLE, TYPES_WITH_INFIX, TYPES_WITH_TOGGLE,
+    COLLECTION_TYPE_ENUM_ITEMS, ITEM_MODE_ENUM_ITEMS, ITEM_MODE_SINGLE, TYPES_WITH_INFIX, TYPES_WITH_TOGGLE, all_infixes,
 )
 from ..utils.FunctionsV2 import SCALE_RE, build_scale_token, get_active_item_collection, get_item_collection_objects, get_item_moving_groups, parse_scale_from_name
 from ..utils.ItemsExportV2Models import EAxis, AnimEase, ItemConfig
@@ -106,15 +106,16 @@ SCALE_MODE_ENUM_ITEMS = [
 
 def _type_from_name(name):
     for type_def in TYPES_WITH_INFIX:
-        if has_infix(name, type_def.infix):
+        if any(has_infix(name, infix) for infix in all_infixes(type_def)):
             return type_def.id
     return COLLECTION_TYPE_DEFAULT
 
 def _apply_type_to_name(col, type_id):
     """remove all type infixes from the name, add the one of type_id"""
     for type_def in TYPES_WITH_INFIX:
-        if has_infix(col.name, type_def.infix):
-            toggle_infix(col, type_def.infix)
+        for infix in all_infixes(type_def):
+            if has_infix(col.name, infix):
+                toggle_infix(col, infix)
     for type_def in TYPES_WITH_INFIX:
         if type_def.id == type_id:
             toggle_infix(col, type_def.infix)
@@ -176,6 +177,11 @@ def register_collection_properties():
         name="Attachment",
         description="Attachment definition (layout and options)",
         type=AttachmentProperties
+    ))
+    setattr(bpy.types.Collection, CollectionProp.ATTACHMENT_SLOTS, PointerProperty(
+        name="Attachments",
+        description="Variant and patch attachments of the item / variant",
+        type=AttachmentSlotsProperties
     ))
     setattr(bpy.types.Collection, CollectionProp.VARIANT, PointerProperty(
         name="Variant",

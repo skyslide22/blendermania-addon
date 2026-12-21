@@ -10,6 +10,7 @@ Variants: meshes, lights, instances and attachments get the Variant name of the 
 """
 from __future__ import annotations
 
+import copy
 import math
 import os
 import re
@@ -18,7 +19,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import Constants
-from .Attachments import get_attachment_configs
+from .Attachments import get_attachment_configs, get_patch_configs
 from .AssetLibraryFunctions import blend_dir, gbx_rel_path, resolve_image_file
 from .FunctionsV2 import *
 from .ItemsExportV2Models import *
@@ -50,7 +51,8 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     instanced = _get_instanced_objects_with_world(item.objects)   # (object, world matrix) per instance occurrence
     _add_pivots_to_placement(cfg.Placement, item.objects, instanced)
     _add_magnets_to_placement(cfg.Placement, item.objects, instanced)
-    cfg.Attachments = get_attachment_configs(collection, item.objects, variants)
+    cfg.VariantAttachments = get_attachment_configs(collection, item.objects, variants)
+    cfg.PatchAttachments = get_patch_configs(collection, item.objects, variants)
     cfg.Variants = get_variant_configs(collection)
     cfg.Scale = item.scale
     # objects living in instanced collections share the flat Materials/Lights/Meshes lists (object names are unique in blender)
@@ -465,9 +467,11 @@ def _get_material_configs(objs: list[bpy.types.Object], assets: dict[str, AssetC
         for mat_slot in obj.material_slots:
             materials.add(mat_slot.material)
 
-    for mat in materials:
-        if mat is None:
-            continue
+    # a local material and a linked one (or two linked from different libraries) can share mat.name, the only name
+    # the fbx and the config know: export each name once (local first), warn about the copies
+    written: dict[str, tuple[bpy.types.Material, MaterialConfig]] = {}
+
+    for mat in sorted((m for m in materials if m is not None), key=lambda m: (m.library is not None, m.name_full)):
 
         mat_is_asset = getattr(mat, "tm_asset_properties", None) is not None and mat.tm_asset_properties.is_asset
         mat_game_is_tm2020      = mat.gameType.lower() == "trackmania2020" or mat_is_asset
@@ -532,13 +536,44 @@ def _get_material_configs(objs: list[bpy.types.Object], assets: dict[str, AssetC
             mat_config.BaseTexture = mat_basetexture
             mat_config.PhysicsId = _valid_enum_value(MaterialId, mat_physic_id, mat.name, "PhysicsId")
 
+        first = written.get(mat.name)
+        if first is not None:
+            _warn(mat.name, _duplicate_material_reason(first[0], mat, first[1] == _material_config_preview(mat, mat_config)))
+            continue
+
         if mat_is_asset and mat.tm_asset_properties.asset_type == "CUSTOMMATERIAL":
             mat_config = _get_custom_material_config(mat, assets)
         else:
             _add_texture_set_assets(mat, mat_config, assets)
+        written[mat.name] = (mat, mat_config)
         material_configs.append(mat_config)
 
     return material_configs
+
+
+def _material_config_preview(mat: bpy.types.Material, mat_config: MaterialConfig) -> MaterialConfig:
+    """config a duplicate material would get, without adding its assets or drop warnings to the export"""
+    dropped = list(DROPPED_ASSETS)
+    try:
+        if getattr(mat, "tm_asset_properties", None) is not None and mat.tm_asset_properties.is_asset \
+                and mat.tm_asset_properties.asset_type == "CUSTOMMATERIAL":
+            return _get_custom_material_config(mat, {})
+        preview = copy.deepcopy(mat_config)
+        _add_texture_set_assets(mat, preview, {})
+        return preview
+    finally:
+        DROPPED_ASSETS[:] = dropped
+
+
+def _material_source(mat: bpy.types.Material) -> str:
+    return f"linked from {bpy.path.basename(mat.library.filepath)}" if mat.library else "local"
+
+
+def _duplicate_material_reason(kept: bpy.types.Material, dup: bpy.types.Material, same_settings: bool) -> str:
+    reason = f"material exists twice ({_material_source(kept)} + {_material_source(dup)}), exported once"
+    if not same_settings:
+        reason += f" with the {_material_source(kept)} settings (the copies differ)"
+    return reason + "; Outliner > Blender File > Remap Users to merge"
 
 _ASSET_LIBRARY_MATERIAL_NAME = re.compile(r"(?i)^TM_.+_asset(\.\d{3,})?$")
 
@@ -646,6 +681,12 @@ def _asset_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConf
                                      "Open Library .blend, then TM Asset > Export > Export All)")
                 else:
                     _drop(asset_mat, "Texture.Gbx not exported yet (Export All in its .blend)")
+        elif props.asset_type == "SOUND":
+            path = str(blend_dir(asset_mat) / gbx_rel_path(asset_mat))
+            asset = AssetConfig(Id=asset_mat.name, Path=path, Type=AssetType.Sound)
+            if not os.path.isfile(path):
+                _drop(asset_mat, "Sound.Gbx not exported yet (Asset Library > Export in its .blend)")
+                return None
         else:
             return None
     except (RuntimeError, ValueError) as e:
@@ -655,7 +696,7 @@ def _asset_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConf
         asset = AssetConfig(
             Id=asset_mat.name,
             Path=props.exported_path,
-            Type=AssetType.ImgFile if props.asset_type == "IMAGE" else AssetType.Bitmap,
+            Type={"IMAGE": AssetType.ImgFile, "SOUND": AssetType.Sound}.get(props.asset_type, AssetType.Bitmap),
         )
     # resolve links (Documents/Trackmania -> real folder): the converter writes the item to its real path, and a
     # gbx reference can only be made relative if the asset path is on the same real drive/folder tree

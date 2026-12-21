@@ -5,7 +5,7 @@ import bpy
 from ..properties.AssetProperties import CONTAINER_ASSET_TYPES, bitmap_to_config
 from ..utils.Dotnet import run_convert_asset
 
-from .AssetLibraryFunctions import gbx_rel_path, resolve_image_file
+from .AssetLibraryFunctions import asset_image, gbx_rel_path, resolve_image_file
 
 
 # (asset name, error message) of the last export run, shown in the panel
@@ -30,11 +30,27 @@ class AssetConvert(threading.Thread):
         self.image_path = ""
         self.gbx_path = ""
         self.bitmap_config = None
+        self.sound_config = None
+        self.game_sound = False
         self._init_error = ""
 
-        img = props.image
+        img = asset_image(props)
         if self.asset_type in CONTAINER_ASSET_TYPES:
             pass                                        # container only: nothing to resolve
+        elif self.asset_type == "SOUND":
+            from .SoundAssets import sound_source_file, sound_to_config
+            try:
+                self.game_sound = bool(props.sound.game_sound)
+                self.gbx_path = str((base_dir / gbx_rel_path(mat)).resolve())
+                src = sound_source_file(mat)
+                self.image_path = str(src) if src is not None else ""
+                if not self.game_sound:
+                    if src is None:
+                        self._init_error = "no audio assigned"
+                    else:
+                        self.sound_config = sound_to_config(mat, self.image_path)
+            except (RuntimeError, ValueError) as e:
+                self._init_error = str(e)
         elif img is None or not img.tm_image_asset.is_managed:
             self._init_error = "no image assigned"
         else:
@@ -56,6 +72,8 @@ class AssetConvert(threading.Thread):
             return ""
         if self._init_error:
             return self._init_error
+        if self.game_sound:
+            return "" if Path(self.gbx_path).is_file() else f"game sound file missing: {self.gbx_path}"
         if not Path(self.image_path).is_file():
             return f"image file missing: {self.image_path}"
         if self.asset_type == "BITMAP" and not self.gbx_path:
@@ -67,6 +85,10 @@ class AssetConvert(threading.Thread):
         if error:
             self.convert_has_failed = True
             self.message = error
+            return
+
+        if self.game_sound:                             # copied game .Sound.Gbx: used as it is
+            self.exported_path = self.gbx_path
             return
 
         if self.asset_type == "IMAGE" or self.asset_type in CONTAINER_ASSET_TYPES:
@@ -85,7 +107,7 @@ class AssetConvert(threading.Thread):
         if self.bitmap_config is not None:
             self.bitmap_config["ImageFile"] = self.image_path
 
-        res = run_convert_asset(self.asset_type, self.gbx_path, self.bitmap_config) 
+        res = run_convert_asset(self.asset_type, self.gbx_path, self.bitmap_config, self.sound_config)
         self.convert_has_failed = not res.success
         if res.success:
             self.exported_path = self.gbx_path

@@ -222,6 +222,123 @@ def relink_library_versions() -> int:
     return count
 
 
+def missing_library_materials() -> dict:
+    """{Library: [linked materials]} of library files named Trackmania2020_assets.blend that no longer exist
+    (old installs in Items/_BlenderAssets/... removed, or switched to the online library which can't be linked)"""
+    out = {}
+    for lib in bpy.data.libraries:
+        if getattr(lib, "packed_file", None) is not None or not lib.filepath:
+            continue
+        path = Path(bpy.path.abspath(lib.filepath))
+        if path.name.lower() != MATERIAL_ASSETS_LIB_BLEND.lower() or path.is_file():
+            continue
+        mats = [m for m in bpy.data.materials if m.library == lib]
+        if mats:
+            out[lib] = mats
+    return out
+
+
+_missing_state = {"count": 0}
+
+
+def missing_library_material_count() -> int:
+    """cached for panels, updated on load and after a repair"""
+    return _missing_state["count"]
+
+
+def update_missing_library_state() -> int:
+    _missing_state["count"] = sum(len(m) for m in missing_library_materials().values())
+    return _missing_state["count"]
+
+
+def repair_missing_library_materials() -> tuple[int, list[str]]:
+    """linked materials of a missing library file -> local copies of the same library material from the installed
+    library (offline copy, else the online library: downloads the needed bundles). Every user is remapped, the copy
+    takes over the name; the library entry is removed once nothing of it is used anymore. Returns (replaced, not found)."""
+    relink_library_versions()                   # an offline copy is installed: relinking keeps the links
+    replaced, failed = 0, []
+    with library_batch():
+        for lib, mats in missing_library_materials().items():
+            for mat in mats:
+                name = _base_name(mat.name)
+                new = _append_library_material(name)
+                if new is None:
+                    failed.append(name)
+                    continue
+                mat.user_remap(new)
+                new.name = name
+                replaced += 1
+                debug(f"missing library material {name} replaced by a library copy")
+            # images / node groups of the missing file used directly by the user's own materials: the same data
+            # block came in with the replacement materials (images by file name: "TM COLOR X.dds" for "X.dds")
+            images = _available_images_by_file()
+            for old in [i for i in bpy.data.images if i.library == lib]:
+                new = images.get(_image_file_key(old))
+                if new is not None:
+                    old.user_remap(new)
+            for old in [n for n in bpy.data.node_groups if n.library == lib]:
+                new = next((n for n in bpy.data.node_groups if n.library is None and _base_name(n.name) == old.name), None)
+                if new is not None:
+                    old.user_remap(new)
+            ids = [i for coll in (bpy.data.materials, bpy.data.images, bpy.data.node_groups, bpy.data.textures)
+                   for i in coll if i.library == lib]
+            users = bpy.data.user_map(subset=ids)
+            still = sorted({i.name for i in ids for u in users.get(i, ()) if u.library != lib})
+            if still:
+                failed.extend(still)
+            else:
+                bpy.data.libraries.remove(lib)
+        repair_missing_image_files()
+    update_missing_library_state()
+    return replaced, failed
+
+
+def _image_file_key(img) -> str:
+    """'X.dds' of an image: its file name, else its name without Blender's .001 / the library's 'TM COLOR ' prefix"""
+    name = os.path.basename(bpy.path.abspath(img.filepath).replace("\\", "/")) if img.filepath else ""
+    if not name:
+        name = re.sub(r"^TM (COLOR|DATA) ", "", _base_name(img.name))
+    return name.lower()
+
+
+def _image_is_missing(img) -> bool:
+    if img.packed_file is not None or img.source not in {"FILE", "SEQUENCE", "TILED"}:
+        return False
+    if img.library is not None and not os.path.isfile(bpy.path.abspath(img.library.filepath)):
+        return True
+    return bool(img.filepath) and img.library is None and not os.path.isfile(bpy.path.abspath(img.filepath))
+
+
+def _available_images_by_file() -> dict:
+    """file name -> an image whose pixels can be loaded (packed or existing file), local images first"""
+    out = {}
+    for img in sorted(bpy.data.images, key=lambda i: i.library is not None):
+        if _image_is_missing(img) or img.source not in {"FILE", "SEQUENCE", "TILED"}:
+            continue
+        out.setdefault(_image_file_key(img), img)
+    return out
+
+
+def repair_missing_image_files() -> int:
+    """local images whose file is gone (old Items/_BlenderAssets/Textures) -> an available image of the same file
+    (usually brought in by library materials). Returns the count remapped."""
+    images = _available_images_by_file()
+    count = 0
+    for img in [i for i in bpy.data.images if i.library is None and i.users and _image_is_missing(i)]:
+        new = images.get(_image_file_key(img))
+        if new is not None and new != img:
+            img.user_remap(new)
+            count += 1
+            debug(f"missing image {img.name} -> {new.name}")
+    return count
+
+
+def check_missing_library() -> None:
+    """load_post: only counts the materials of a missing library file for the Material Library panel button.
+    Never asks or repairs on its own: the repair copies the materials with their textures into the file."""
+    update_missing_library_state()
+
+
 # -----------------------------
 # index (library material <-> game material link)
 # -----------------------------
@@ -345,13 +462,38 @@ def find_library_material(link: str, collection: str = "") -> str | None:
     index = get_library_index()
     if index is None:
         return None
-    from .materialLib import get_materiallibrary_materials
-    entry = get_materiallibrary_materials().get(collection, {}).get(link)
+    from .materialLib import get_materiallibrary_materials, resolve_collection
+    entry = get_materiallibrary_materials().get(resolve_collection(link, collection), {}).get(link)
     if entry and entry.get("LinkFull"):
         name = index["by_linkfull"].get(entry["LinkFull"].lower())
         if name:
             return name
     return index["by_link"].get(link)
+
+
+def materiallib_entry_for_asset(asset_name: str) -> tuple[str, str] | None:
+    """(collection, MaterialLib material name) of a Material Library asset (TM_RoadTech_asset), or of a MaterialLib
+    name itself; supported materials before experimental ones, Stadium first. None if not in the MaterialLib.txt"""
+    from .materialLib import get_materiallibrary_materials, is_experimental_material
+    lib = get_materiallibrary_materials()
+    if not lib:
+        return None
+    base = _base_name(asset_name)
+    index = get_library_index()
+    info = (index or {}).get("by_name", {}).get(base) if index else None
+    linkfull = (info or {}).get("linkfull", "").lower()
+    names = {n.lower() for n in (base, _name_to_link(base), (info or {}).get("link", "")) if n}
+
+    found = []
+    for collection, materials in lib.items():
+        for name, entry in materials.items():
+            if (linkfull and (entry.get("LinkFull") or "").lower() == linkfull) or name.lower() in names:
+                found.append((is_experimental_material(name), name.lower() not in names, collection != "Stadium",
+                              collection, name))
+    if not found:
+        return None
+    best = min(found)
+    return best[3], best[4]
 
 
 # -----------------------------
@@ -872,6 +1014,35 @@ def ask_online_library_once() -> None:
         return
     with bpy.context.temp_override(window=window, screen=window.screen):
         bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
+
+
+_reask_state = {"left": 0}
+
+
+def ask_again_when_online() -> None:
+    """the question dialog was confirmed while Allow Online Access was off: Blender's allow-online popup is shown
+    instead, this shows the question again once online access is on (polls ~3 minutes, then gives up)"""
+    _reask_state["left"] = 180
+    if not bpy.app.timers.is_registered(_reask_poll):
+        bpy.app.timers.register(_reask_poll, first_interval=1.0)
+
+
+def _reask_poll():
+    _reask_state["left"] -= 1
+    try:
+        if get_online_library_entry() is not None or get_installed_library_path() is not None:
+            return None
+        if getattr(bpy.app, "online_access", False):
+            wm = bpy.context.window_manager
+            window = wm.windows[0] if wm and wm.windows else None
+            if window is not None:
+                with bpy.context.temp_override(window=window, screen=window.screen):
+                    bpy.ops.tm.ask_online_material_library("INVOKE_DEFAULT")
+            return None
+    except Exception as e:
+        print(f"Blendermania: online material library question failed: {e}")
+        return None
+    return 1.0 if _reask_state["left"] > 0 else None
 
 
 _materiallib_retry = {"left": 0}
