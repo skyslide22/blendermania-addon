@@ -13,3 +13,6 @@ class ConvertingItemsProperties(bpy.types.PropertyGroup):
     # referenced files (Texture.Gbx, images, ...) embedded with the item, "kB|path" lines (shared files count once per map)
     embed_refs_size   : FloatProperty(name="Referenced files size", default=0)
     embed_refs        : StringProperty(name="Referenced files", default="")
+    # far asset references (AssetFolderLinks): folder links used / created, references the game won't load
+    ref_notes         : StringProperty(name="Folder links", default="")
+    ref_warnings      : StringProperty(name="Far references", default="")

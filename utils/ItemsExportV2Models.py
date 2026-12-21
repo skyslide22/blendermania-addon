@@ -706,6 +706,7 @@ class ExportedItem:
     assigned_index: int = -1
     scale:          int  = 1
     target_type:    ItemModel = ItemModel.Prefab
+    folder_links:   bool = True                # far asset refs through folder links (AssetFolderLinks)
     origin:         tuple = (0.0, 0.0, 0.0)   # world position the export moved to 0,0,0 (item origin)
     part_files:     "dict[str, list[str]] | None" = None   # shared parts: config collection name -> part files (abs)
     part_plan:      "object | None" = None                  # shared parts: SharedParts.PartPlan of the item
