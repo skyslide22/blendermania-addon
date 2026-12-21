@@ -20,7 +20,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 from . import Constants
 from .Attachments import get_attachment_configs, get_patch_configs
-from .AssetLibraryFunctions import blend_dir, gbx_rel_path, resolve_image_file
+from .AssetLibraryFunctions import asset_image, blend_dir, dds_is_block_compressed, gbx_rel_path, resolve_image_file
 from .FunctionsV2 import *
 from .ItemsExportV2Models import *
 from .MovingTexturePreview import grid as flipbook_grid
@@ -193,7 +193,7 @@ def _get_particle_fx_configs(objs, variants: VariantResolver, assets: dict[str, 
         configs.append(ParticleFxConfig(
             Name=obj.name,
             Variant=variants.of_object(obj),
-            Fx=fx_api.export_fx(obj, lambda mat: _asset_ref(mat, assets)),
+            Fx=fx_api.export_fx(obj, lambda mat: _fx_bitmap_ref(mat, assets)),
         ))
     return configs
 
@@ -739,6 +739,22 @@ def image_game_path(asset_mat: bpy.types.Material | None) -> str:
     if is_internal_assets_blend_name(lib_file) and img is not None and img.tm_image_asset.rel_path:
         return img.tm_image_asset.rel_path
     return ""
+
+
+def _fx_bitmap_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConfig]) -> str | None:
+    """asset id of a particle fx bitmap (_asset_ref), warns when its image is an uncompressed .dds: the game draws
+    no particles with it (round 34: same image as DXT5 shows)"""
+    ref = _asset_ref(asset_mat, assets)
+    if ref and asset_mat is not None:
+        try:
+            img = asset_image(asset_mat.tm_asset_properties)
+            path = resolve_image_file(img) if img is not None and img.tm_image_asset.rel_path else None
+        except (RuntimeError, ValueError, AttributeError):
+            path = None
+        if path is not None and dds_is_block_compressed(path) is False:
+            _warn(asset_mat.name, f"uncompressed .dds ({os.path.basename(path)}): particles with it are invisible "
+                                  "in game. Save the image as DXT5 / BC3 with mipmaps (e.g. texconv -f BC3_UNORM)")
+    return ref
 
 
 def _custom_texture_ref(asset_mat: bpy.types.Material | None, assets: dict[str, AssetConfig]) -> str | None:

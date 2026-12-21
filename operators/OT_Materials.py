@@ -99,6 +99,43 @@ class TM_OT_Materials_RenameLocal(Operator):
         return {"FINISHED"}
 
 
+class TM_OT_Materials_MigrateToLibrary(Operator):
+    bl_idname = "view3d.tm_migratematerialstolibrary"
+    bl_label = "Migrate to Material Library"
+    bl_description = ("Give old link materials (addon shader) the shader of the Material Library material of their "
+                      "link. Name, physic, gameplay and color stay, every user gets the new material")
+    bl_options = {"REGISTER", "UNDO"}
+
+    material_name: bpy.props.StringProperty(default="", options={"SKIP_SAVE"})   # empty = all
+
+    @classmethod
+    def poll(cls, context):
+        from ..utils.MaterialAssetsLibrary import has_material_library
+        return has_material_library()
+
+    def execute(self, context):
+        from ..utils.MaterialAssetsLibrary import migratable_link_materials, migrate_link_materials
+        from ..properties.Functions import updateMaterialSettings
+        mats = migratable_link_materials()
+        if self.material_name:
+            mats = [m for m in mats if m.name == self.material_name]
+        if not mats:
+            self.report({"INFO"}, "No material to migrate")
+            return {"CANCELLED"}
+        done, errors = migrate_link_materials(mats)
+        for error in errors:
+            debug(f"material migration: {error}")
+        tm_props = get_global_props()
+        if tm_props.LI_materialAction == "UPDATE":
+            updateMaterialSettings(tm_props, context)   # the selected material may be a new one now (same name)
+        if errors:
+            show_report_popup(title=f"{done} material(s) migrated, {len(errors)} failed", infos=errors, icon=ICON_ERROR)
+        else:
+            self.report({"INFO"}, f"{done} material(s) migrated to the Material Library")
+        redraw_all_panels()
+        return {"FINISHED"}
+
+
 class TM_OT_Materials_ClearBaseMaterial(Operator):
     bl_idname = "view3d.tm_clearbasetexture"
     bl_options = {"UNDO"}

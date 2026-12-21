@@ -75,7 +75,27 @@ def with_patch_fill(cls):
     return cls
 
 
+def _boundary_changed(self, context):
+    if self.spacingBoundary and self.spacingEndpoints:
+        self.spacingEndpoints = False
+
+def _endpoints_changed(self, context):
+    if self.spacingEndpoints and self.spacingBoundary:
+        self.spacingBoundary = False
+
+
 @with_patch_fill
 class PatchFillProperties(bpy.types.PropertyGroup):
-    """a standalone PatchFill (curve sources of attachment slots)"""
-    pass
+    """a standalone PatchFill (curve sources of attachment slots). The spacing modes exist only here (our own
+    points, not a game fill rule); both off = the spacing as given. Sampling: utils/PatchFill.fill_positions"""
+    spacingBoundary: BoolProperty(
+        name="Consistent Across Boundaries",
+        description="The spacing is a hint: it grows to the next value that fits the curve a whole number of times, "
+                    "the items are centred in their cells (half a spacing free at both ends). Pieces placed end to "
+                    "end keep the same distance across the joint. Alignment is ignored",
+        default=False, update=_boundary_changed)
+    spacingEndpoints: BoolProperty(
+        name="Force Boundary Endpoints",
+        description="The first and last item sit exactly on the curve's begin and end, the spacing grows to the "
+                    "next value that fits between them. Alignment is ignored",
+        default=False, update=_endpoints_changed)

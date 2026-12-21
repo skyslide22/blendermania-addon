@@ -287,17 +287,17 @@
      "tooltip": "Value type (NPlugExpr::EType). 2 = float: use it for numbers (tested). 1 = int works. 0 = bool: assigning 6 reads back as 0/1, so a float expression stored in a Type 0 variable breaks (tested). Other numbers: names from the file layout only. Nadeo uses 2 (Hue) and 6 (Freq)."
     },
     "U02": {
-     "label": "Default value (float bits)",
+     "label": "Default value",
      "status": "verified",
-     "tooltip": "Float stored as integer bits for Type 2 (1061645451 = 0.779, 1082130432 = 4.0). Used while nothing assigns the variable (tested)."
+     "tooltip": "Value used while nothing assigns the variable (tested). Type 2 (float) stores it as float bits, shown here as the real number; Type 1 (int) as the integer."
     },
     "U10": {
-     "label": "Max (float bits, not enforced)",
+     "label": "Max (not enforced)",
      "status": "verified",
-     "tooltip": "Type 2 only. Nadeo Hue: 1065353216 = 1.0. Not enforced in game (tested)."
+     "tooltip": "Type 2 only. Nadeo Hue: 1.0. Not enforced in game (tested)."
     },
     "U09": {
-     "label": "Min (float bits, not enforced)",
+     "label": "Min (not enforced)",
      "status": "verified",
      "tooltip": "Type 2 only. Nadeo Hue: 0. The game does NOT clamp the value to Min/Max (0..1 and 0/0 both let 6 through, tested); leave 0."
     }

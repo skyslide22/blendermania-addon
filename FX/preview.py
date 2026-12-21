@@ -50,6 +50,7 @@ import heapq
 import math
 import re
 import struct
+import time
 
 import bpy
 import gpu
@@ -134,6 +135,9 @@ class FXPreview(bpy.types.PropertyGroup):
     fade: BoolProperty(name="Fade (guess)", default=True, update=_redraw,
                        description="Fade in over IntensityFadeIn, fade out from IntensityFadeOut (fractions of the life) "
                                    "with IntensityPower as curve exponent; IntensityVariation varies the brightness")
+    max_fx: IntProperty(name="Max FX systems", default=8, min=1, soft_max=64, update=_redraw,
+                        description="FX placements drawn at once: the active and selected ones first, then the nearest "
+                                    "to the view. A big active collection (hundreds of FX) would make every redraw slow")
     max_particles: IntProperty(name="Max particles", default=2000, min=10, soft_max=10000, update=_redraw,
                                description="Per GPU model / tree model, keeps the viewport responsive")
     game_phase: EnumProperty(name="Game Phase", items=GAME_PHASES, default="EDITOR", update=_redraw,
@@ -200,8 +204,11 @@ def parse_float3(expr):
 # Per-particle start values only depend on the particle index (birth = i / rate), never on the time: they are kept
 # between frames (and shared by fx nodes with the same emitter), so a frame only computes the newly born particles.
 # Re-simulating every particle of every emitter on each redraw made items with a few fx nodes play at ~2 fps.
-_SIM_CACHE = {}         # emitter key -> {"lo", "hi", "emitted", "steps", "last": (t, particles)}
-_SIM_CACHE_MAX = 128
+# Least recently used entries are dropped; the limit grows with the emitters one redraw needs (a master + its White
+# twin = 210 emitters overflowed a fixed 128 and cleared the cache every frame: ~400 ms per redraw).
+_SIM_CACHE = {}         # emitter key -> {"lo", "hi", "emitted", "steps", "last": (t, particles)}, oldest first
+_SIM_CACHE_MIN = 256
+_SIM_CACHE_MAX = [_SIM_CACHE_MIN]   # set by _draw: 2 x the emitters simulated in the last redraw
 _SKIPPED = None
 
 
@@ -309,13 +316,8 @@ def _particle(i, m, p, seed, spawn, rate, life_max, prog, period, steps):
 _NO_PARTICLES = (np.zeros((0, PARTICLE_WIDTH)), np.zeros(0))
 
 
-def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
-    """Particles alive at time ``t`` (s) for GPU model values ``m`` and preview settings ``p``:
-    (rows, ages) numpy arrays, a row per particle with its start values (columns: ``PCOL[name]``, PARTICLE_FIELDS;
-    ``pos`` / ``vel`` in emitter space). Particle ``i`` is born at ``i / rate``. Shared between calls: read only.
-    """
-    if m.get("inactive"):
-        return _NO_PARTICLES
+def _sim_range(m: dict, p: dict, t: float) -> tuple:
+    """(spawn, life max, pool, rate, first, last particle index) of emitter ``m`` at time ``t``"""
     spawn = m.get("spawn") if p.get("use_spawn") else None
     life_max = max(0.01, m["LifeMax"])
     pool = int(spawn["max"]) if spawn and spawn.get("max", 0) >= 1 else 0
@@ -334,17 +336,46 @@ def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
     limit = p["max_particles"] * (20 if pool else 1)
     if last - first > limit:
         first = last - limit
+    return spawn, life_max, pool, rate, first, last
+
+
+def _sim_key(m: dict, p: dict, seed: int) -> tuple:
+    mkey = m.get("_simkey")
+    return (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS),
+            UI_SEQUENCE[0])     # the game phase changes what conditions on UISequence emit
+
+
+def sim_is_cheap(m: dict, p: dict, t: float, seed: int = 0) -> bool:
+    """simulate(m, p, t, seed) only continues a cached run (no particle history to compute from scratch)"""
+    if m.get("inactive"):
+        return True
+    entry = _SIM_CACHE.get(_sim_key(m, p, seed))
+    if entry is None:
+        return False
+    if entry["last"] is not None and entry["last"][0] == t:
+        return True
+    first, last = _sim_range(m, p, t)[4:]
+    return entry["lo"] <= first <= entry["hi"] + 1 and last - entry["hi"] < 200
+
+
+def simulate(m: dict, p: dict, t: float, seed: int = 0) -> tuple:
+    """Particles alive at time ``t`` (s) for GPU model values ``m`` and preview settings ``p``:
+    (rows, ages) numpy arrays, a row per particle with its start values (columns: ``PCOL[name]``, PARTICLE_FIELDS;
+    ``pos`` / ``vel`` in emitter space). Particle ``i`` is born at ``i / rate``. Shared between calls: read only.
+    """
+    if m.get("inactive"):
+        return _NO_PARTICLES
+    spawn, life_max, pool, rate, first, last = _sim_range(m, p, t)
     prog = m.get("program")
     period = m.get("loop_period", 0.0)
-
-    mkey = m.get("_simkey")
-    key = (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS),
-           UI_SEQUENCE[0])     # the game phase changes what conditions on UISequence emit
-    entry = _SIM_CACHE.get(key)
+    key = _sim_key(m, p, seed)
+    entry = _SIM_CACHE.pop(key, None)     # re-inserted below: most recently used last
     if entry is None:
-        if len(_SIM_CACHE) >= _SIM_CACHE_MAX:
-            _SIM_CACHE.clear()
-        entry = _SIM_CACHE[key] = {"lo": 0, "hi": -1, "emitted": [], "steps": {}, "last": None}
+        if len(_SIM_CACHE) >= _SIM_CACHE_MAX[0]:
+            for k in list(_SIM_CACHE)[:len(_SIM_CACHE) - _SIM_CACHE_MAX[0] * 3 // 4]:
+                del _SIM_CACHE[k]
+        entry = {"lo": 0, "hi": -1, "emitted": [], "steps": {}, "last": None}
+    _SIM_CACHE[key] = entry
     if entry["last"] is not None and entry["last"][0] == t:
         return entry["last"][1]            # another fx node with the same emitter, same frame
     # emitted = (i, birth, life, start values) of the emitted particles with index lo..hi, in index order:
@@ -542,7 +573,8 @@ def _spawn_values(spawn):
             "box": [float(x) for x in box] if box is not None and len(box) == 6 else [0.0] * 6}  # shape 3
 
 
-def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_expressions=True) -> dict:
+def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_expressions=True,
+                  overrides=None) -> dict:
     """GPU model values; ``node`` is its effect node (direction / offset / colour expressions), ``spawn`` the sibling
     GPU spawn's Spawn struct, if any. With ``use_expressions`` the node's expressions, variables and conditions are
     evaluated per particle birth (``m["program"]``); otherwise only float3/number constants are read."""
@@ -581,7 +613,7 @@ def _model_values(gm, node=None, spawn=None, settings=None, node_path="", use_ex
         "loop_period": max(0.0, float(g("c000_U02", 0.0))),
     }
     if use_expressions and node is not None and settings is not None and node_path:
-        prog = build_program(settings, node_path, node)
+        prog = build_program(settings, node_path, node, overrides)
         if prog["dynamic"]:
             m["program"] = prog
         else:   # constant: evaluate once
@@ -681,9 +713,10 @@ def _compile_all(texts):
     return [e for e in (fxexpr.compile_expr(x) for x in texts) if e is not None]
 
 
-def build_program(settings, node_path: str, node) -> dict:
+def build_program(settings, node_path: str, node, overrides=None) -> dict:
     """Expressions that drive one emitter node: variable updates of the whole system (with their conditions),
-    the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth."""
+    the conditions above the emitter, and its own expressions (TM axes). Evaluated per particle birth.
+    ``overrides``: variable defaults of an fx node using a master (api.fx_overrides)."""
     variables, types = {}, {}
     for v in getattr(settings.vfx, "Variables", ()):
         t = _node_type(v)
@@ -696,6 +729,9 @@ def build_program(settings, node_path: str, node) -> dict:
             variables[v.Name] = 1.0 if getattr(v, "U01", False) else 0.0
         else:
             variables[v.Name] = 0.0
+        if overrides and v.Name in overrides and t in (0, 1, 2):
+            val = float(overrides[v.Name])
+            variables[v.Name] = val if t == 2 else float(round(val)) if t == 1 else (1.0 if val else 0.0)
     updates = []
     try:
         root = bridge.resolve(settings, "vfx.Root")
@@ -1055,6 +1091,12 @@ def _batch(shader, image, quads):
 _LOOKS = {}             # (fx node pointer, use_expressions) -> (api.fx_cache_key, looks)
 
 
+def _looks_ready(ob, use_expressions) -> bool:
+    from . import api
+    hit = _LOOKS.get((ob.as_pointer(), bool(use_expressions)))
+    return hit is not None and hit[0] == api.fx_cache_key(ob)
+
+
 def _emitter_looks(ob, use_expressions) -> list:
     """(seed, model values, bitmap image, tint, alpha scale) of every GPU emitter of fx node ``ob``, cached until the
     fx data changes (rebuilding and compiling every emitter on each frame cost ~30 ms for 100 emitters)"""
@@ -1072,10 +1114,12 @@ def _emitter_looks(ob, use_expressions) -> list:
 
 
 def _build_looks(ob, use_expressions) -> list:
-    settings = getattr(ob, OBJECT_ATTR)
+    from . import api
+    settings = getattr(api.fx_source(ob), OBJECT_ATTR)      # a master's system with this node's variable defaults
+    overrides = api.fx_overrides(ob)
     out = []
     for seed, (gm, node, spawn, node_path) in enumerate(gpu_emitters(settings)):
-        m = _model_values(gm, node, spawn, settings, node_path, use_expressions)
+        m = _model_values(gm, node, spawn, settings, node_path, use_expressions, overrides)
         image = _bitmap_image(gm)
         k = max(0.0, m["Intensity"])
         tint = (k, k, k) if image is not None else (k, 0.85 * k, 0.5 * k)
@@ -1085,6 +1129,34 @@ def _build_looks(ob, use_expressions) -> list:
         m["_simkey"] = _value_key(m)       # simulation cache key, computed once (not per frame)
         out.append((seed, m, image, tint, alpha_scale))
     return out
+
+
+# A redraw computes new work (emitter looks, particle history of emitters not simulated yet) for at most
+# _BUDGET_S, draws what is ready and asks for another redraw: activating a collection with 120 FX (12,600
+# emitters) froze Blender for ~16 s in one draw. Results of one time are kept (_PARTS) so UI redraws (menus,
+# hover, panel edits) don't redo them.
+_BUDGET_S = 0.04
+STATUS = {"shown": 0, "total": 0, "pending": 0}
+_PARTS = {"key": None, "d": {}}     # (fx node, seed, looks id, matrix) -> particles, for _PARTS["key"] (time, settings)
+_FOLLOW_UP = [False]
+
+
+def _follow_up():
+    _FOLLOW_UP[0] = False
+    _redraw()
+    return None
+
+
+def _ranked(context, pairs, view_pos, limit):
+    """the ``limit`` FX placements to draw: active, then selected, then nearest to the view"""
+    if len(pairs) <= limit:
+        return pairs
+    active = context.view_layer.objects.active if context.view_layer else None
+
+    def rank(pair):
+        ob, mw = pair
+        return (0 if ob == active else 1 if ob.select_get() else 2, (mw.translation - view_pos).length_squared)
+    return sorted(pairs, key=rank)[:limit]
 
 
 def _draw():
@@ -1110,18 +1182,44 @@ def _draw():
         emitters = {}                      # fx node -> its emitters (an item and its placements draw the same node)
         groups = {}                        # emitters with the same look share one batch (100 emitters = 1 draw)
         fx_obs = []
-        for ob, mw in (_fx_objects(context, p) if p.show else ()):
+        simulated = pending = 0
+        pairs = _fx_objects(context, p) if p.show else []
+        STATUS["total"] = len(pairs)
+        pairs = _ranked(context, pairs, view_pos, p.max_fx)
+        STATUS["shown"] = len(pairs)
+        deadline = time.perf_counter() + _BUDGET_S
+        cache_key = (t, tuple(pd.items()), UI_SEQUENCE[0], bool(p.use_expressions))
+        if _PARTS["key"] != cache_key:
+            _PARTS["key"], _PARTS["d"] = cache_key, {}
+        done = _PARTS["d"]
+        for ob, mw in pairs:
             fx_obs.append(ob)
             key = ob.as_pointer()
             if key not in emitters:
+                if not _looks_ready(ob, p.use_expressions) and time.perf_counter() > deadline:
+                    pending += 1
+                    continue
                 emitters[key] = _emitter_looks(ob, p.use_expressions)
+                simulated += len(emitters[key])
+            mkey = tuple(x for row in mw for x in row)
             for seed, m, image, tint, alpha_scale in emitters[key]:
-                parts = _fx_parts(ob, m, pd, t, seed, mw)
+                pk = (key, seed, id(m), mkey)
+                parts = done.get(pk, False)
+                if parts is False:
+                    if time.perf_counter() > deadline and not sim_is_cheap(m, pd, t, seed):
+                        pending += 1
+                        continue
+                    parts = done[pk] = _fx_parts(ob, m, pd, t, seed, mw)
                 if parts is None or not len(parts[0]):
                     continue
                 atlas = (m["TextureAtlasDimX"], m["TextureAtlasDimY"])
                 gk = (image.as_pointer() if image is not None else 0, atlas, tuple(tint), alpha_scale, bool(m.get("glow")))
                 groups.setdefault(gk, (image, []))[1].append(parts)
+        _SIM_CACHE_MAX[0] = max(_SIM_CACHE_MIN, 2 * simulated)
+        STATUS["pending"] = pending
+        if pending and not _FOLLOW_UP[0]:      # continue on the next redraw (this one shows what is ready)
+            _FOLLOW_UP[0] = True
+            bpy.app.timers.register(_follow_up, first_interval=0.01)
         if p.show:
             _sound_tick(context, p, fx_obs, t)
         for (_img, atlas, tint, alpha_scale, glow), (image, plist) in groups.items():
@@ -1213,10 +1311,16 @@ class TMFX_PT_preview(bpy.types.Panel):
         col.prop(p, "gravity")
         col.prop(p, "atlas")
         col.prop(p, "fade")
+        col.prop(p, "max_fx")
         col.prop(p, "max_particles")
         col.prop(p, "sound")
         col.prop(p, "game_phase")
         lay.label(text=f"{n} GPU model(s) in this effect", icon="PARTICLES")
+        if p.show and STATUS["total"] > STATUS["shown"]:
+            lay.label(text=f"Showing {STATUS['shown']} of {STATUS['total']} FX (active, selected, nearest)",
+                      icon="HIDE_OFF")
+        if p.show and STATUS["pending"]:
+            lay.label(text="Preview still loading...", icon="SORTTIME")
         if legacy_data():
             lay.operator(TMFX_OT_preview_cleanup.bl_idname, icon="TRASH")
 
@@ -1286,13 +1390,14 @@ def _sound_programs(ob) -> list:
     hit = _SOUNDS.get(ob.as_pointer())
     if hit is not None and hit[0] == key:
         return hit[1]
-    settings = getattr(ob, OBJECT_ATTR)
+    settings = getattr(api.fx_source(ob), OBJECT_ATTR)
+    overrides = api.fx_overrides(ob)
     out = []
     for node, path in _sound_nodes(settings):
         mat = getattr(node, "Sound", None)
         if mat is None:
             continue
-        out.append((path, build_program(settings, path, node), mat, int(getattr(node, "U17", 1)) == 1,
+        out.append((path, build_program(settings, path, node, overrides), mat, int(getattr(node, "U17", 1)) == 1,
                     (_number(getattr(node, "U19", "4"), 4.0) / 4.0, _number(getattr(node, "U21", "1"), 1.0),
                      _intensity(getattr(node, "U22", "-1")))))
     _SOUNDS[ob.as_pointer()] = (key, out)

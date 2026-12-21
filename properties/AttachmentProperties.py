@@ -134,8 +134,8 @@ POINT_ORIENTATION_ITEMS = [
 ]
 
 SOURCE_KIND_ITEMS = [
-    (SOURCE_COLLECTION, "Points Collection", "Every empty in the collection, nested collections included", 'OUTLINER_COLLECTION', 0),
-    (SOURCE_EMPTY, "Empty", "One empty: its position and rotation", 'EMPTY_AXIS', 1),
+    (SOURCE_COLLECTION, "Collection of Empties", "Every empty in the collection, nested collections included", 'OUTLINER_COLLECTION', 0),
+    (SOURCE_EMPTY, "Single Empty", "One empty: its position and rotation", 'EMPTY_AXIS', 1),
     (SOURCE_PARTICLES, "Particles", "Every particle of an object's particle systems", 'PARTICLES', 2),
     (SOURCE_CURVE, "Curve", "Points generated along a curve by a fill rule (like a patch layout), oriented by the "
      "curve, an optional reference curve or a world direction", 'CURVE_DATA', 3),
@@ -220,6 +220,10 @@ class AttachmentSlotSourceProperties(bpy.types.PropertyGroup):
         name="World Direction", subtype='XYZ', size=3, default=(0.0, 1.0, 0.0),
         description="Direction (Blender world axes, any length) the front of the attached items faces; only its "
                     "horizontal part counts. The export converts the rotations to game axes")
+    tilt_to_reference: BoolProperty(
+        name="Tilt Toward Reference", default=False,
+        description="Toward Reference: point the item's front straight at the reference, height difference included "
+                    "(pitch). Off: only turn around the vertical axis. Items that are Always Up themselves stay level")
     yaw_offset: FloatProperty(
         name="Yaw Offset", subtype='ANGLE', default=0.0,
         description="Extra rotation of every point around its up axis (world vertical, except Own Rotation: "
@@ -248,6 +252,13 @@ def _patch_group_search(self, context, edit_text):
     return [g for g in PLACEMENT_KNOWN_PATCH_GROUPS if edit_text.lower() in g.lower()]
 
 
+def _redraw_patch_preview(self, context):
+    """the patch outline / arrows are drawn by a viewport handler: redraw after a change"""
+    for area in getattr(context.screen, "areas", ()) if context and context.screen else ():
+        if area.type == 'VIEW_3D':
+            area.tag_redraw()
+
+
 class ItemPatchProperties(bpy.types.PropertyGroup):
     """a placement patch of the item: the strip between edge A and edge B, PlacementClass items whose compatible
     groups contain the group snap onto it (like on a block border). Written as a CPlugPlacementPatch."""
@@ -256,23 +267,23 @@ class ItemPatchProperties(bpy.types.PropertyGroup):
         name="Group", default="Border", search=_patch_group_search, search_options={'SUGGESTION'},
         description="Patch group: items with this group in their Compatible Groups (Placement) snap onto the patch")
     edge_a: PointerProperty(
-        name="Edge A", type=bpy.types.Object, poll=_poll_curve,
+        name="Edge A", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
         description="Curve of edge A (U = 0); V runs from its first to its last point")
     edge_b: PointerProperty(
-        name="Edge B", type=bpy.types.Object, poll=_poll_curve,
+        name="Edge B", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
         description="Curve of edge B (U = 1), same direction as edge A")
     point_spacing: FloatProperty(
-        name="Point Spacing", default=1.0, min=0.05, soft_max=8.0, unit='LENGTH',
+        name="Point Spacing", default=1.0, update=_redraw_patch_preview, min=0.05, soft_max=8.0, unit='LENGTH',
         description="Both edges are resampled with the same number of points, about this far apart (vanilla blocks: 1 m)")
     frame_yaw: FloatProperty(
-        name="Frame Yaw", default=90.0, soft_min=-180.0, soft_max=180.0,
+        name="Frame Yaw", default=90.0, update=_redraw_patch_preview, soft_min=-180.0, soft_max=180.0,
         description="Rotation of the patch frame around up in degrees (vanilla borders 90, curved roads 0, tops 180). "
                     "Effect not fully known yet")
     reverse: BoolProperty(
-        name="Reverse Direction", default=False,
+        name="Reverse Direction", default=False, update=_redraw_patch_preview,
         description="Run the patch the other way (from the last to the first curve point): the items snapping onto "
                     "it face the other direction. The curves are not changed")
-    show_preview: BoolProperty(name="Show", default=True, description="Draw the patch outline in the viewport")
+    show_preview: BoolProperty(name="Show", default=True, update=_redraw_patch_preview, description="Draw the patch outline in the viewport")
 
 
 class AttachmentSlotsProperties(bpy.types.PropertyGroup):
@@ -280,7 +291,7 @@ class AttachmentSlotsProperties(bpy.types.PropertyGroup):
     slots: CollectionProperty(name="Variant Attachments", type=AttachmentSlotProperties)
     slots_index: IntProperty(name="Slots Index", default=-1)
     patches: CollectionProperty(name="Patch Attachments", type=ItemPatchProperties)
-    patches_index: IntProperty(name="Patches Index", default=-1)
+    patches_index: IntProperty(name="Patches Index", default=-1, update=_redraw_patch_preview)
 
 
 ATTACHMENT_PODIUM_REQUIRED_SLOTS = (1, 2, 3)

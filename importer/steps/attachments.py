@@ -1,5 +1,5 @@
 """VariantAttachments -> variant attachments (slots) on the item / variant collection (one per config entry: layout + options), each with
-a Points Collection source: a container in the _attachments_ collection holding one empty per point.
+a Collection of Empties source: a container in the _attachments_ collection holding one empty per point.
 
 Reverse of utils/Attachments.get_attachment_configs: positions relative to the item origin, rotations XYZ Euler in
 degrees. The config is in Blender space (ConfigAxes.ToBlender).

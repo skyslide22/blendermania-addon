@@ -5,7 +5,7 @@ particle emitters inside each. New structure: slots on the item / variant collec
 sources reference objects/collections; helpers live in the `_attachments_` storage collection.
 
 Migration (on file load and when the addon is enabled), per `_attachment_` collection:
-  slot on the nearest item / variant above it, same name/layout/options, a Points Collection source on the old
+  slot on the nearest item / variant above it, same name/layout/options, a Collection of Empties source on the old
   collection when it holds empties, a Particles source per emitter; the old collection becomes a container inside the
   storage. `_attachments_` names get the new infix.
 """

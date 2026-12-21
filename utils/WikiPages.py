@@ -56,11 +56,18 @@ WIKI_TOPICS = {
         "classic": "Legacy-07.-Exporting",
         "extended": "Standard-70.-Exporting-Items"
     },
+    "features": {
+        "extended": "Standard-07.-Features"
+    },
     "gates": {
         "extended": "Standard-21.-Gates-&-Trigger-Effects"
     },
     "grouping": {
         "extended": "Standard-05.-Mesh-Grouping"
+    },
+    "help": {
+        "classic": "Bugs-&-Help",
+        "extended": "Bugs-&-Help"
     },
     "icons": {
         "extended": "Standard-74.-Item-Icons-&-Badges"
@@ -70,6 +77,9 @@ WIKI_TOPICS = {
     },
     "internal_assets": {
         "extended": "Standard-61.-Internal-Game-Assets"
+    },
+    "item_import": {
+        "extended": "Standard-63.-Importing-Items"
     },
     "item_properties": {
         "extended": "Standard-04.-Item-Properties"
@@ -141,6 +151,9 @@ WIKI_TOPICS = {
     "start": {
         "classic": "Legacy-01.-Install-&-Configuration",
         "extended": "Standard-01.-Getting-Started"
+    },
+    "texture_mods": {
+        "extended": "Standard-64.-Texture-Mods"
     },
     "textures": {
         "extended": "Standard-62.-Textures-&-Bitmaps"

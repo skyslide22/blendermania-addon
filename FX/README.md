@@ -105,6 +105,10 @@ drawn as camera facing sprites, for every GPU model of the effect, for the activ
 | GPU spawn `U04`, `U11`, `U12` | rate (1/s), speed (m/s), speed variation: found in game tests (*From GPU spawn*) |
 | `Bitmap`, `TextureAtlasDimX/Y` | bitmap asset image; atlas cell over life / random / first (game behaviour unknown) |
 
+Big scopes: at most *Max FX systems* placements are drawn (active, selected, then nearest to the view; the Preview
+panel says "showing N of M"), and a redraw computes new work for ~40 ms only, then draws what is ready and continues
+on the next redraws (activating a collection with 120 FX froze Blender for ~16 s before).
+
 Rate, speed, spread and spawn shape are **preview-only** (the spawn fields are unknown) and never exported.
 Not shown: effect node logic (conditions, sub systems, variables), `BitmapOverLife`, colour/hue, rotation,
 blend modes, mesh/splash particles, lights. Files from the old particle-system preview get a cleanup button.
@@ -128,3 +132,20 @@ Not used: *Ground Point Count* (meaning unknown) and the normal bitmap. *Scale V
   editor). Sound nodes without a sound are left out on export (warning).
 - Templates from tested recipes (generator `FxResearch/tools/make_addon_templates.py`): Firework Rocket, Podium
   Burst, Finish Fireworks, Smoke While Driving, Spiral Sprinkler.
+
+## Master FX (shared system + variable overrides, 2026-12-21)
+An fx empty can use another fx empty's system (`tm_fx.source`, *FX ▸ Master*, same file or linked) and store only
+variable default overrides (`tm_fx.overrides`, name -> number). Its own system is freed (a 100-emitter fx costs
+~0.6 MB per copy; a user costs a pointer and a few floats). Export (`api.export_fx`), checks, the preview and
+*Export JSON* use the resolved document: the master's system with the overrides written as defaults (Type 2 = U02
+float bits, Type 1 = U02 int, Type 0 = U01). Masters may themselves use a master (nearest override wins); loops
+are refused. The panel lists the master's variables: pencil = override, loop arrow = follow the master again;
+*Make Local* copies the resolved system into the empty. Overrides of names the master doesn't have are warnings.
+
+    api = importlib.import_module(addon_package + ".FX.api")   # e.g. "blendermania-addon" or "bl_ext.user_default.blendermania"
+    api.set_fx_source(item_fx, master_fx, {"Height": 120.0, "Hue": 0.3})   # replace=False keeps other overrides
+    api.set_fx_overrides(item_fx, {"Delay": 500.0}, replace=False)
+    api.fx_variables(item_fx)      # [(name, type, default from the master)]
+    api.detach_fx_source(item_fx)  # own copy again
+
+In game every item still gets a full fx system (the converter embeds it); there is no shared fx file.

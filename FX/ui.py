@@ -2,7 +2,8 @@ import bpy
 
 from . import api, bridge, curves
 from . import schema as S
-from .props import ROOT_CLASS, class_name_of, get_schema, on_key, settings_of
+from .props import (FLOAT_BIT_FIELDS, ROOT_CLASS, VARIABLE_CLASS, class_name_of, get_schema, on_key, real_key,
+                    settings_of)
 from ..utils.Constants import PANEL_CLASS_COMMON_DEFAULT_PROPS
 from ..ui.widgets.asset_picker import draw_asset_field
 from ..ui.widgets.template_picker import draw_template_buttons
@@ -24,6 +25,12 @@ def _op(layout, idname, text="", icon="NONE", **kw):
     for k, v in kw.items():
         setattr(op, k, v)
     return op
+
+
+def _float_bits(pg, f) -> bool:
+    """a Variable's default/min/max of a float variable (Type 2): stored as int32 bits, drawn as the real number"""
+    return (f.key in FLOAT_BIT_FIELDS and class_name_of(pg) == VARIABLE_CLASS
+            and str(getattr(pg, "Type", "")) == "2")
 
 
 def draw_field(layout, pg, f, settings, path):
@@ -104,7 +111,7 @@ def draw_field(layout, pg, f, settings, path):
                 row.prop(pg, f.key, index=r * 3 + c, text="")
     else:
         row = layout.row(align=True)
-        row.prop(pg, f.key, text=label)
+        row.prop(pg, real_key(f.key) if _float_bits(pg, f) else f.key, text=label)
         if bridge.is_changed(settings, path, pg, f):
             _op(row, "tm_fx.reset", "", "LOOP_BACK", path=path, key=f.key)
 
@@ -177,6 +184,16 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         obj = context.object
         lay = self.layout
         row = lay.row(align=True)
+        row.prop(s, "source", text="Master")
+        if s.source is not None:
+            _op(row, "tm_fx.source", "", "RESTRICT_SELECT_OFF", action="SELECT")
+            _op(row, "tm_fx.source", "", "UNLINKED", action="DETACH")
+            draw_overrides(lay, obj, s)
+            row = lay.row(align=True)
+            row.operator("tm_fx.export_json", text="Export JSON", icon="EXPORT")
+            _draw_report(lay, obj)
+            return
+        row = lay.row(align=True)
         row.operator("tm_fx.import_gbx", text="Import GBX", icon="IMPORT")
         row.operator("tm_fx.import_json", text="Import JSON", icon="IMPORT")
         row.operator("tm_fx.export_json", text="Export JSON", icon="EXPORT")
@@ -190,20 +207,60 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         row = lay.row(align=True)
         row.prop(s, "mode", expand=True)
         lay.prop(s, "search", icon="VIEWZOOM")
-
-        issues, warnings = api.fx_report(obj)
-        if issues:
-            box = lay.box()
-            box.alert = True
-            for msg in issues:
-                box.label(text=msg, icon="CANCEL")
-        if warnings:
-            box = lay.box()
-            for msg in warnings:
-                box.label(text=msg, icon="ERROR")
+        _draw_report(lay, obj)
 
 
-class TMFX_PT_tree(_Panel, bpy.types.Panel):
+def draw_overrides(lay, obj, s):
+    """variables of the master: overridden ones editable (reset follows the master again), the others read only"""
+    own = {o.name: o for o in s.overrides}
+    box = lay.box()
+    box.label(text="Variable defaults (others follow the master)", icon="DRIVER")
+    names = set()
+    col = box.column(align=True)
+    for name, t, value in api.fx_variables(obj):
+        names.add(name)
+        row = col.row(align=True)
+        if value is None:
+            row.label(text=f"{name}: no number default (type {t})")
+        elif name in own:
+            row.prop(own[name], "value", text=name)
+            _op(row, "tm_fx.override", "", "LOOP_BACK", name=name, action="REMOVE")
+        else:
+            row.label(text=name)
+            row.label(text=f"{value:g}" if t != 0 else ("true" if value else "false"))
+            _op(row, "tm_fx.override", "", "GREASEPENCIL", name=name, action="ADD")
+    if not names:
+        col.label(text="The master has no variables")
+    for name in own:
+        if name not in names:
+            row = col.row(align=True)
+            row.alert = True
+            row.prop(own[name], "value", text=f"{name} (not in master)")
+            _op(row, "tm_fx.override", "", "X", name=name, action="REMOVE")
+
+
+def _draw_report(lay, obj):
+    issues, warnings = api.fx_report(obj)
+    if issues:
+        box = lay.box()
+        box.alert = True
+        for msg in issues:
+            box.label(text=msg, icon="CANCEL")
+    if warnings:
+        box = lay.box()
+        for msg in warnings:
+            box.label(text=msg, icon="ERROR")
+
+
+class _OwnData(_Panel):
+    """sub panels editing the fx system itself: not for fx nodes that use a master"""
+    @classmethod
+    def poll(cls, context):
+        s = settings_of(context)
+        return s is not None and s.source is None
+
+
+class TMFX_PT_tree(_OwnData, bpy.types.Panel):
     bl_label, bl_idname, bl_parent_id = "Structure", "TMFX_PT_tree", "TMFX_PT_main"
     bl_options = set()
 
@@ -216,7 +273,7 @@ class TMFX_PT_tree(_Panel, bpy.types.Panel):
             _op(col, "tm_fx.item", "", ic, action=a)
 
 
-class TMFX_PT_node(_Panel, bpy.types.Panel):
+class TMFX_PT_node(_OwnData, bpy.types.Panel):
     bl_label, bl_idname, bl_parent_id = "Selected node", "TMFX_PT_node", "TMFX_PT_main"
     bl_options = set()
 

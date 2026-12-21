@@ -92,6 +92,29 @@ def asset_image(props):
     return props.image
 
 
+# DXGI formats of block-compressed DDS (BC1..BC7, typeless/unorm/srgb/sf16/uf16/snorm)
+_DXGI_BLOCK_COMPRESSED = set(range(70, 85)) | set(range(94, 100))
+_FOURCC_BLOCK_COMPRESSED = {b"DXT1", b"DXT2", b"DXT3", b"DXT4", b"DXT5", b"ATI1", b"ATI2", b"BC4U", b"BC4S",
+                            b"BC5U", b"BC5S"}
+
+
+def dds_is_block_compressed(path) -> bool | None:
+    """True for a block-compressed .dds (DXT1-5 / BC1-7), False for an uncompressed one, None if the file is not a
+    readable dds. Particle fx bitmaps need block compression: an uncompressed B8G8R8A8 dds shows NO particles in game
+    (FxResearch round 34, same image as DXT5 shows)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(148)
+    except OSError:
+        return None
+    if len(head) < 128 or head[:4] != b"DDS ":
+        return None
+    fourcc = head[84:88]
+    if fourcc == b"DX10":
+        return len(head) >= 132 and int.from_bytes(head[128:132], "little") in _DXGI_BLOCK_COMPRESSED
+    return fourcc in _FOURCC_BLOCK_COMPRESSED
+
+
 def resolve_image_file(img):
     """Absolute file for a record. rel_path is library-root-relative (no '//' prefix)."""
     return blend_dir(img) / img.tm_image_asset.rel_path
@@ -326,6 +349,21 @@ def _finish_custom_preview(mat):
     mat.diffuse_color = (1.0, 1.0, 1.0, 1.0)
 
 
+def use_rendered_preview(mat) -> None:
+    """thumbnail rendered by Blender from the material itself (and again after every change) instead of a fixed one:
+    copies of asset library materials keep the library's custom thumbnail, which Blender never re-renders (a color
+    or texture change wouldn't show). Same size in the file (one 128 px image), rendered only when shown."""
+    prv = getattr(mat, "preview", None) if mat is not None and mat.library is None else None
+    if prv is None:
+        return
+    for attr in ("is_image_custom", "is_icon_custom"):
+        try:
+            if getattr(prv, attr):
+                setattr(prv, attr, False)       # clears it, Blender renders a new one when it is drawn
+        except (AttributeError, TypeError, ReferenceError):
+            pass
+
+
 def sync_preview(mat):
     """Idempotent: (re)builds the preview node tree from mat.tm_asset_properties.
     The builder is chosen by asset type in PREVIEW_BUILDERS (below)."""
@@ -334,6 +372,9 @@ def sync_preview(mat):
     if mat.node_tree is None:          # Blender 5.x materials normally have one already
         mat.use_nodes = True
     PREVIEW_BUILDERS.get(mat.tm_asset_properties.asset_type, _sync_image_preview)(mat)
+    # materials of this file (not asset library entries, which keep their typed thumbnail): rendered thumbnail
+    if mat.asset_data is None and mat.tm_asset_properties.asset_type in ("CUSTOMMATERIAL", "TEXTURESET"):
+        use_rendered_preview(mat)
 
 
 def _sync_image_preview(mat):

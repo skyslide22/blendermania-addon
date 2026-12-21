@@ -5,7 +5,7 @@ from ..utils import MaterialAssetsLibrary as MAL
 
 
 class TM_OT_RepairLibraryMaterials(Operator):
-    """Materials linked from a Material Library file that no longer exists: replace them with the same materials of the installed library (online library: downloads them)"""
+    """Materials linked from a library file that no longer exists, or link materials whose textures are missing: replace them with the same materials of the installed Material Library (online library: downloads them). Veget, FX and own textures are relinked by file name instead"""
     bl_idname = "view3d.tm_repair_library_materials"
     bl_label = "Replace Missing Library Materials"
     bl_options = {"REGISTER", "UNDO"}
@@ -16,8 +16,9 @@ class TM_OT_RepairLibraryMaterials(Operator):
 
     def draw(self, context):
         col = self.layout.column(align=True)
-        col.label(text=f"{MAL.missing_library_material_count()} material(s) are linked from a library file that no longer exists.")
-        col.label(text="They are replaced by full copies from the installed Material Library.")
+        col.label(text=f"{MAL.missing_library_material_count()} material(s) come from a missing library file or miss their textures.")
+        col.label(text="They are replaced by full copies from the installed Material Library;")
+        col.label(text="link, physics, gameplay and colour settings are kept.")
         col.separator()
         warn = col.column(align=True)
         warn.alert = True

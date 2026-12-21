@@ -1,6 +1,7 @@
 import bpy
 import gpu
 import numpy as np
+from mathutils import Vector
 from gpu_extras.batch import batch_for_shader
 
 from ...properties.AttachmentProperties import (
@@ -18,8 +19,8 @@ from ...properties.PropertyIdentifiers import CollectionProp
 from ...utils.Constants import *
 from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
-    get_attachment_placeholder_kind, get_placeholder_object,
-    get_patches, get_patch_edges, get_patch_warnings,
+    get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
+    get_patches, get_patch_edges, get_patch_warnings, patch_frame,
 )
 from ...utils.FunctionsV2 import (
     get_item_root, is_attachments_collection, is_collection_ignored, is_inside_attachments_collection,
@@ -49,6 +50,7 @@ def _draw_patch_row(layout, item, index):
     sub = row.row(align=True)
     sub.alignment = 'RIGHT'
     sub.label(text=item.group or "-")
+    sub.prop(item, "show_preview", text="", emboss=False, icon='HIDE_OFF' if item.show_preview else 'HIDE_ON')
 
 def _draw_slot_row(layout, item, index):
     row = layout.row(align=True)
@@ -56,6 +58,8 @@ def _draw_slot_row(layout, item, index):
     sub = row.row(align=True)
     sub.alignment = 'RIGHT'
     sub.label(text=f"L{item.layout}  {len(item.sources)} src  {len(item.options)} opt")
+    sub.prop(item, "show_placeholder", text="", emboss=False,
+             icon='HIDE_OFF' if item.show_placeholder else 'HIDE_ON')
 
 def register_attachment_callbacks():
     global _draw_handle
@@ -202,6 +206,27 @@ _preview_patches: list = []
 _PATCH_COLOR_A = (1.0, 0.55, 0.1, 1.0)    # edge A orange
 _PATCH_COLOR_B = (0.2, 0.8, 1.0, 1.0)     # edge B cyan
 _PATCH_COLOR_RUNG = (0.9, 0.9, 0.9, 0.5)
+_PATCH_COLOR_FRONT = (1.0, 0.9, 0.1, 1.0)      # expected item front of the selected patch, yellow
+_PATCH_COLOR_UP = (0.35, 0.55, 1.0, 1.0)       # item up, blue
+_PATCH_COLOR_DOWN = (1.0, 0.15, 0.15, 1.0)     # item up pointing down (placed upside down), red
+_active_patches: list = []   # the selected patch of every owner: gets the run + facing arrows
+
+
+def _arrow(pos, col, base, direction, length, color):
+    """line + 2 head strokes (in the horizontal plane) from base along direction"""
+    d = Vector(direction)
+    if d.length < 1e-6:
+        return
+    d.normalize()
+    tip = base + d * length
+    side = d.cross(Vector((0.0, 0.0, 1.0)))
+    if side.length < 1e-6:
+        side = Vector((1.0, 0.0, 0.0))
+    side.normalize()
+    head = length * 0.25
+    for p, q in ((base, tip), (tip, tip - d * head + side * head * 0.6), (tip, tip - d * head - side * head * 0.6)):
+        pos += [p[:], q[:]]
+        col += [color, color]
 
 
 def _draw_patches():
@@ -233,7 +258,20 @@ def _draw_patches():
                 tip = mid0 + d * 1.5
                 pos += [mid0[:], tip[:]]
                 col += [_PATCH_COLOR_RUNG] * 2
+    for patch in _active_patches:
+        try:
+            frame = patch_frame(patch)
+        except ReferenceError:
+            continue
+        if frame is None:
+            continue
+        mid, v, across, up, front = frame
+        base = mid + Vector((0.0, 0.0, 0.05))
+        _arrow(pos, col, base, v, 2.5, _PATCH_COLOR_RUNG)
+        _arrow(pos, col, base, front, 3.5, _PATCH_COLOR_FRONT)
+        _arrow(pos, col, base, up, 3.0, _PATCH_COLOR_UP if up.z >= 0.0 else _PATCH_COLOR_DOWN)
     _preview_patches.clear()
+    _active_patches.clear()
     if not pos:
         return
     shader = gpu.shader.from_builtin('SMOOTH_COLOR')
@@ -287,7 +325,11 @@ def _draw_attachment_placeholders():
             continue
         if c.hide_viewport or is_collection_ignored(c):
             continue
-        _preview_patches.extend(p for p in get_patches(c) or () if p.show_preview)
+        patches = get_patches(c) or ()
+        _preview_patches.extend(p for p in patches if p.show_preview)
+        props = getattr(c, CollectionProp.ATTACHMENT_SLOTS, None)
+        if props is not None and 0 <= props.patches_index < len(patches) and patches[props.patches_index].show_preview:
+            _active_patches.append(patches[props.patches_index])
         for slot in get_slots(c) or ():
             if not slot.show_placeholder:
                 continue
@@ -406,15 +448,19 @@ def draw_slot_source(layout, source, index):
         _pointer_row(col, source, "reference", text="Reference", target="REFERENCE")
         sub = col.row(align=True)
         sub.prop(source, "orientation", text="")
+        if source.orientation == ORIENT_TOWARD_REFERENCE:
+            sub.prop(source, "tilt_to_reference", text="", icon='ORIENTATION_GIMBAL', toggle=True)
         sub.prop(source, "yaw_offset", text="Yaw")
         if source.orientation == ORIENT_WORLD_DIR:
             _draw_world_dir(col, source)
         col.separator(type='LINE')
         col.label(text="Fill", icon='CURVE_PATH')
-        draw_patch_fill(col, source.fill)
+        draw_patch_fill(col, source.fill, used_spacings=source_used_spacings(source))
     else:
         sub = col.row(align=True)
         sub.prop(source, "point_orientation", text="")
+        if source.point_orientation == ORIENT_TOWARD_REFERENCE:
+            sub.prop(source, "tilt_to_reference", text="", icon='ORIENTATION_GIMBAL', toggle=True)
         # a single empty keeping its own rotation is rotated on the empty itself; yaw is for many points at once
         if not (source.kind == SOURCE_EMPTY and source.point_orientation == ORIENT_OWN) or source.yaw_offset:
             sub.prop(source, "yaw_offset", text="Yaw")
@@ -526,10 +572,16 @@ def _draw_patch_detail(layout, patch, index):
     row.context_pointer_set("tm_patch", patch)
     row.prop(patch, "reverse", toggle=True, icon='ARROW_LEFTRIGHT')
     row.operator("view3d.tm_patch_swap_edges", icon='UV_SYNC_SELECT')
+    row.operator("view3d.tm_patch_flip_up", icon='MOD_MIRROR')
     edges = get_patch_edges(patch)
     if edges is not None:
         length = sum((q - p).length for p, q in zip(edges[0], edges[0][1:]))
         box.label(text=f"{len(edges[0])} points per edge, edge A {length:.2f} m", icon='INFO')
+        frame = patch_frame(patch, edges)
+        if frame is not None and frame[3].z < 0.0:
+            box.label(text="Items are placed upside down (item up points down)", icon='ERROR')
+        if patch.show_preview:
+            box.label(text="Arrows: white run, blue item up (red: down), yellow front", icon='ORIENTATION_GIMBAL')
     _draw_warnings(box, get_patch_warnings(patch))
     adv = box.column(align=True)
     adv.prop(patch, "point_spacing")

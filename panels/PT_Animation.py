@@ -65,6 +65,30 @@ class TM_OT_PreviewTogglePlay(Operator):
         return {'FINISHED'}
 
 
+class TM_OT_PreviewAllOff(Operator):
+    bl_idname = "tm.preview_all_off"
+    bl_label = "Preview Off"
+    bl_description = ("Switch every Blendermania preview off (moving parts, UV, FX, tree leaves, lights) and pause "
+                      "the clock: nothing is computed or drawn for the preview anymore")
+
+    def execute(self, context):
+        scene = context.scene
+        if scene.tm_preview_use_timeline:
+            screen = context.screen
+            if screen is not None and screen.is_animation_playing:
+                bpy.ops.screen.animation_cancel(restore_frame=False)
+        else:
+            scene.tm_preview_playing = False
+        fx = getattr(scene, "tm_fx_preview", None)
+        if fx is not None:
+            fx.show = False
+            fx.show_trees = False
+        for prop in ("tm_preview_uv_anims", "tm_preview_light_anims", "tm_preview_enabled"):
+            if getattr(scene, prop, False):
+                setattr(scene, prop, False)
+        return {'FINISHED'}
+
+
 def draw_auto_keying_warning(layout, context) -> bool:
     """Blender's Auto Keying turns every move into a keyframe; keyframes make objects jump back on frame
     changes and are ignored by Trackmania. Returns True when the warning was drawn."""
@@ -142,6 +166,10 @@ def draw_preview(l, ctx):
             body.use_property_split = True
             body.use_property_decorate = False
             body.prop(fx, "game_phase")
+            body.prop(fx, "max_fx")
+        from ..FX.preview import STATUS
+        if STATUS["total"] > STATUS["shown"]:
+            l.label(text=f"FX: showing {STATUS['shown']} of {STATUS['total']} (active, selected, nearest)", icon='INFO')
     if getattr(s, "tm_preview_light_anims", False) and not _viewport_shows_lights(ctx):
         l.label(text="Lights show in Rendered view, or Material Preview with Scene Lights", icon='INFO')
 
@@ -151,6 +179,9 @@ def draw_preview(l, ctx):
     r.scale_y = 1.2
     r.operator(TM_OT_PreviewTogglePlay.bl_idname, text="Pause" if playing else "Play",
                icon='PAUSE' if playing else 'PLAY', depress=playing)
+    from ..utils.Animations import any_preview_active
+    if any_preview_active(s):
+        r.operator(TM_OT_PreviewAllOff.bl_idname, text="Off", icon='QUIT')
     r = col.row(align=True)
     if s.tm_preview_use_timeline:
         r.label(text=f"Timeline: frame {s.frame_current}", icon='TIME')
@@ -251,6 +282,8 @@ def draw_header_controls(self, context):
         sub.prop(s, "tm_preview_time", text="")
     if s.tm_preview_use_timeline or active:
         row.operator(MY_OT_reset_value.bl_idname, text="", icon='LOOP_BACK')
+    if active:
+        row.operator(TM_OT_PreviewAllOff.bl_idname, text="", icon='QUIT')
     row.popover(panel=TM_PT_Preview_Header.bl_idname, text="" if active else "Preview")
 
 
@@ -260,6 +293,7 @@ _keymaps = []
 def register_preview_header():
     bpy.utils.register_class(TM_OT_PreviewTogglePlay)
     bpy.utils.register_class(TM_OT_PreviewFitTimeline)
+    bpy.utils.register_class(TM_OT_PreviewAllOff)
     bpy.types.VIEW3D_HT_header.append(draw_header_controls)
     kc = bpy.context.window_manager.keyconfigs.addon
     if kc:
@@ -273,5 +307,6 @@ def unregister_preview_header():
         km.keymap_items.remove(kmi)
     _keymaps.clear()
     bpy.types.VIEW3D_HT_header.remove(draw_header_controls)
+    bpy.utils.unregister_class(TM_OT_PreviewAllOff)
     bpy.utils.unregister_class(TM_OT_PreviewFitTimeline)
     bpy.utils.unregister_class(TM_OT_PreviewTogglePlay)

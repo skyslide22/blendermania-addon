@@ -324,6 +324,7 @@ classes = (
     TM_OT_Items_Attachment_HidePlaceholder,
     TM_OT_Items_Attachment_SelectSources,
     TM_OT_Items_Patch_SwapEdges,
+    TM_OT_Items_Patch_FlipUp,
     TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2
@@ -379,6 +380,7 @@ classes = (
     TM_OT_Materials_ClearBaseMaterial,
     TM_OT_Materials_CreateLocal,
     TM_OT_Materials_RenameLocal,
+    TM_OT_Materials_MigrateToLibrary,
     TM_OT_Materials_RevertCustomColor,
     TM_OT_Materials_CloseInvalidPanel,
     

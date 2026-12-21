@@ -455,6 +455,27 @@ def draw_convert_panel(self:Panel) -> None:
         # col.alignment = "RIGHT"
         # col.label(text=f"""{embed_size_percent}""")
 
+    draw_far_reference_notes(layout)
+
+
+def draw_far_reference_notes(layout) -> None:
+    """asset files too far above an item (the game places it only with at most 4 folders): links made / warnings"""
+    items = [i for i in get_convert_items_props() if i.ref_warnings or i.ref_notes]
+    if not items:
+        return
+    box = layout.box()
+    col = box.column(align=True)
+    if any(i.ref_warnings for i in items):
+        col.label(text="Far asset files: these items can't be placed in the editor", icon="ERROR")
+    else:
+        col.label(text="Far asset files: reached through folder links", icon="LINKED")
+    for item in items:
+        for line in item.ref_warnings.splitlines():
+            row = col.row()
+            row.alert = True
+            row.label(text=f"{item.name}: {line}")
+        for line in item.ref_notes.splitlines():
+            col.label(text=f"{item.name}: {line}")
 
 
 class TM_PT_ExportV2_Options(Panel):
@@ -473,6 +494,7 @@ class TM_PT_ExportV2_Options(Panel):
         tm_props = get_global_props()
         col = self.layout.column()
         col.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
+        col.prop(tm_props, "CB_assetFolderLinks")
         col.label(text="Moving group without collision")
         col.prop(tm_props, "LI_movingMissingCollision", text="")
 

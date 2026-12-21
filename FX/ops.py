@@ -94,7 +94,8 @@ class TMFX_OT_export(_Base, ExportHelper):
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
 
     def execute(self, context):
-        doc = bridge.export_document(_s(context))
+        from . import api
+        doc = api.export_fx(context.object)      # a master's system with this node's overrides
         for p in codec.validate(get_schema(), doc["vfx"])[:8]:
             self.report({"WARNING"}, p)
         with open(self.filepath, "w", encoding="utf-8") as fh:
@@ -222,7 +223,66 @@ class TMFX_OT_goto(_Base):
         return {"FINISHED"}
 
 
-_CLASSES = (TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
+class TMFX_OT_override(_Base):
+    """Override the default of this variable (ADD) or follow the master again (REMOVE)"""
+    bl_idname, bl_label = "tm_fx.override", "Override variable"
+    name: StringProperty()
+    action: EnumProperty(items=[(a, a.title(), "") for a in ("ADD", "REMOVE")])
+
+    @classmethod
+    def description(cls, context, props):
+        return ("Follow the master's default again" if props.action == "REMOVE"
+                else "Override the master's default of this variable for this FX empty")
+
+    def execute(self, context):
+        from . import api
+        obj = context.object
+        if self.action == "ADD":
+            value = next((v for n, _t, v in api.fx_variables(obj) if n == self.name), 0.0)
+            api.set_fx_overrides(obj, {self.name: value or 0.0}, replace=False)
+        else:
+            ov = _s(context).overrides
+            for i in reversed(range(len(ov))):
+                if ov[i].name == self.name:
+                    ov.remove(i)
+            api.touch(obj)
+        return {"FINISHED"}
+
+
+class TMFX_OT_source(_Base):
+    bl_idname, bl_label = "tm_fx.source", "Master FX"
+    action: EnumProperty(items=[("SELECT", "Select", ""), ("DETACH", "Make Local", "")])
+
+    @classmethod
+    def description(cls, context, props):
+        return ("Select the master FX empty to edit it (edits reach every FX empty using it)"
+                if props.action == "SELECT" else
+                "Copy the master's FX system with these overrides into this FX empty and remove the master "
+                "(the copy is stored in this object: large FX systems make the file bigger)")
+
+    def execute(self, context):
+        from . import api
+        obj = context.object
+        if self.action == "DETACH":
+            for w in api.detach_fx_source(obj):
+                print("tm_fx detach:", w)
+            return {"FINISHED"}
+        master = _s(context).source
+        if master is None:
+            return {"CANCELLED"}
+        if master.name not in context.view_layer.objects:
+            self.report({"WARNING"}, f"<{master.name}> is not in this view layer (linked or excluded): "
+                                     "edit it in its own file / collection")
+            return {"CANCELLED"}
+        for o in context.selected_objects:
+            o.select_set(False)
+        master.hide_set(False)
+        master.select_set(True)
+        context.view_layer.objects.active = master
+        return {"FINISHED"}
+
+
+_CLASSES = (TMFX_OT_override, TMFX_OT_source, TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
             TMFX_OT_reset, TMFX_OT_edit, TMFX_OT_goto)
 
 

@@ -1,0 +1,302 @@
+"""Far asset references of exported items, and folder links (junctions) that bring them close.
+
+The game only loads an item whose external references (Texture.Gbx, Sound.Gbx, ... in an asset library) climb at
+most MAX_CLIMB folders ("..\\" x4). With one more the item can't be placed in the editor (no crash, no log; in-game
+tests FwPlaceTest1-3). Other ways to write the reference don't help: an AncestorLevel or Items-relative path doesn't
+place, useFile 1 CRASHES the game. What works: a folder link (junction) to the library at most 4 folders above the
+item, the reference goes through it (no copies, FwPlaceTest3 J06 + FwPlaceTest8 SJ06, sprite and sound load).
+
+The converter resolves links to real paths, so it always writes the far form. After a convert, fix_far_refs()
+reads the item's reference table and rewrites far references through a link: an existing one (any folder 1-4 levels
+above the item holding a link to the library) or a new one `_Assets_<library>` in the folder 4 levels up (so items
+of one project share it). Embedded maps don't need it (EmbedItems moves items to the map root), EmbedItems 3.2+
+stores the files once and makes the link again when extracting.
+
+Reference table (uncompressed, after the header user data): num_nodes u32, num_external u32, [ancestor_level u32,
+folders (count, (name, sub folders)*), (flags u32, name | resource index, node index u32, use_file u32,
+folder index u32 (only with a name))*]. Folder indices are 1-based in depth-first order, 0 = the file's own folder.
+"""
+
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import threading
+
+MAX_CLIMB = 4
+LIB_MARKER = "blendermania_asset_library.json"
+LINK_PREFIX = "_Assets_"
+
+_LINK_LOCK = threading.Lock()   # converts run in parallel threads and may want the same link
+
+
+# ---------------------------------------------------------------------------------------------------- ref table
+def _rd_u32(b: bytes, o: int) -> tuple[int, int]:
+    return struct.unpack_from("<I", b, o)[0], o + 4
+
+
+def _rd_str(b: bytes, o: int) -> tuple[str, int]:
+    n, o = _rd_u32(b, o)
+    if n > 0x10000:
+        raise ValueError("string too long")
+    return b[o:o + n].decode("utf-8"), o + n
+
+
+def _w_str(s: str) -> bytes:
+    e = s.encode("utf-8")
+    return struct.pack("<I", len(e)) + e
+
+
+def read_ref_table(b: bytes):
+    """(start, end, ancestor_level, refs) of a GBX v6 file; refs = [(flags, name_or_resource, node, use_file, folders)]
+    with folders = list of folder names (may start with '..'); None if the file has no reference table"""
+    if b[:3] != b"GBX" or struct.unpack_from("<H", b, 3)[0] != 6 or b[8:9] != b"R":
+        return None
+    o = 3 + 2 + 4 + 4
+    user, o = _rd_u32(b, o)
+    o += user
+    _nodes, o = _rd_u32(b, o)
+    start = o
+    n_ext, o = _rd_u32(b, o)
+    if n_ext == 0:
+        return None
+    if n_ext > 100000:
+        raise ValueError("too many references")
+    anc, o = _rd_u32(b, o)
+    dirs: list[list[str]] = []
+
+    def rd(o: int, parent: list[str]) -> int:
+        n, o = _rd_u32(b, o)
+        if n > 10000:
+            raise ValueError("too many folders")
+        for _ in range(n):
+            name, o = _rd_str(b, o)
+            full = parent + [name]
+            dirs.append(full)
+            o = rd(o, full)
+        return o
+    o = rd(o, [])
+    refs = []
+    for _ in range(n_ext):
+        flags, o = _rd_u32(b, o)
+        if flags & 4:
+            res, o = _rd_u32(b, o)
+            node, o = _rd_u32(b, o)
+            uf, o = _rd_u32(b, o)
+            refs.append((flags, res, node, uf, None))
+        else:
+            name, o = _rd_str(b, o)
+            node, o = _rd_u32(b, o)
+            uf, o = _rd_u32(b, o)
+            di, o = _rd_u32(b, o)
+            folders = dirs[di - 1] if 0 < di <= len(dirs) else []
+            refs.append((flags, name, node, uf, list(folders)))
+    return start, o, anc, refs
+
+
+def write_ref_table(anc: int, refs) -> bytes:
+    """reference table bytes (num_external onwards) for refs as read_ref_table returns them"""
+    tree: dict = {}
+    for *_, folders in refs:
+        node = tree
+        for d in folders or []:
+            node = node.setdefault(d, {})
+    order: list[tuple[str, ...]] = []
+
+    def wr(node: dict, parent: list[str]) -> bytes:
+        out = struct.pack("<I", len(node))
+        for name, sub in node.items():
+            order.append(tuple(parent + [name]))
+            out += _w_str(name) + wr(sub, parent + [name])
+        return out
+    out = struct.pack("<I", len(refs)) + struct.pack("<I", anc) + wr(tree, [])
+    for flags, name, node, uf, folders in refs:
+        if folders is None:
+            out += struct.pack("<IIII", flags, name, node, uf)
+        else:
+            di = order.index(tuple(folders)) + 1 if folders else 0
+            out += struct.pack("<I", flags) + _w_str(name) + struct.pack("<III", node, uf, di)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- paths
+def _climb(rel: str) -> int:
+    n = 0
+    for part in rel.replace("\\", "/").split("/"):
+        if part != "..":
+            break
+        n += 1
+    return n
+
+
+def _items_root(path: str) -> str | None:
+    """the Items folder above path (real path), None if there is none"""
+    d = os.path.dirname(path)
+    while True:
+        if os.path.basename(d).lower() == "items":
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def library_root(target: str, items: str) -> str:
+    """folder the link points to: the asset library holding target (marker file or a .blend), else its folder"""
+    d = os.path.dirname(target)
+    while len(d) > len(items) and d.lower().startswith(items.lower()):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            names = []
+        if LIB_MARKER in names or any(n.lower().endswith(".blend") for n in names):
+            return d
+        d = os.path.dirname(d)
+    return os.path.dirname(target)
+
+
+def _same(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _link_target(path: str) -> str | None:
+    """real path a folder link points to, None if path is no link"""
+    try:
+        if not os.path.isdir(path):
+            return None
+        if os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path)):
+            return os.path.realpath(path)
+    except OSError:
+        pass
+    return None
+
+
+def make_junction(link: str, target: str) -> str | None:
+    """creates a junction (no admin rights needed; a symbolic link elsewhere); error text or None"""
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode != 0 or not os.path.isdir(link):
+                return (r.stdout + r.stderr).strip() or f"mklink failed ({r.returncode})"
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except OSError as e:
+        return str(e)
+    return None
+
+
+def _find_or_make_link(item_dir: str, items: str, lib: str, depth: int) -> tuple[str | None, str, bool]:
+    """(link path, problem, created): an existing link to lib 1-4 folders above the item, else a new one 4 up"""
+    ups = [item_dir]
+    for _ in range(min(MAX_CLIMB, depth)):
+        ups.append(os.path.dirname(ups[-1]))
+    with _LINK_LOCK:
+        for folder in ups[1:]:
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for n in names:
+                p = os.path.join(folder, n)
+                t = _link_target(p)
+                if t and _same(t, lib):
+                    return p, "", False
+        parent = ups[-1]
+        base = LINK_PREFIX + os.path.basename(lib)
+        link = os.path.join(parent, base)
+        i = 2
+        while os.path.lexists(link):
+            link = os.path.join(parent, f"{base}_{i}")
+            i += 1
+        err = make_junction(link, lib)
+        if err:
+            return None, f"can't create the folder link {link}: {err}", False
+        return link, "", True
+
+
+# ---------------------------------------------------------------------------------------------------- main
+def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], list[str]]:
+    """checks the references of an exported item; with make_links, far ones are rewritten through folder links.
+    Returns (notes, warnings): notes = links used/created, warnings = references the game won't load."""
+    notes: list[str] = []
+    warnings: list[str] = []
+    real = os.path.realpath(item_path)
+    try:
+        with open(real, "rb") as f:
+            data = f.read()
+        table = read_ref_table(data)
+    except (OSError, ValueError, struct.error, IndexError, UnicodeDecodeError) as e:
+        return notes, [f"can't read the references: {e}"]
+    if table is None:
+        return notes, warnings
+    start, end, anc, refs = table
+    item_dir = os.path.dirname(real)
+    items = _items_root(real)
+    base = item_dir
+    for _ in range(anc):
+        base = os.path.dirname(base)
+
+    new_refs = []
+    changed = False
+    warned: set[str] = set()
+    libs: dict[str, tuple[str, bool]] = {}   # library -> (link, created by this call)
+    for ref in refs:
+        flags, name, node, uf, folders = ref
+        if folders is None:
+            new_refs.append(ref)
+            continue
+        target = os.path.normpath(os.path.join(base, *folders, name))
+        rel = os.path.relpath(target, item_dir)
+        climb = _climb(rel)
+        if climb <= MAX_CLIMB:
+            if anc == 0:
+                new_refs.append(ref)
+            else:                       # the game doesn't place AncestorLevel refs: plain relative form
+                parts = rel.split(os.sep)
+                new_refs.append((flags, parts[-1], node, uf, parts[:-1]))
+                changed = True
+            continue
+        short = os.path.basename(target)
+        if not make_links or items is None:
+            if short in warned:
+                new_refs.append(ref)
+                continue
+            warned.add(short)
+            warnings.append(f"{short} is {climb} folders up (the game loads at most {MAX_CLIMB}): the item can't be "
+                            "placed in the editor. Turn on 'Folder links for far assets' or move the item closer")
+            new_refs.append(ref)
+            continue
+        depth = len(os.path.relpath(item_dir, items).split(os.sep)) if not _same(item_dir, items) else 0
+        lib = library_root(target, items)
+        if lib in libs:
+            (link, _), problem = libs[lib], ""
+        else:
+            link, problem, created = _find_or_make_link(item_dir, items, lib, depth)
+            if link:
+                libs[lib] = (link, created)
+        via = os.path.relpath(os.path.join(link, os.path.relpath(target, lib)), item_dir) if link else ""
+        if not link or _climb(via) > MAX_CLIMB:
+            new_refs.append(ref)
+            if short in warned:
+                continue
+            warned.add(short)
+            warnings.append(f"{short} is {climb} folders up (the game loads at most {MAX_CLIMB}) and no folder link "
+                            f"fits: {problem or 'library too far'}")
+            continue
+        parts = via.split(os.sep)
+        new_refs.append((flags, parts[-1], node, uf, parts[:-1]))
+        changed = True
+
+    for lib, (link, created) in libs.items():
+        notes.append(f"{'created' if created else 'uses'} folder link {os.path.relpath(link, items)} -> "
+                     f"{os.path.relpath(lib, items)}")
+
+    if changed:
+        try:
+            with open(real, "wb") as f:
+                f.write(data[:start] + write_ref_table(0, new_refs) + data[end:])
+        except OSError as e:
+            return [], [f"can't rewrite the references: {e}"]
+    return notes, warnings

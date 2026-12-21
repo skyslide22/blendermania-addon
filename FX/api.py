@@ -3,7 +3,15 @@
     from ..FX import api as fx_api
     if fx_api.is_fx_node(obj):
         doc = fx_api.export_fx(obj, asset_ref)   # ItemConfig.ParticleFx[].Fx
+
+Master FX: an fx node can use another fx node's system (``tm_fx.source``, same file or linked) and only override
+variable defaults (``tm_fx.overrides``), so many items share one definition without a copy each:
+
+    fx_api.set_fx_source(item_fx, master_fx, {"Height": 120.0, "Hue": 0.3})
+    fx_api.export_fx(item_fx)    # the master's document with these variable defaults
 """
+import struct
+
 import bpy
 
 from . import bridge, codec, fxexpr
@@ -15,10 +23,185 @@ def _settings(obj):
     return getattr(obj, OBJECT_ATTR)
 
 
+# ---- master FX (source + variable overrides)
+def fx_chain(obj) -> list:
+    """``[obj, its master, the master's master, ...]``; stops at a node without master, a master that is no fx node
+    or a cycle (see fx_source_problem)"""
+    chain, seen = [obj], {obj.as_pointer()}
+    src = getattr(_settings(obj), "source", None)
+    while src is not None and is_fx_node(src) and src.as_pointer() not in seen:
+        chain.append(src)
+        seen.add(src.as_pointer())
+        src = getattr(_settings(src), "source", None)
+    return chain
+
+
+def fx_source(obj):
+    """the fx node whose system ``obj`` uses (``obj`` itself when it has no master)"""
+    return fx_chain(obj)[-1]
+
+
+def fx_source_problem(obj) -> str:
+    """why the master chain of ``obj`` is broken ('' = fine)"""
+    chain = fx_chain(obj)
+    src = getattr(_settings(chain[-1]), "source", None)
+    if src is None:
+        return ""
+    if not is_fx_node(src):
+        return f"master <{src.name}> is no FX empty"
+    return f"master chain loops back to <{src.name}>"
+
+
+def fx_overrides(obj) -> dict:
+    """variable name -> default of ``obj`` and its masters (the nearest one wins)"""
+    out = {}
+    for ob in reversed(fx_chain(obj)[:-1]):
+        for o in _settings(ob).overrides:
+            if o.name:
+                out[o.name] = o.value
+    return out
+
+
+def _bits(value: float) -> int:
+    return struct.unpack("<i", struct.pack("<f", float(value)))[0]
+
+
+def _from_bits(i) -> float:
+    try:
+        return struct.unpack("<f", struct.pack("<i", int(i)))[0]
+    except (struct.error, TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def variable_value(var_props: dict):
+    """default of a wire Variable (``props``) as number, None for types without a number default"""
+    t = var_props.get("Type", 2)
+    if t == 2:
+        return _from_bits(var_props.get("U02", 0))
+    if t == 1:
+        return float(var_props.get("U02", 0))
+    if t == 0:
+        return 1.0 if var_props.get("U01") else 0.0
+    return None
+
+
+def apply_overrides(vfx: dict, overrides: dict) -> list:
+    """write ``overrides`` (name -> number) as variable defaults into wire system ``vfx``; returns the names that are
+    no variable of it (or of a type without a number default)"""
+    found = set()
+    for v in (vfx.get("props") or {}).get("Variables") or []:
+        p = v.setdefault("props", {})
+        name = p.get("Name")
+        if name not in overrides:
+            continue
+        val, t = overrides[name], p.get("Type", 2)
+        if t == 2:
+            p["U02"] = _bits(val)
+        elif t == 1:
+            p["U02"] = int(round(val))
+        elif t == 0:
+            p["U01"] = bool(val)
+        else:
+            continue
+        found.add(name)
+    return [n for n in overrides if n not in found]
+
+
+_VARS = {}              # fx node pointer -> (fx_cache_key, fx_variables), the panel draws them every redraw
+
+
+def fx_variables(obj) -> list[tuple[str, int, float | None]]:
+    """(name, type, default) of the variables ``obj`` exports, without the overrides of ``obj`` itself (= what the
+    master gives it). Cached until the fx data changes."""
+    key = fx_cache_key(obj)
+    hit = _VARS.get(obj.as_pointer())
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    if len(_VARS) > 256:
+        _VARS.clear()
+    out = _fx_variables(obj)
+    _VARS[obj.as_pointer()] = (key, out)
+    return out
+
+
+def _fx_variables(obj) -> list:
+    try:
+        doc = bridge.export_document(_settings(fx_source(obj)))
+    except Exception:
+        return []
+    chain = fx_chain(obj)
+    inherited = {}
+    for ob in reversed(chain[1:-1]):
+        inherited.update({o.name: o.value for o in _settings(ob).overrides if o.name})
+    apply_overrides(doc["vfx"], inherited)
+    out = []
+    for v in doc["vfx"].get("props", {}).get("Variables") or []:
+        p = v.get("props") or {}
+        out.append((p.get("Name", ""), p.get("Type", 2), variable_value(p)))
+    return out
+
+
+def set_fx_source(obj, master, overrides: dict | None = None, replace: bool = True) -> None:
+    """Make ``obj`` (an empty, marked as FX if it is not yet) use ``master``'s fx system with ``overrides``
+    (variable name -> default: float for Type 2, int for Type 1, 0/1 for Type 0). ``master`` None removes the master
+    (``obj`` gets an empty fx system, see detach_fx_source to keep the result). ``replace`` False keeps the other
+    overrides. ``obj``'s own fx data is freed: only the pointer and the overrides are stored."""
+    from ..properties.PropertyIdentifiers import ObjectProp
+    if master is not None:
+        if not is_fx_node(master):
+            raise ValueError(f"{master.name} is no FX empty")
+        if obj in fx_chain(master):
+            raise ValueError(f"{master.name} uses {obj.name}: masters can not loop")
+    if not getattr(obj, ObjectProp.PARTICLE_FX, False):
+        setattr(obj, ObjectProp.PARTICLE_FX, True)
+    s = _settings(obj)
+    free_data(s)
+    s.source = master          # update callback: inits an own (empty) system when master is None
+    if overrides is not None:
+        set_fx_overrides(obj, overrides, replace)
+    touch(obj)
+
+
+def set_fx_overrides(obj, overrides: dict, replace: bool = True) -> None:
+    """set variable default overrides (name -> number); ``replace`` drops the overrides not in ``overrides``"""
+    s = _settings(obj)
+    old = {o.name: o.value for o in s.overrides} if not replace else {}
+    old.update({str(k): float(v) for k, v in overrides.items()})
+    s.overrides.clear()
+    for name in sorted(old):
+        o = s.overrides.add()
+        o.name, o.value = name, old[name]
+    touch(obj)
+
+
+def detach_fx_source(obj) -> list:
+    """give ``obj`` its own copy of the resolved fx system (master + overrides) and remove the master"""
+    doc = export_fx(obj)
+    s = _settings(obj)
+    s.source = None
+    s.overrides.clear()
+    free_data(s)
+    touch(obj)
+    return bridge.import_document(s, doc)
+
+
+def free_data(s) -> None:
+    """drop the stored fx system of settings ``s`` (it may be a full copy of ~0.5 MB)"""
+    s.outline.clear()
+    s.template_json = ""
+    s.schema_id = ""
+    s.selected_path = "vfx"
+    s.property_unset("vfx")
+
+
 def export_fx(obj, asset_ref=None):
     """``{"format", "vfx"}`` document. ``asset_ref(material) -> asset id`` registers the
-    bitmap assets of the item (see ItemConfigBuilder._asset_ref); default: material name."""
-    doc = bridge.export_document(_settings(obj), asset_ref)
+    bitmap assets of the item (see ItemConfigBuilder._asset_ref); default: material name.
+    A node with a master exports the master's system with the override variable defaults."""
+    doc = bridge.export_document(_settings(fx_source(obj)), asset_ref)
+    overrides = fx_overrides(obj)
+    if overrides:
+        apply_overrides(doc["vfx"], overrides)
     _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
     return doc
 
@@ -57,14 +240,17 @@ def import_fx(obj, data, as_template=False) -> list:
 
 def init_fx(obj) -> None:
     """Called when an object becomes a particle fx node."""
-    if is_fx_node(obj):
+    if is_fx_node(obj) and _settings(obj).source is None:
         bridge.init_document(_settings(obj))
 
 
 def get_fx_issues(obj) -> list:
     """Errors that make the converter fail (empty list = exportable)."""
     issues = []
-    s = _settings(obj)
+    problem = fx_source_problem(obj)
+    if problem:
+        issues.append(f"<{obj.name}>: {problem}")
+    s = _settings(fx_source(obj))
     try:
         doc = export_fx(obj)
     except Exception as e:   # never let validation break the export dialog
@@ -73,7 +259,7 @@ def get_fx_issues(obj) -> list:
     if root.get("props", {}).get("Type", -1) < 0:
         issues.append(f"<{obj.name}>: root effect node has no type")
     from .schema import ASSET_REFS
-    for mat in bridge.used_assets(s.vfx, ROOT_CLASS):
+    for mat in bridge.used_document_assets(s):
         props = mat.tm_asset_properties
         if props.asset_type not in ASSET_REFS.values():
             issues.append(f"<{obj.name}>: asset <{mat.name}> is no bitmap or sound asset")
@@ -88,8 +274,8 @@ _REPORTS = {}           # fx node pointer -> (key, (issues, warnings))
 
 
 def fx_cache_key(obj) -> tuple:
-    """changes whenever the fx data of ``obj`` may have changed (edits, import, undo, file load)"""
-    return (_EPOCH[0], _GEN.get(obj.as_pointer(), 0))
+    """changes whenever the fx data of ``obj`` (or of its masters) may have changed (edits, import, undo, file load)"""
+    return (_EPOCH[0],) + tuple((o.as_pointer(), _GEN.get(o.as_pointer(), 0)) for o in fx_chain(obj))
 
 
 def touch(obj=None) -> None:
@@ -114,6 +300,7 @@ def on_depsgraph_update(scene, depsgraph) -> None:
 def on_reload(*_args) -> None:
     touch()
     _REPORTS.clear()
+    _VARS.clear()
 
 
 def fx_report(obj) -> tuple[list, list]:
@@ -133,9 +320,11 @@ def fx_report(obj) -> tuple[list, list]:
 def get_fx_warnings(obj) -> list:
     """Expressions the game ignores (no crash, but the node does nothing) and variables that can not hold a number."""
     try:
-        doc = bridge.export_document(_settings(obj))
+        doc = bridge.export_document(_settings(fx_source(obj)))
+        unknown = apply_overrides(doc["vfx"], fx_overrides(obj))
         empty = _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
         out = [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[1]]
+        out += [f"<{obj.name}>: override '{n}' is no number variable of the master: ignored" for n in unknown]
         if empty:
             out.append(f"<{obj.name}>: {empty} sound node(s) without a sound: left out on export (pick a Sound asset)")
         return out

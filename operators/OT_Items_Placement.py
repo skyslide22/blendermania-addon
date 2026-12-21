@@ -357,6 +357,47 @@ class TM_OT_Items_Patch_SwapEdges(Operator):
             self.report({'ERROR'}, "No patch in context")
             return {'CANCELLED'}
         patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
+        _redraw_viewports(context)
+        return {'FINISHED'}
+
+
+def _redraw_viewports(context):
+    for area in context.screen.areas if context.screen else ():
+        area.tag_redraw()
+
+
+class TM_OT_Items_Patch_FlipUp(Operator):
+    bl_idname = "view3d.tm_patch_flip_up"
+    bl_label = "Flip Up"
+    bl_description = ("Turn the items placed on this patch upside down (their up = run direction x edge A->B). "
+                      "Done by Reverse Direction or Swap Edges, whichever keeps the item front (yellow arrow)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from ..utils.Attachments import patch_frame
+        patch = getattr(context, "tm_patch", None)
+        if patch is None:
+            self.report({'ERROR'}, "No patch in context")
+            return {'CANCELLED'}
+        before = patch_frame(patch)
+        if before is None:
+            self.report({'ERROR'}, "The patch needs edge A and edge B")
+            return {'CANCELLED'}
+        front = before[4]
+        patch.reverse = not patch.reverse
+        after = patch_frame(patch)
+        keep_reverse = after is not None and after[4].dot(front)
+        patch.reverse = not patch.reverse
+        patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
+        after = patch_frame(patch)
+        keep_swap = after is not None and after[4].dot(front)
+        if keep_reverse is not None and keep_reverse > keep_swap + 1e-6:
+            patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a   # undo the swap, reverse instead
+            patch.reverse = not patch.reverse
+            self.report({'INFO'}, "Flipped up by reversing the direction")
+        else:
+            self.report({'INFO'}, "Flipped up by swapping the edges")
+        _redraw_viewports(context)
         return {'FINISHED'}
 
 

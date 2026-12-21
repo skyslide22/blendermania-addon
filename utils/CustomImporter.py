@@ -1,4 +1,5 @@
 import io
+import os
 import zipfile
 
 import bpy
@@ -39,6 +40,8 @@ class ConvertResult():
         self.config = None
         self.embed_size = 0.0
         self.embed_refs: dict[str, float] = {}
+        self.ref_notes: list[str] = []      # folder links used / created (AssetFolderLinks)
+        self.ref_warnings: list[str] = []   # references the game won't load
         # bug reports (last_convert.json): the converter input of this item
         self.fbx_filepath = ""
         self.gbx_filepath = ""
@@ -52,6 +55,7 @@ class ItemConvert(threading.Thread):
                 icon_path: str="",
                 material_lib_path: str="",
                 target_type: ItemModel = ItemModel.Prefab,
+                folder_links: bool = True,
                 ) -> None:
         super(ItemConvert, self).__init__() #need to call init from Thread, otherwise error
         
@@ -100,6 +104,9 @@ class ItemConvert(threading.Thread):
 
         self.embed_size = 0.0
         self.embed_refs: dict[str, float] = {}  # referenced files (textures, ...) -> compressed kB
+        self.folder_links = folder_links
+        self.ref_notes: list[str] = []
+        self.ref_warnings: list[str] = []
 
     
     def add_progress_step(self, step: str, additional_infos: tuple=()) -> None:
@@ -148,6 +155,9 @@ class ItemConvert(threading.Thread):
         #         self.pascalcase_gbx_filenames()
             
             
+        if not self.convert_has_failed and self.game_is_trackmania2020:
+            self.check_far_references()
+
         if not self.convert_has_failed:
             self.embed_size = self.get_item_embed_size()
             self.embed_refs = self.get_referenced_files_sizes()
@@ -326,6 +336,19 @@ class ItemConvert(threading.Thread):
             self.add_progress_step(f"""Overwrite icon .Item.gbx failed""")
 
 
+    def check_far_references(self) -> None:
+        """the game only loads references that climb at most 4 folders: rewrite far ones through a folder link to
+        the asset library (or only warn when folder links are off), see AssetFolderLinks"""
+        from .AssetFolderLinks import fix_far_refs
+        try:
+            self.ref_notes, self.ref_warnings = fix_far_refs(self.gbx_item_filepath, self.folder_links)
+        except Exception as err:   # never fail a convert because of the check
+            self.ref_warnings = [f"reference check failed: {err}"]
+        for note in self.ref_notes:
+            self.add_progress_step(f"Far asset reference: {note}")
+        if self.ref_warnings:
+            self.add_progress_step("Far asset references (the item can't be placed in the editor)", tuple(self.ref_warnings))
+
     def get_referenced_files_sizes(self) -> dict[str, float]:
         """files the item references (Texture.Gbx, images, ...), embedded into a map together with the item"""
         from .EmbedSize import referenced_files_sizes
@@ -428,6 +451,8 @@ class ItemConvert(threading.Thread):
 
 _CONVERT_QUEUE = queue.Queue()
 _CONVERT_THREADS = []
+# dotnet converts running at once (configs are fast now: without a limit a big export starts one process per item)
+_CONVERT_SLOTS = threading.BoundedSemaphore(max(2, (os.cpu_count() or 4) - 1))
 _convert_timer_running = False
 
 _CONVERT_RESULTS = []
@@ -488,6 +513,7 @@ def start_batch_convert(items: list[ExportedItem]):
         item.game = GAMETYPE_TRACKMANIA2020 if is_game_trackmania2020() else GAMETYPE_MANIAPLANET
         item.target_type = ItemModel.Prefab if tm_props.LI_exportTargetType == ItemModel.Prefab else ItemModel.MeshModeler
         item.material_lib_path = get_global_props().ST_materialLibPath
+        item.folder_links = bool(getattr(tm_props, "CB_assetFolderLinks", True))
         try:
             generate_and_save_item_config(item)
         except OSError as err:   # config file locked (editor, antivirus, sync tool) or folder not writable
@@ -618,7 +644,8 @@ def _save_item_config(config: ItemConfig, filepath: str) -> None:
     """save item config to json file"""
     cfg_dict = item_config_to_dict(config)
     with open(filepath, "w", encoding="utf-8") as f:
-        json.dump(cfg_dict, f, ensure_ascii=False, indent=4)
+        # one-shot dumps without indent = C encoder; json.dump / indent use the Python one (~1 s per item with a big fx)
+        f.write(json.dumps(cfg_dict, ensure_ascii=False, separators=(",", ":")))
 
 def _process_convert_queue():
     """
@@ -919,17 +946,18 @@ def convert_fbx(item: ExportedItem) -> None:
 
     name = get_path_filename(item.fbx_path, remove_extension=True)
 
-    current_convert_timer = Timer()
-    current_convert_timer.start()
-    
     conversion = ItemConvert(
         fbxfilepath=item.fbx_path, 
         game=item.game, 
         icon_path=item.icon_path,
         material_lib_path=item.material_lib_path,
-        target_type=item.target_type)
-    conversion.start() #start the convert (call internal run())
-    conversion.join()  #waits until the thread terminated (function/convert is done..)
+        target_type=item.target_type,
+        folder_links=getattr(item, "folder_links", True))
+    with _CONVERT_SLOTS:
+        current_convert_timer = Timer()     # the convert itself, not the wait for a slot
+        current_convert_timer.start()
+        conversion.start() #start the convert (call internal run())
+        conversion.join()  #waits until the thread terminated (function/convert is done..)
     
     result = ConvertResult()
     result.name_raw = conversion.name_raw
@@ -943,6 +971,8 @@ def convert_fbx(item: ExportedItem) -> None:
     result.config                = item.config
     result.embed_size            = conversion.embed_size
     result.embed_refs            = conversion.embed_refs
+    result.ref_notes             = conversion.ref_notes
+    result.ref_warnings          = conversion.ref_warnings
     result.fbx_filepath          = conversion.fbx_filepath
     result.gbx_filepath          = conversion.gbx_item_filepath
     result.icon_path             = conversion.icon_path or ""
@@ -964,6 +994,8 @@ def convert_fbx(item: ExportedItem) -> None:
         "embed_size": result.embed_size,
         "embed_refs_size": sum(result.embed_refs.values()),
         "embed_refs": "\n".join(f"{kb:.3f}|{path}" for path, kb in result.embed_refs.items()),
+        "ref_notes": "\n".join(result.ref_notes),
+        "ref_warnings": "\n".join(result.ref_warnings),
     }
 
     _CONVERT_QUEUE.put( (_CONVERT_STEP_UPDATE, item.assigned_index, update, result, next(iter(item.objects), None)) )

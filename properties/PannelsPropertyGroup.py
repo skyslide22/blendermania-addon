@@ -81,6 +81,13 @@ def _set_ST_materialAddName_when_select_link_library(self, context):
     tm_props = get_global_props()
     if tm_props.LI_materialAction == "CREATE":
         self.ST_materialAddName = str(tm_props.LI_materialLinkLibrary)
+    # a link that takes a color starts with the color override on (loading a material sets its own value afterwards)
+    from ..utils.materialLib import material_supports_color
+    try:
+        if material_supports_color(str(self.LI_materialLinkLibrary), str(self.LI_materialCollectionLibrary)):
+            self.CB_materialUseCustomColor = True
+    except Exception as e:
+        debug(f"color check of link failed: {e}")
 
 
 def _set_CB_cfg_alignToWorldDir_when_set_interior(self, context):
@@ -290,6 +297,12 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
                     "(origin, pivot, magnet, icon only) need no material and are not checked",
         default=False)
+    CB_assetFolderLinks : BoolProperty(name="Folder links for far assets",
+        description="The game only places items whose asset files (textures, sounds of the asset library) are at most "
+                    "4 folders above them. On: a folder link (junction) to the library is made at most 4 folders above "
+                    "the item and the item uses it (no copies, works in the editor, maps embed it normally). "
+                    "Off: only a warning, the item can't be placed in the editor",
+        default=True)
     # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
     # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)
     LI_movingMissingCollision : EnumProperty(name="Moving Group w/o Collision",
@@ -393,7 +406,9 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
 
 
     #materials          
-    ST_selectedExistingMaterial : StringProperty(name="Material",                 update=updateMaterialSettings)
+    ST_selectedExistingMaterial : StringProperty(name="Material",                 update=updateMaterialSettings,
+                                                 search=searchUpdatableMaterials,
+                                                 description="Material of this file to update (asset library materials are not listed)")
     #LI_materials                : EnumProperty(name="Material",                   items=getMaterials, update=updateMaterialSettings)
     LI_materialAction           : EnumProperty(name="Material Action",            default=0, items=getMaterialActions(), update=onMaterialActionChanged)
     LI_materialKind             : EnumProperty(name="Material Type", default="LINK", items=[

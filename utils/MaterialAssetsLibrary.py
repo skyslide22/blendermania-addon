@@ -15,6 +15,7 @@ import re
 import json
 import shutil
 import threading
+import time
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -232,29 +233,142 @@ def missing_library_materials() -> dict:
         path = Path(bpy.path.abspath(lib.filepath))
         if path.name.lower() != MATERIAL_ASSETS_LIB_BLEND.lower() or path.is_file():
             continue
-        mats = [m for m in bpy.data.materials if m.library == lib]
+        mats = [m for m in bpy.data.materials if m.library == lib and m.users]   # replaced ones keep 0 users
         if mats:
             out[lib] = mats
     return out
 
 
-_missing_state = {"count": 0}
+def _missing_images() -> set:
+    return {img for img in bpy.data.images if _image_is_missing(img)}
+
+
+def _direct_images(mat) -> set:
+    """images used by the material's own nodes (not inside node groups)"""
+    if mat.node_tree is None:
+        return set()
+    return {n.image for n in mat.node_tree.nodes if getattr(n, "image", None) is not None}
+
+
+def _library_name_for(mat) -> str | None:
+    """library material for a local material: the one its shader came from, a library copy by name
+    (TM_ItemLamp_asset.001, also from the old addon asset library), else the material of its link"""
+    index = get_library_index()
+    if index is None:
+        return None
+    if mat.libraryAsset and mat.libraryAsset in index["by_name"]:
+        return mat.libraryAsset
+    base = _base_name(mat.name)
+    if base in index["by_name"]:
+        return base
+    if mat.link:
+        return find_library_material(mat.link, mat.libraryEnvironment or mat.environment)
+    return None
+
+
+def replaceable_materials(missing: set | None = None) -> dict:
+    """{local material: library material} of used link materials whose textures are missing (e.g. the old addon
+    textures in Items/_BlenderAssets/Textures) and that the Material Library has. Assets (Image, Bitmap, Texture
+    Set = veget, Custom Material = own textures, FX) and own base textures are never replaced: their images are
+    relinked by file name (ExternalData)."""
+    if missing is None:
+        missing = _missing_images()
+    if not missing or not has_material_library():
+        return {}
+    out = {}
+    for mat in bpy.data.materials:
+        if mat.library is not None or LIBRARY_TEMPLATE_PROP in mat:
+            continue
+        if mat.users <= (1 if mat.use_fake_user else 0):
+            continue
+        props = getattr(mat, "tm_asset_properties", None)
+        if (props is not None and props.is_asset) or mat.baseTexture:
+            continue
+        if not (_direct_images(mat) & missing):
+            continue
+        name = _library_name_for(mat)
+        if name:
+            out[mat] = name
+    return out
+
+
+def images_only_used_by_replaceable() -> set:
+    """missing images that only replaceable materials use: not relinked on load, the repair replaces the materials"""
+    missing = _missing_images()
+    mats = replaceable_materials(missing)
+    if not mats:
+        return set()
+    imgs = set()
+    for mat in mats:
+        imgs |= _direct_images(mat) & missing
+    users = bpy.data.user_map(subset=list(imgs))
+    return {img for img in imgs if all(u in mats for u in users.get(img, ()))}
+
+
+_COPIED_PROPS = ("gameType", "physicsId", "usePhysicsId", "gameplayId", "useGameplayId", "useColor", "surfaceColor",
+                 "model", "libraryEnvironment")
+
+
+def _replace_local_material(mat, library_material: str) -> bool:
+    """the material's shader + textures from the library; its Blendermania settings (link, physics, colour, ...) stay"""
+    new = _append_library_material(library_material)
+    if new is None:
+        return False
+    for prop in _COPIED_PROPS:
+        try:
+            setattr(new, prop, getattr(mat, prop))
+        except (AttributeError, TypeError):
+            pass
+    if mat.link:
+        new.link = mat.link
+    try:
+        new.environment = mat.environment
+    except TypeError:
+        pass
+    if not new.libraryEnvironment:
+        new.libraryEnvironment = mat.environment
+    new.isLibraryMaterial = True
+    new.baseTexture = ""
+    name = mat.name
+    mat.user_remap(new)
+    bpy.data.materials.remove(mat)
+    new.name = name
+    apply_library_material_color(new, (*new.surfaceColor, 1.0), new.useColor)
+    return True
+
+
+_missing_state = {"count": 0, "time": 0.0}
+_MISSING_STATE_MAX_AGE = 1.0    # seconds; relinks (Check Missing Files, File > External Data, undo) update it
 
 
 def missing_library_material_count() -> int:
-    """cached for panels, updated on load and after a repair"""
+    """for panels: cached, recomputed when older than a second (a few file checks, one per library file)"""
+    if time.monotonic() - _missing_state["time"] > _MISSING_STATE_MAX_AGE:
+        update_missing_library_state()
     return _missing_state["count"]
 
 
+def invalidate_missing_library_state() -> None:
+    """recount on the next panel draw (undo/redo, relinks)"""
+    _missing_state["time"] = 0.0
+
+
 def update_missing_library_state() -> int:
-    _missing_state["count"] = sum(len(m) for m in missing_library_materials().values())
+    try:
+        _missing_state["count"] = (sum(len(m) for m in missing_library_materials().values())
+                                   + len(replaceable_materials()))
+    except (AttributeError, ReferenceError):    # restricted context while registering
+        pass
+    _missing_state["time"] = time.monotonic()
     return _missing_state["count"]
 
 
 def repair_missing_library_materials() -> tuple[int, list[str]]:
     """linked materials of a missing library file -> local copies of the same library material from the installed
     library (offline copy, else the online library: downloads the needed bundles). Every user is remapped, the copy
-    takes over the name; the library entry is removed once nothing of it is used anymore. Returns (replaced, not found)."""
+    takes over the name; the library entry is removed once nothing of it is used anymore. Local link materials with
+    missing textures (replaceable_materials) get the library shader too. Remaining missing images are relinked by
+    file name afterwards (ExternalData, incl. the internal game assets). Returns (replaced, not found)."""
     relink_library_versions()                   # an offline copy is installed: relinking keeps the links
     replaced, failed = 0, []
     with library_batch():
@@ -288,7 +402,19 @@ def repair_missing_library_materials() -> tuple[int, list[str]]:
                 failed.extend(still)
             else:
                 bpy.data.libraries.remove(lib)
+        for mat, name in replaceable_materials().items():
+            old_name = mat.name
+            if _replace_local_material(mat, name):
+                replaced += 1
+                debug(f"material {old_name} with missing textures replaced by library material {name}")
+            else:
+                failed.append(old_name)
         repair_missing_image_files()
+    try:
+        from .ExternalData import check_external_data
+        check_external_data()                   # the rest (veget, FX, node groups): relink by file name
+    except Exception as e:
+        debug(f"relinking the remaining images failed: {e}")
     update_missing_library_state()
     return replaced, failed
 
@@ -615,6 +741,8 @@ def _local_copy(template: bpy.types.Material, name: str) -> bpy.types.Material:
     if color_node is not None:
         mat[LIBRARY_DEFAULT_COLOR] = list(color_node.outputs[0].default_value)
     setattr(mat, LIBRARY_ASSET_PROP, name)
+    from .AssetLibraryFunctions import use_rendered_preview
+    use_rendered_preview(mat)   # not the library's fixed thumbnail: the color set on the material shows in it
     from .MovingTexturePreview import wire_material
     wire_material(mat)   # atlas cell from moving groups with a moving texture (Moving Parts preview)
     return mat
@@ -643,6 +771,124 @@ def is_library_shader_material(mat: bpy.types.Material) -> bool:
     return bool(mat is not None and getattr(mat, LIBRARY_ASSET_PROP, ""))
 
 
+_ASSET_LIBRARY_MATERIAL_NAME = re.compile(r"(?i)^TM_.+_asset(\.\d{3,})?$")
+
+
+def is_library_asset_material(mat: bpy.types.Material) -> bool:
+    """a material of an asset library itself: linked (any library), or a Material Library material dragged in from the
+    Asset Browser with Append/Pack (tm_asset_id / TM_<link>_asset). Materials made with the material panel or the
+    importer carry the library material their shader was copied from (libraryAsset) and are the user's own."""
+    if mat.library is not None or LIBRARY_TEMPLATE_PROP in mat:
+        return True
+    if getattr(mat, LIBRARY_ASSET_PROP, ""):
+        return False
+    return "tm_asset_id" in mat or bool(_ASSET_LIBRARY_MATERIAL_NAME.match(mat.name))
+
+
+def is_updatable_material(mat: bpy.types.Material) -> bool:
+    """materials the material panel's Update lists: the ones of this file, not the asset library ones"""
+    return not is_library_asset_material(mat) and not getattr(mat, "is_grease_pencil", False)
+
+
+def current_material_color(mat: bpy.types.Material) -> tuple:
+    """rgba the export reads: cus_color node, else the Principled BSDF base color, else the viewport color"""
+    nodes = mat.node_tree.nodes if mat.use_nodes and mat.node_tree is not None else {}
+    if "cus_color" in nodes:
+        return tuple(nodes["cus_color"].outputs[0].default_value)
+    if "Principled BSDF" in nodes:
+        return tuple(nodes["Principled BSDF"].inputs["Base Color"].default_value)
+    return tuple(mat.diffuse_color)
+
+
+def exports_color(mat: bpy.types.Material) -> bool:
+    """whether the export writes the material's color (same rule as ItemConfigBuilder): library / materiallib materials
+    by their Use Color, old (legacy) link materials whenever the link is Custom* and the color has alpha"""
+    if getattr(mat, "isLibraryMaterial", False) or "tm_asset_id" in mat or _ASSET_LIBRARY_MATERIAL_NAME.match(mat.name):
+        return bool(mat.useColor)
+    return current_material_color(mat)[3] > 0 and mat.link.lower().startswith("custom")
+
+
+def materiallib_link_of(mat: bpy.types.Material) -> tuple[str, str] | None:
+    """(collection, MaterialLib.txt link) of a material's link: its own collection when it holds the link, else the
+    collection that has it (Stadium first, case-insensitive for old links). None if the MaterialLib doesn't know it."""
+    from .materialLib import get_materiallibrary_materials
+    link = getattr(mat, "link", "")
+    if not link:
+        return None
+    lib = get_materiallibrary_materials()
+    own = getattr(mat, "libraryEnvironment", "") or getattr(mat, "environment", "")
+    if link in lib.get(own, {}):
+        return own, link
+    collections = sorted(lib, key=lambda c: (c != "Stadium", c))
+    for collection in collections:
+        if link in lib[collection]:
+            return collection, link
+    low = link.lower()
+    for collection in collections:
+        for name in lib[collection]:
+            if name.lower() == low:
+                return collection, name
+    return None
+
+
+def migratable_link_materials() -> list:
+    """link materials of this file that don't use a Material Library shader (old addon shader materials, also
+    materials made while no library was installed): Migrate gives them the library shader"""
+    out = []
+    for mat in bpy.data.materials:
+        if is_library_asset_material(mat) or is_library_shader_material(mat) or getattr(mat, "is_grease_pencil", False):
+            continue
+        props = getattr(mat, "tm_asset_properties", None)
+        if (props is not None and props.is_asset) or mat.baseTexture or not mat.link:
+            continue
+        if str(mat.gameType).lower() != "trackmania2020":
+            continue
+        out.append(mat)
+    return out
+
+
+def migrate_link_material(mat: bpy.types.Material) -> str | None:
+    """old link material -> copy of the Material Library material of its link: users are remapped, the name stays,
+    physic, gameplay and color are kept (color only where the link supports it). Returns an error or None.
+    The passed material is removed on success."""
+    from .materialLib import material_supports_color
+    mapped = materiallib_link_of(mat)
+    if mapped is None:
+        return f"{mat.name}: link '{mat.link}' is not in the MaterialLib.txt"
+    collection, link = mapped
+    library_material = find_library_material(link, collection)
+    if not library_material:
+        return f"{mat.name}: no Material Library material for '{link}'"
+    color = current_material_color(mat)
+    mat.useColor = exports_color(mat) and material_supports_color(link, collection)
+    mat.surfaceColor = color[:3]
+    mat.link = link
+    mat.libraryEnvironment = collection
+    try:
+        mat.environment = collection
+    except TypeError:
+        pass
+    name = mat.name
+    if not _replace_local_material(mat, library_material):
+        return f"{name}: the Material Library material {library_material} could not be added"
+    debug(f"material {name} migrated to library material {library_material}")
+    return None
+
+
+def migrate_link_materials(mats: list) -> tuple[int, list[str]]:
+    """migrate_link_material for each, every library material appended once. Returns (migrated, errors)"""
+    done, errors = 0, []
+    with library_batch():
+        for mat in mats:
+            error = migrate_link_material(mat)
+            if error:
+                errors.append(error)
+            else:
+                done += 1
+    invalidate_missing_library_state()
+    return done, errors
+
+
 def apply_library_material_color(mat: bpy.types.Material, color, use_color: bool) -> None:
     """tint the library shader via its cus_color node (Custom* materials), restore the library color otherwise"""
     if mat is None or mat.node_tree is None:
@@ -650,6 +896,8 @@ def apply_library_material_color(mat: bpy.types.Material, color, use_color: bool
     node = mat.node_tree.nodes.get("cus_color")
     if node is None:
         return
+    from .AssetLibraryFunctions import use_rendered_preview
+    use_rendered_preview(mat)   # materials made before: still the library's fixed thumbnail
     if use_color:
         rgba = list(color)[:4]
         node.outputs[0].default_value = rgba + [1.0] * (4 - len(rgba))
