@@ -1,0 +1,12 @@
+{
+  "Axis": "Z",
+  "Min": 0,
+  "Max": 360,
+  "Segments": [
+    {
+      "Duration": 16000,
+      "Ease": "Linear",
+      "Reverse": false
+    }
+  ]
+}

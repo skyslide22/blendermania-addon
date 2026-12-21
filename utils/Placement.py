@@ -9,7 +9,8 @@ from ..properties import PlacementProperties
 
 from ..utils.FunctionsV2 import get_addon_templates_path
 
-from ..utils.ItemsExportV2Models import FILL_ALIGN_MAP, FILL_DIR_MAP, PlacementClass, Vec3, _decode
+from ..utils.ItemsExportV2Models import PlacementClass, Vec3, _decode
+from ..utils.PatchFill import fill_from_layout
 
 
 _template_cache = None
@@ -73,15 +74,7 @@ def apply_placement_class_template(placement_properties: PlacementProperties, pl
     for i, patch_layout in enumerate(placement_class.PatchLayouts):
         pl = placement_properties.LI_patchLayouts.add()
         pl.name = f"Patch Layout {i+1}"
-        pl.autoItemCount = patch_layout.ItemCount == 0
-        pl.itemCount = patch_layout.ItemCount
-        pl.itemSpacing = patch_layout.ItemSpacing
-        pl.fillAlignment = FILL_ALIGN_MAP[patch_layout.FillAlign]
-        pl.fillDirection = FILL_DIR_MAP[patch_layout.FillDir]
-        pl.fillOffsetU = patch_layout.FillOffsetU
-        pl.fillOffsetV = patch_layout.FillOffsetV
-        pl.normedPos = patch_layout.NormedPos
-        pl.altitude = patch_layout.Altitude
+        fill_from_layout(pl, patch_layout)
 
         pl.validForGroups.clear()
         for group in patch_layout.OnlyOnGroups:

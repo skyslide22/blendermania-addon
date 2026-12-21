@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import traceback
 
-from . import attachments, item, lights, materials, meshes, moving_groups, particle_fx, placement, trees, variants
+from . import attachments, item, lights, materials, meshes, moving_groups, particle_fx, patches, placement, trees, variants
 
 STEPS = (
     item,
@@ -25,6 +25,7 @@ STEPS = (
     lights,
     particle_fx,
     attachments,
+    patches,
 )
 
 # metadata that needs no step (or is only meaningful to the converter)

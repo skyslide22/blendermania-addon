@@ -1,0 +1,17 @@
+{
+  "Axis": "X",
+  "Min": 0,
+  "Max": 16,
+  "Segments": [
+    {
+      "Duration": 4000,
+      "Ease": "QuadInOut",
+      "Reverse": false
+    },
+    {
+      "Duration": 4000,
+      "Ease": "QuadInOut",
+      "Reverse": true
+    }
+  ]
+}

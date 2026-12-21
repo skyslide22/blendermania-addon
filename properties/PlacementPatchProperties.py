@@ -4,6 +4,8 @@ import bpy
 from bpy.props import *
 from ..utils.Functions import get_global_props
 from ..utils.Constants import * 
+# fill fields (count, spacing, align, direction, position, offsets): shared PatchFill
+from .PatchFillProperties import FILL_ALIGN_ITEMS, FILL_DIR_ITEMS, with_patch_fill
 
 
 def compatible_group_search(self, context, edit_text):
@@ -54,74 +56,9 @@ class PatchGroupRef(bpy.types.PropertyGroup):
         search_options={'SUGGESTION'},  # SUGGESTION = custom text allowed
     )
 
-FILL_ALIGN_ITEMS = [
-    ('FRONT', CHAR_RIGHT +" Front", "Align items from the front"),
-    ('CENTER', CHAR_HORIZONTAL +" Center", "Align items from the center"),
-    ('BACK', CHAR_LEFT +" Back", "Align items from the back")
-]
-FILL_DIR_ITEMS = [
-    ('LEFT/RIGHT', CHAR_HORIZONTAL +" Left/Right", "Fill items from the left/right"),
-    ('FRONT/BACK', CHAR_VERTICAL +" Front/Back", "Fill items from the front/back"),
-]
-
+@with_patch_fill
 class PlacementPatchProperties(bpy.types.PropertyGroup):
-    autoItemCount: bpy.props.BoolProperty(
-        name="Auto Item Count",
-        description="Automatically determine item count in this patch from spacing.",
-        default=True)
-    
-    itemCount: bpy.props.IntProperty(
-        name="Item Count",
-        description="Number of items to place in this patch",
-        default=0,
-        min=0,
-        step=1)
-    
-    itemSpacing: bpy.props.FloatProperty(
-        name="Item Spacing",
-        description="Spacing between items in this patch",
-        default=0.0,
-        soft_min=0,
-        step=100.0)
-
-    fillAlignment: bpy.props.EnumProperty(
-        name="Fill Alignment",
-        description="Alignment of items in this patch.",
-        items=FILL_ALIGN_ITEMS,
-        default='CENTER')
-
-    fillDirection: bpy.props.EnumProperty(
-        name="Fill Direction",
-        description="Direction to fill items in this patch.",
-        items=FILL_DIR_ITEMS,
-        default='LEFT/RIGHT')
-
-    fillOffsetU: bpy.props.FloatProperty(
-        name="Fill Offset U",
-        description="Offset in the left/right direction before filling items in this patch.",
-        default=0.0,
-        step=100)
-
-    fillOffsetV: bpy.props.FloatProperty(
-        name="Fill Offset V",
-        description="Offset in the front/back direction before filling items in this patch.",
-        default=0.0,
-        step=100)
-
-    normedPos: bpy.props.FloatProperty(
-        name="Horizontal Position",
-        description="Horizontal position of the item in this patch",
-        subtype='FACTOR',
-        default=0.5,
-        min=0,
-        max=1)
-
-    altitude: bpy.props.FloatProperty(
-        name="OffsetV",
-        description="Altitude of the item in this patch",
-        default=0,
-        step=1.0)
-
+    """one PatchLayout of the item's PlacementClass: a PatchFill + the groups it is valid for"""
     validForGroups: bpy.props.CollectionProperty(
         name="Patch Layouts", 
         type=PatchGroupRef,

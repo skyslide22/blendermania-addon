@@ -65,11 +65,12 @@ from .properties.LinkedMaterialsProperties  import *
 from .properties.MapObjectProperties        import *
 from .properties.PannelsPropertyGroup       import *
 from .properties.PlacementProperties        import *
-from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties
+from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, ItemPatchProperties, AttachmentSlotsProperties
 from .properties.VariantProperties          import VariantProperties
 from .properties.VegetTreeProperties        import PositionProperties, VegetTreeProperties
 from .properties.CollectionProperties       import *
 from .properties.ObjectProperties           import *
+from .properties.PatchFillProperties   import PatchFillProperties
 from .properties.PlacementPatchProperties   import *
 from .properties.LightProperties            import *
 from .properties.ItemConfigProperties       import *
@@ -157,9 +158,14 @@ object_eventlistner_owner = object()
 
 # register order matters for UI panel ordering
 classes = (
+    PatchFillProperties,
     AttachmentOptionEntryProperties,
     AttachmentOptionProperties,
     AttachmentProperties,
+    AttachmentSlotSourceProperties,
+    AttachmentSlotProperties,
+    ItemPatchProperties,
+    AttachmentSlotsProperties,
     VariantProperties,
     PositionProperties,
     VegetTreeProperties,
@@ -230,11 +236,13 @@ classes = (
     TM_PT_ItemCollection_Lightmap,
     TM_PT_ItemCollection_Scale,
     TM_PT_ItemCollection_Placement,
+    TM_PT_ItemCollection_AttachmentSlots,
     TM_PT_ItemCollection_LOD,
     TM_PT_ItemCollection_Icon,
     TM_PT_ItemCollection_Advanced,
 
     TM_PT_Items_SpecialCollectionManipulationV2,
+    TM_PT_GroupCollection_AttachmentSlots,
     TM_PT_Items_ObjectManipulationV2,
     TM_OT_Items_ObjectManipulationAddSocketItem,
     TM_OT_Items_ObjectManipulationAddTriggerItem,
@@ -310,10 +318,13 @@ classes = (
     TM_OT_Items_ItemConfig_UpdateBlendPlacementTemplate,
     TM_OT_Items_ItemConfig_RemoveUnusedBlendPlacementTemplates,
     *template_picker_classes,
-    TM_OT_Items_Attachment_LoadPreset,
     TM_OT_Items_Attachments_LoadPreset,
+    TM_OT_Items_Patch_ShowAll,
     TM_OT_Items_Attachment_ParticlePlaceholder,
     TM_OT_Items_Attachment_HidePlaceholder,
+    TM_OT_Items_Attachment_SelectSources,
+    TM_OT_Items_Patch_SwapEdges,
+    TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2
     # TM_PT_Items_ItemPlacement,
@@ -508,6 +519,8 @@ def register():
     register_light_properties()
     register_placement_callbacks()
     register_attachment_callbacks()
+    from .utils.AttachmentSlots import register_attachment_slots
+    register_attachment_slots()
     register_animation_preview()
     from .utils import ObjectAnimation, ExternalData
     ObjectAnimation.register()
@@ -621,6 +634,8 @@ def unregister():
 
     unregister_placement_callbacks()
     unregister_attachment_callbacks()
+    from .utils.AttachmentSlots import unregister_attachment_slots
+    unregister_attachment_slots()
     unregister_animation_preview()
     from .utils import ObjectAnimation, ExternalData
     ExternalData.unregister()

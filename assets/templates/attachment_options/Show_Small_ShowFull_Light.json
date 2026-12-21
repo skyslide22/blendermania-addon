@@ -1,0 +1,22 @@
+{
+  "Options": [
+    [
+      [
+        "Type",
+        "Show"
+      ],
+      [
+        "Size",
+        "Small"
+      ],
+      [
+        "Placement",
+        "ShowFull"
+      ],
+      [
+        "Variant",
+        "Light"
+      ]
+    ]
+  ]
+}

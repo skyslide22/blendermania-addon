@@ -123,12 +123,12 @@ class TM_OT_List_Add(bpy.types.Operator):
     bl_label = "Add"
     bl_options = {'UNDO'}
 
-    collection: bpy.props.StringProperty()
-    index_prop: bpy.props.StringProperty()
-    open_prop: bpy.props.StringProperty()
+    collection: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    index_prop: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    open_prop: bpy.props.StringProperty(options={'SKIP_SAVE'})
     copy_from: bpy.props.EnumProperty(
         items=[(WIDGET_NEW_ENTRY_MODE_NONE, "None", ""), (WIDGET_NEW_ENTRY_MODE_SELECTED, "Selected", ""), (WIDGET_NEW_ENTRY_MODE_LAST, "Last", "")],
-        default=WIDGET_NEW_ENTRY_MODE_NONE)
+        default=WIDGET_NEW_ENTRY_MODE_NONE, options={'SKIP_SAVE'})
 
     def execute(self, context):
         owner = getattr(context, "tm_list_owner", None)
@@ -173,9 +173,9 @@ class TM_OT_List_Remove(bpy.types.Operator):
     bl_label = "Remove"
     bl_options = {'UNDO'}
 
-    collection: bpy.props.StringProperty()
-    index_prop: bpy.props.StringProperty()
-    index: bpy.props.IntProperty(default=-1)   # -1 = use the active index
+    collection: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    index_prop: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    index: bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})   # -1 = use the active index
 
     def execute(self, context):
         owner = getattr(context, "tm_list_owner", None)
@@ -213,10 +213,10 @@ class TM_OT_List_Move(bpy.types.Operator):
     bl_label = "Move"
     bl_options = {'UNDO'}
 
-    collection: bpy.props.StringProperty()
-    index_prop: bpy.props.StringProperty()
-    index: bpy.props.IntProperty(default=-1)   # -1 = use the active index
-    direction: bpy.props.EnumProperty(items=[('UP', "Up", ""), ('DOWN', "Down", "")])
+    collection: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    index_prop: bpy.props.StringProperty(options={'SKIP_SAVE'})
+    index: bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})   # -1 = use the active index
+    direction: bpy.props.EnumProperty(items=[('UP', "Up", ""), ('DOWN', "Down", "")], options={'SKIP_SAVE'})
 
     def execute(self, context):
         owner = getattr(context, "tm_list_owner", None)

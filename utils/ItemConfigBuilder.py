@@ -19,7 +19,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import Constants
-from .Attachments import get_attachment_configs
+from .Attachments import get_attachment_configs, get_patch_configs
 from .AssetLibraryFunctions import blend_dir, gbx_rel_path, resolve_image_file
 from .FunctionsV2 import *
 from .ItemsExportV2Models import *
@@ -51,7 +51,8 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     instanced = _get_instanced_objects_with_world(item.objects)   # (object, world matrix) per instance occurrence
     _add_pivots_to_placement(cfg.Placement, item.objects, instanced)
     _add_magnets_to_placement(cfg.Placement, item.objects, instanced)
-    cfg.Attachments = get_attachment_configs(collection, item.objects, variants)
+    cfg.VariantAttachments = get_attachment_configs(collection, item.objects, variants)
+    cfg.PatchAttachments = get_patch_configs(collection, item.objects, variants)
     cfg.Variants = get_variant_configs(collection)
     cfg.Scale = item.scale
     # objects living in instanced collections share the flat Materials/Lights/Meshes lists (object names are unique in blender)

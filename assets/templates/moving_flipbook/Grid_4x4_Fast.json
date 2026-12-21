@@ -1,0 +1,71 @@
+{
+  "PerLine": 4,
+  "PerColumn": 4,
+  "TopToBottom": true,
+  "Steps": [
+    {
+      "Duration": 100,
+      "Texture": 0
+    },
+    {
+      "Duration": 100,
+      "Texture": 1
+    },
+    {
+      "Duration": 100,
+      "Texture": 2
+    },
+    {
+      "Duration": 100,
+      "Texture": 3
+    },
+    {
+      "Duration": 100,
+      "Texture": 4
+    },
+    {
+      "Duration": 100,
+      "Texture": 5
+    },
+    {
+      "Duration": 100,
+      "Texture": 6
+    },
+    {
+      "Duration": 100,
+      "Texture": 7
+    },
+    {
+      "Duration": 100,
+      "Texture": 8
+    },
+    {
+      "Duration": 100,
+      "Texture": 9
+    },
+    {
+      "Duration": 100,
+      "Texture": 10
+    },
+    {
+      "Duration": 100,
+      "Texture": 11
+    },
+    {
+      "Duration": 100,
+      "Texture": 12
+    },
+    {
+      "Duration": 100,
+      "Texture": 13
+    },
+    {
+      "Duration": 100,
+      "Texture": 14
+    },
+    {
+      "Duration": 100,
+      "Texture": 15
+    }
+  ]
+}

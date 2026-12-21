@@ -1,0 +1,17 @@
+{
+  "Axis": "Y",
+  "Min": 0,
+  "Max": 32,
+  "Segments": [
+    {
+      "Duration": 6000,
+      "Ease": "Linear",
+      "Reverse": false
+    },
+    {
+      "Duration": 6000,
+      "Ease": "Linear",
+      "Reverse": true
+    }
+  ]
+}

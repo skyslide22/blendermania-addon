@@ -212,6 +212,8 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
             continue
 
         for obj in list(objs) + template_objs:
+            if _only_in_attachments(obj):     # helpers (emitter planes, curves) are never exported
+                continue
             for slot in obj.material_slots:
                 mat = slot.material
                 if mat not in processed_materials: 
@@ -357,6 +359,13 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
     start_batch_convert(items_to_export)
 
 
+def _only_in_attachments(obj: bpy.types.Object) -> bool:
+    """object that only lives in _attachments_ collections (attachment helpers, not exported)"""
+    from .FunctionsV2 import is_helper_collection
+    cols = obj.users_collection
+    return bool(cols) and all(is_helper_collection(c) for c in cols)
+
+
 # objects whose mesh is not rendered or collided with, so they need no material
 _MATERIAL_FREE_PROPS = (
     ObjectProp.TRIGGER_WAYPOINT, ObjectProp.TRIGGER_EFFECT, ObjectProp.SOCKET, ObjectProp.ICON_ONLY,
@@ -367,7 +376,7 @@ def get_meshes_without_material(objects: list[bpy.types.Object]) -> list[str]:
     """names of exported meshes that expect a material but have faces without one (no slot or an empty slot)"""
     missing = []
     for obj in objects:
-        if obj.type != EXPORTABLE_OBJECT_MESH or obj.data is None:
+        if obj.type != EXPORTABLE_OBJECT_MESH or obj.data is None or _only_in_attachments(obj):
             continue
         if any(getattr(obj, prop, False) for prop in _MATERIAL_FREE_PROPS):
             continue

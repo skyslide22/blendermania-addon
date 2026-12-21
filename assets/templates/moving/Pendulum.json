@@ -1,0 +1,23 @@
+{
+  "IsKinematic": true,
+  "CastShadow": false,
+  "Translation": null,
+  "Rotation": {
+    "Axis": "X",
+    "Min": -45,
+    "Max": 45,
+    "Segments": [
+      {
+        "Duration": 1500,
+        "Ease": "QuadInOut",
+        "Reverse": false
+      },
+      {
+        "Duration": 1500,
+        "Ease": "QuadInOut",
+        "Reverse": true
+      }
+    ]
+  },
+  "Flipbook": null
+}

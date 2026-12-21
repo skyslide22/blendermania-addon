@@ -41,7 +41,8 @@ class CollectionProp(StrEnum):
     CONTAINER_GROUP = "tm_container_group"    # read-only bool derived from COLLECTION_TYPE
     ATTACHMENTS_GROUP = "tm_attachments_group"    # read-only bool derived from COLLECTION_TYPE
     ATTACHMENT_GROUP = "tm_attachment_group"      # read-only bool derived from COLLECTION_TYPE
-    ATTACHMENT = "tm_attachment"    # attachment settings (layout, options) of a collection inside an attachments collection
+    ATTACHMENT = "tm_attachment"    # OLD: attachment settings of an _attachment_ collection, only read by the migration
+    ATTACHMENT_SLOTS = "tm_attachment_slots"   # attachment slots (layout, options, point sources) of an item / variant
     VARIANT_GROUP = "tm_variant_group"            # read-only bool derived from COLLECTION_TYPE
     VARIANT = "tm_variant"          # variant settings (tags, ...) of a collection of type Variant
     TREE_MODEL_GROUP = "tm_tree_model_group"      # read-only bool derived from COLLECTION_TYPE

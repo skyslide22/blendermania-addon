@@ -1,6 +1,8 @@
 import bpy
 from bpy.props import *
 
+from .PatchFillProperties import PatchFillProperties
+
 
 # mirrors the enums of ItemPlacementUtils (GetPlacement*Tag), values as they are written into the item config
 ATTACHMENT_KEY_TYPE        = "Type"
@@ -93,7 +95,7 @@ class AttachmentOptionProperties(bpy.types.PropertyGroup):
 
 
 class AttachmentProperties(bpy.types.PropertyGroup):
-    """attachment definition of a collection inside an attachments collection"""
+    """OLD attachment definition of an _attachment_ collection; only read by the migration to attachment slots"""
     layout: IntProperty(
         name="Layout",
         description="Layout index/id of the attachment definition",
@@ -101,6 +103,184 @@ class AttachmentProperties(bpy.types.PropertyGroup):
     )
     options: CollectionProperty(name="Options", type=AttachmentOptionProperties)
     options_index: IntProperty(name="Options Index", default=-1)
+
+
+# -----------------------------
+# attachment slots (on the item / variant collection)
+# -----------------------------
+SOURCE_COLLECTION = "COLLECTION"
+SOURCE_EMPTY = "EMPTY"
+SOURCE_PARTICLES = "PARTICLES"
+SOURCE_CURVE = "CURVE"
+
+ORIENT_PATCH = "PATCH"
+ORIENT_ALWAYS_UP = "ALWAYS_UP"
+ORIENT_TOWARD_REFERENCE = "TOWARD_REFERENCE"
+ORIENT_WORLD_DIR = "WORLD_DIR"
+ORIENTATION_ITEMS = [
+    (ORIENT_PATCH, "Patch", "Forward along the curve, right toward the reference curve, up = patch normal (follows slopes and banking)"),
+    (ORIENT_ALWAYS_UP, "Always Up", "Up is world up, forward along the curve (horizontal)"),
+    (ORIENT_TOWARD_REFERENCE, "Toward Reference", "Up is world up, the front of the attached item faces the reference curve (without one: the curve's right)"),
+    (ORIENT_WORLD_DIR, "World Direction", "Up is world up, the front of the attached item faces a fixed world direction"),
+]
+
+# orientation of point sources (collection / empty / particles); curve sources use ORIENTATION_ITEMS
+ORIENT_OWN = "OWN"
+POINT_ORIENTATION_ITEMS = [
+    (ORIENT_OWN, "Own Rotation", "Every point keeps its own rotation (empty / particle)"),
+    (ORIENT_ALWAYS_UP, "Always Up", "Up is world up, the point keeps its own heading (made horizontal)"),
+    (ORIENT_TOWARD_REFERENCE, "Toward Reference", "Up is world up, the front of the attached item faces the nearest point of the reference curve"),
+    (ORIENT_WORLD_DIR, "World Direction", "Up is world up, the front of the attached item faces a fixed world direction"),
+]
+
+SOURCE_KIND_ITEMS = [
+    (SOURCE_COLLECTION, "Points Collection", "Every empty in the collection, nested collections included", 'OUTLINER_COLLECTION', 0),
+    (SOURCE_EMPTY, "Empty", "One empty: its position and rotation", 'EMPTY_AXIS', 1),
+    (SOURCE_PARTICLES, "Particles", "Every particle of an object's particle systems", 'PARTICLES', 2),
+    (SOURCE_CURVE, "Curve", "Points generated along a curve by a fill rule (like a patch layout), oriented by the "
+     "curve, an optional reference curve or a world direction", 'CURVE_DATA', 3),
+]
+
+
+def _storage_of(prop_owner):
+    """_attachments_ collection of the item / variant collection holding this source or patch"""
+    from ..utils.AttachmentSlots import get_slot_storage
+    owner = prop_owner.id_data
+    return get_slot_storage(owner) if isinstance(owner, bpy.types.Collection) else None
+
+def _in_storage(self, obj) -> bool:
+    """pickers only offer helpers of the own _attachments_ collection (anything else would be exported as part of
+    the item, or belongs to another item)"""
+    storage = _storage_of(self)
+    return storage is not None and storage.all_objects.get(obj.name) is obj
+
+def _poll_collection(self, col):
+    storage = _storage_of(self)
+    return storage is not None and (col == storage or col in storage.children_recursive)
+
+def _poll_empty(self, obj):
+    return obj.type == 'EMPTY' and obj.instance_type != 'COLLECTION' and _in_storage(self, obj)
+
+def _poll_emitter(self, obj):
+    return len(obj.particle_systems) > 0 and _in_storage(self, obj)
+
+def _poll_curve(self, obj):
+    return obj.type == 'CURVE' and _in_storage(self, obj)
+
+def _on_kind_changed(self, context):
+    # a new curve source: fill along the curve, on the curve, every 4 m (a PatchFill defaults to across/centre)
+    if self.kind == SOURCE_CURVE and not self.get("fill_initialised"):
+        self["fill_initialised"] = True
+        self.fill.fillDirection = 'FRONT/BACK'
+        self.fill.normedPos = 0.0
+        self.fill.itemSpacing = 4.0
+
+def _particle_system_search(self, context, edit_text):
+    obj = self.object
+    if obj is None:
+        return []
+    needle = edit_text.lower()
+    return [p.name for p in obj.particle_systems if needle in p.name.lower()]
+
+
+class AttachmentSlotSourceProperties(bpy.types.PropertyGroup):
+    """where the points of a slot come from; objects are referenced, the same object can feed several slots"""
+    kind: EnumProperty(name="Source", items=SOURCE_KIND_ITEMS, default=SOURCE_COLLECTION, update=_on_kind_changed)
+    collection: PointerProperty(
+        name="Collection", type=bpy.types.Collection, poll=_poll_collection,
+        description="Collection holding the points (empties), nested collections included")
+    empty: PointerProperty(
+        name="Empty", type=bpy.types.Object, poll=_poll_empty,
+        description="Empty defining one point")
+    object: PointerProperty(
+        name="Emitter", type=bpy.types.Object, poll=_poll_emitter,
+        description="Object with particle systems")
+    particle_system: StringProperty(
+        name="Particle System", default="",
+        description="Only this particle system, empty: all particle systems of the object",
+        search=_particle_system_search)
+    ignore_rotation: BoolProperty(
+        name="Ignore Rotation", default=False,
+        description="Use only the particle positions, points keep the emitter's rotation")
+    # curve
+    curve: PointerProperty(
+        name="Curve", type=bpy.types.Object, poll=_poll_curve,
+        description="Curve the points are generated along (edge A of the patch), every spline is filled")
+    reference: PointerProperty(
+        name="Reference", type=bpy.types.Object, poll=_poll_curve,
+        description="Curve sources: optional second curve (edge B), across direction, Pos (norm) moves the points "
+                    "toward it; spline i pairs with its spline i (or its first spline). "
+                    "Point sources: the curve Toward Reference turns the points to")
+    fill: PointerProperty(name="Fill", type=PatchFillProperties)
+    orientation: EnumProperty(name="Orientation", items=ORIENTATION_ITEMS, default=ORIENT_PATCH)
+    point_orientation: EnumProperty(
+        name="Orientation", items=POINT_ORIENTATION_ITEMS, default=ORIENT_OWN,
+        description="Rotation of the points of this source (Toward Reference uses the Reference curve)")
+    world_dir: FloatVectorProperty(
+        name="World Direction", subtype='XYZ', size=3, default=(0.0, 1.0, 0.0),
+        description="Direction (Blender world axes, any length) the front of the attached items faces; only its "
+                    "horizontal part counts. The export converts the rotations to game axes")
+    yaw_offset: FloatProperty(
+        name="Yaw Offset", subtype='ANGLE', default=0.0,
+        description="Extra rotation of every point around its up axis (world vertical, except Own Rotation: "
+                    "the point's own up)")
+
+
+class AttachmentSlotProperties(bpy.types.PropertyGroup):
+    """one attachment slot (game: SPlacement): a layout, options (one must fit a variant's tags) and point sources"""
+    name: StringProperty(name="Name", default="Slot")
+    uid: StringProperty(name="Id", default="", options={'HIDDEN'},
+                        description="Links the attachment to its container in the _attachments_ collection")
+    layout: IntProperty(
+        name="Layout", default=0, min=0,
+        description="Layout index: right click on the placed item cycles the layouts")
+    options: CollectionProperty(name="Options", type=AttachmentOptionProperties)
+    options_index: IntProperty(name="Options Index", default=-1)
+    sources: CollectionProperty(name="Sources", type=AttachmentSlotSourceProperties)
+    sources_index: IntProperty(name="Sources Index", default=-1)
+    show_placeholder: BoolProperty(
+        name="Show Placeholder", default=True,
+        description="Draw the placeholder model at the points of this attachment (needs the placeholder models, see Show Placeholders)")
+
+
+def _patch_group_search(self, context, edit_text):
+    from ..utils.Constants import PLACEMENT_KNOWN_PATCH_GROUPS
+    return [g for g in PLACEMENT_KNOWN_PATCH_GROUPS if edit_text.lower() in g.lower()]
+
+
+class ItemPatchProperties(bpy.types.PropertyGroup):
+    """a placement patch of the item: the strip between edge A and edge B, PlacementClass items whose compatible
+    groups contain the group snap onto it (like on a block border). Written as a CPlugPlacementPatch."""
+    name: StringProperty(name="Name", default="Patch")
+    group: StringProperty(
+        name="Group", default="Border", search=_patch_group_search, search_options={'SUGGESTION'},
+        description="Patch group: items with this group in their Compatible Groups (Placement) snap onto the patch")
+    edge_a: PointerProperty(
+        name="Edge A", type=bpy.types.Object, poll=_poll_curve,
+        description="Curve of edge A (U = 0); V runs from its first to its last point")
+    edge_b: PointerProperty(
+        name="Edge B", type=bpy.types.Object, poll=_poll_curve,
+        description="Curve of edge B (U = 1), same direction as edge A")
+    point_spacing: FloatProperty(
+        name="Point Spacing", default=1.0, min=0.05, soft_max=8.0, unit='LENGTH',
+        description="Both edges are resampled with the same number of points, about this far apart (vanilla blocks: 1 m)")
+    frame_yaw: FloatProperty(
+        name="Frame Yaw", default=90.0, soft_min=-180.0, soft_max=180.0,
+        description="Rotation of the patch frame around up in degrees (vanilla borders 90, curved roads 0, tops 180). "
+                    "Effect not fully known yet")
+    reverse: BoolProperty(
+        name="Reverse Direction", default=False,
+        description="Run the patch the other way (from the last to the first curve point): the items snapping onto "
+                    "it face the other direction. The curves are not changed")
+    show_preview: BoolProperty(name="Show", default=True, description="Draw the patch outline in the viewport")
+
+
+class AttachmentSlotsProperties(bpy.types.PropertyGroup):
+    """attachment slots and placement patches of an item or variant collection"""
+    slots: CollectionProperty(name="Variant Attachments", type=AttachmentSlotProperties)
+    slots_index: IntProperty(name="Slots Index", default=-1)
+    patches: CollectionProperty(name="Patch Attachments", type=ItemPatchProperties)
+    patches_index: IntProperty(name="Patches Index", default=-1)
 
 
 ATTACHMENT_PODIUM_REQUIRED_SLOTS = (1, 2, 3)
@@ -146,7 +326,7 @@ ATTACHMENT_PRESETS: dict[str, list[dict[str, str | int]]] = {
     ],
 }
 
-# presets for an _attachments_ collection: name -> (ATTACHMENT_PRESETS name, slot number) per attachment sub-collection
+# slot set presets: name -> (ATTACHMENT_PRESETS name, slot number) per slot
 ATTACHMENTS_PRESETS: dict[str, list[tuple[str, int | None]]] = {
     "Podium": [(preset, n) for preset in ("Podium Pilot", "Podium Car") for n in ATTACHMENT_PODIUM_REQUIRED_SLOTS],
 }
@@ -166,6 +346,38 @@ def apply_attachment_preset(attachment: AttachmentProperties, name: str, slot: i
             else:
                 entry.value = str(value)
     return True
+
+
+def option_template_from(attachment: AttachmentProperties) -> dict:
+    """options of a slot as template data {"Options": [[[key, value], ...], ...]} (pairs keep duplicate keys)"""
+    return {"Options": [pairs for pairs in (get_option_pairs(o) for o in attachment.options) if pairs]}
+
+
+def apply_option_template(attachment: AttachmentProperties, data: dict) -> int:
+    """append the options of template data (see option_template_from); returns the number of options added"""
+    options = data.get("Options") if isinstance(data, dict) else None
+    if not isinstance(options, list):
+        raise ValueError("expected {\"Options\": [[[key, value], ...], ...]}")
+    added = 0
+    for pairs in options:
+        if isinstance(pairs, dict):     # hand-written {"Type": "Rig", ...} is accepted too
+            pairs = list(pairs.items())
+        pairs = [p for p in pairs or [] if isinstance(p, (list, tuple)) and len(p) == 2 and str(p[0]).strip()]
+        if not pairs:
+            continue
+        option = attachment.options.add()
+        for key, value in pairs:
+            entry = option.entries.add()
+            entry.key = str(key).strip()
+            if entry.key in ATTACHMENT_INT_KEYS:
+                try:
+                    entry.intValue = int(value)
+                except (TypeError, ValueError):
+                    entry.intValue = 1
+            else:
+                entry.value = str(value)
+        added += 1
+    return added
 
 
 def get_option_pairs(option: AttachmentOptionProperties) -> list[list[str]]:

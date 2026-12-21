@@ -725,6 +725,7 @@ CUSTOM_IMPORTER_ITEM_TYPES = (
 )
 
 
+# patch groups of Stadium.Collection.Gbx (ItemPlacementGroups) + BorderMultiSize (used by vanilla blocks, not listed there)
 PLACEMENT_KNOWN_PATCH_GROUPS = [
     "Border",
     "BorderDecoWall",
@@ -736,7 +737,11 @@ PLACEMENT_KNOWN_PATCH_GROUPS = [
     "BorderPlatformWater",
     "BorderRallyRoadDirt",
     "BorderTrackWall",
+    "BorderWall",
+    "BorderWater",
     "BorderWaterSmall",
+    "DocksContainerYard",
+    "Rig",
     "Road",
     "RoadBump",
     "RoadDirt",
@@ -757,6 +762,8 @@ PLACEMENT_KNOWN_PATCH_GROUPS = [
     "RoadWarp",
     "RoadWater",
     "StructureSupport",
+    "Top",
+    "Wall",
 ]
 
 # attachment SizeGroup: the game's size table (Common/Common.ItemPlacementGroups.Gbx), in its order.

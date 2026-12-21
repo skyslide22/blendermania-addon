@@ -1,0 +1,27 @@
+{
+  "Axis": "Y",
+  "Min": 0,
+  "Max": 90,
+  "Segments": [
+    {
+      "Duration": 500,
+      "Ease": "QuadOut",
+      "Reverse": false
+    },
+    {
+      "Duration": 1500,
+      "Ease": "Constant",
+      "Reverse": true
+    },
+    {
+      "Duration": 500,
+      "Ease": "QuadIn",
+      "Reverse": true
+    },
+    {
+      "Duration": 1500,
+      "Ease": "Constant",
+      "Reverse": false
+    }
+  ]
+}

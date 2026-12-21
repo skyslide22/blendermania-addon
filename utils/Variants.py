@@ -6,7 +6,7 @@ Everything outside the variant collections is shared and exported without a vari
 Collection layout:
     Item                    (item mode: Variants)
         _variant_Red        (Variant, has tags)
-            meshes, lights, instances, containers, moving groups, _attachments_
+            meshes, lights, instances, containers, moving groups, _attachments_ (+ the variant's own attachment slots)
         _variant_Blue
         shared objects      (optional, exported without a variant)
 """

@@ -137,8 +137,12 @@ def _stamp(path: Path, library: str) -> dict:
             return [st.st_size, st.st_mtime_ns]
         except OSError:
             return []
+    converter = get_blendermania_dotnet_path()
+    # the mapping library next to the exe changes on its own in local converter builds
+    mapping = Path(converter).with_name("TM_GenericMapping.dll") if converter else None
     return {"Source": os.path.realpath(str(path)), "File": file_stamp(path), "Library": library,
-            "LibraryFile": file_stamp(library), "Converter": file_stamp(get_blendermania_dotnet_path())}
+            "LibraryFile": file_stamp(library), "Converter": file_stamp(converter),
+            "Mapping": file_stamp(mapping) if mapping else []}
 
 
 def _read_cache(folder: Path, stamp: dict) -> ImportBundle | None:

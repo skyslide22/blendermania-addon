@@ -15,6 +15,7 @@ from ..properties.PropertyIdentifiers import CollectionProp
 from ..properties.PlacementProperties import PlacementProperties
 from ..utils.Functions import *
 from ..utils.FunctionsV2 import copy_props, props_from_dict, props_to_dict
+from ..utils.PatchFill import fill_to_layout
 import types
 
 
@@ -192,15 +193,6 @@ class FillDir(str, Enum):
     U = "U"
     V = "V"
     
-FILL_ALIGN_MAP = {
-    FillAlign.Begin: 'FRONT',
-    FillAlign.Center: 'CENTER',
-    FillAlign.End: 'BACK',
-}
-FILL_DIR_MAP = {
-    FillDir.U: 'LEFT/RIGHT',
-    FillDir.V: 'FRONT/BACK',
-}
 
 
 class EAxis(str, Enum):
@@ -607,13 +599,24 @@ class ScaleConfig:
     ScaleLightmapSizeOverrides: bool = True
 
 @dataclass
-class AttachmentConfig:
-    # one per attachment collection; positions/rotations (relative to the item origin) are index-aligned
+class VariantAttachmentConfig:
+    # one per attachment slot (and variant); positions/rotations (relative to the item origin) are index-aligned
     Layout: int = 0
     Options: list[dict[str, str]] = field(default_factory=list)
     Positions: list[Vec3] = field(default_factory=list)
     Rotations: list[Vec3] = field(default_factory=list)
     Variant: str | None = None       # variant (ItemConfig.Variants[].Name) it belongs to, None: part of every variant
+
+
+@dataclass
+class PatchAttachmentConfig:
+    # one per placement patch (and variant): edges relative to the item origin, same point count, V along the points
+    Name: str | None = None
+    Variant: str | None = None       # variant (ItemConfig.Variants[].Name) it belongs to, None: part of every variant
+    Group: str = "Border"
+    EdgeA: list[Vec3] = field(default_factory=list)
+    EdgeB: list[Vec3] = field(default_factory=list)
+    Yaw: float = 90.0                # chunk 09128000 U19, rotation around up in degrees
 
 
 @dataclass
@@ -666,7 +669,8 @@ class ItemConfig:
     Description: str | None = None
     Waypoint: Waypoint | None = None
     Placement: PlacementConfig | None = None
-    Attachments: list[AttachmentConfig] = field(default_factory=list)
+    VariantAttachments: list[VariantAttachmentConfig] = field(default_factory=list)
+    PatchAttachments: list[PatchAttachmentConfig] = field(default_factory=list)
     Variants: list[VariantConfig] = field(default_factory=list)
     Scale: float = 1.0
     ScaleOptions: ScaleConfig | None = None
@@ -889,15 +893,7 @@ def placement_class_from_properties(placement_props: PlacementProperties) -> Pla
         ]
     pc.PatchLayouts = []
     for plp in placement_props.LI_patchLayouts:
-        patchLayout = PlacementPatchLayout()
-        patchLayout.ItemCount = int(plp.itemCount) if not plp.autoItemCount else 0
-        patchLayout.ItemSpacing = float(plp.itemSpacing)
-        patchLayout.FillDir = {"LEFT/RIGHT": 0, "FRONT/BACK": 1}.get(plp.fillDirection, 0)
-        patchLayout.FillAlign = {"FRONT": 1, "CENTER": 0, "BACK": 2}.get(plp.fillAlignment, 0)
-        patchLayout.FillOffsetU = float(plp.fillOffsetU)
-        patchLayout.FillOffsetV = float(plp.fillOffsetV)
-        patchLayout.NormedPos = float(plp.normedPos)
-        patchLayout.Altitude = float(plp.altitude)
+        patchLayout = fill_to_layout(plp, PlacementPatchLayout())
         patchLayout.OnlyOnGroups = [g.name for g in plp.validForGroups]
 
         pc.PatchLayouts.append(patchLayout)

@@ -1,0 +1,22 @@
+{
+  "Options": [
+    [
+      [
+        "Type",
+        "Rig"
+      ],
+      [
+        "Size",
+        "Curve1"
+      ],
+      [
+        "Placement",
+        "Back"
+      ],
+      [
+        "Variant",
+        "Out"
+      ]
+    ]
+  ]
+}

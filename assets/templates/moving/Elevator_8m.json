@@ -1,0 +1,33 @@
+{
+  "IsKinematic": true,
+  "CastShadow": false,
+  "Translation": {
+    "Axis": "Z",
+    "Min": 0,
+    "Max": 8,
+    "Segments": [
+      {
+        "Duration": 2000,
+        "Ease": "QuadInOut",
+        "Reverse": false
+      },
+      {
+        "Duration": 1000,
+        "Ease": "Constant",
+        "Reverse": true
+      },
+      {
+        "Duration": 2000,
+        "Ease": "QuadInOut",
+        "Reverse": true
+      },
+      {
+        "Duration": 1000,
+        "Ease": "Constant",
+        "Reverse": false
+      }
+    ]
+  },
+  "Rotation": null,
+  "Flipbook": null
+}

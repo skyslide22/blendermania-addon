@@ -1,0 +1,39 @@
+{
+  "PerLine": 8,
+  "PerColumn": 1,
+  "TopToBottom": true,
+  "Steps": [
+    {
+      "Duration": 125,
+      "Texture": 0
+    },
+    {
+      "Duration": 125,
+      "Texture": 1
+    },
+    {
+      "Duration": 125,
+      "Texture": 2
+    },
+    {
+      "Duration": 125,
+      "Texture": 3
+    },
+    {
+      "Duration": 125,
+      "Texture": 4
+    },
+    {
+      "Duration": 125,
+      "Texture": 5
+    },
+    {
+      "Duration": 125,
+      "Texture": 6
+    },
+    {
+      "Duration": 125,
+      "Texture": 7
+    }
+  ]
+}
