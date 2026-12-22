@@ -28,6 +28,7 @@ import os
 
 
 from .Constants import *
+from .ObjectLookups import collections_of, object_lookups, parent_names
 from .. import ADDON_ROOT_PATH
 
 
@@ -1335,8 +1336,14 @@ def get_collection_hierachy(colname: str="", hierachystart: list=[]) -> list:
     """returns list of parent collection names from given collection name,"""
     hierachy = hierachystart
     sceneCols = bpy.data.collections
+    parents   = parent_names()     # only inside object_lookups(), else every level scans all collections
     
     def scan_hierachy(colname):
+        if parents is not None:
+            for name in parents.get(colname, ()):
+                hierachy.append(name)
+                scan_hierachy(colname=name)
+            return
         for currentCol in sceneCols:
             for childCol in currentCol.children:
                 if childCol.name == colname:
@@ -1391,6 +1398,7 @@ def get_exportable_collection_objects(objs: List[bpy.types.Object])->set:
     return objects
 
 
+@object_lookups()
 def get_exportable_collections(objs: List[bpy.types.Object])->set:
     collections = set()
 
@@ -1406,7 +1414,7 @@ def get_exportable_collections(objs: List[bpy.types.Object])->set:
         if not is_real_object_by_name(obj.name):
             continue
 
-        for col in obj.users_collection:
+        for col in collections_of(obj):
 
             if col.name.lower() in NOT_ALLOWED_COLLECTION_NAMES: continue
             if col in collections: continue

@@ -37,6 +37,7 @@ from .FunctionsV2 import (
     get_item_collection_objects,
     parent_cache,
 )
+from .ObjectLookups import object_lookups
 from .ItemsExportV2Models import ExportedItem
 
 WORKER_ENV    = "BLENDERMANIA_EXPORT_WORKER"
@@ -177,7 +178,7 @@ def start(colls: list[bpy.types.Collection]) -> None:
     from . import CustomImporter
 
     colls = list(colls)
-    with parent_cache():
+    with parent_cache(), object_lookups():
         if _has_invalid_materials(colls):
             debug("Export stopped, found invalid materials")
             return

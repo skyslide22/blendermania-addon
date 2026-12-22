@@ -10,6 +10,7 @@ from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
 from ..utils.Functions import strip_ignore_prefix
 from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
+from .ObjectLookups import collections_of
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
@@ -394,7 +395,7 @@ EXPORT_SECONDS: dict[str, float] = {}
 def _only_in_attachments(obj: bpy.types.Object) -> bool:
     """object that only lives in _attachments_ collections (attachment helpers, not exported)"""
     from .FunctionsV2 import is_helper_collection
-    cols = obj.users_collection
+    cols = collections_of(obj)
     return bool(cols) and all(is_helper_collection(c) for c in cols)
 
 

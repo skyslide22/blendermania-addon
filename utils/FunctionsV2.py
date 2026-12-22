@@ -3,6 +3,7 @@ import bpy
 
 from .Functions import *
 from . import UiCache
+from .ObjectLookups import collections_of, in_view_layer, object_lookups
 import json
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.PropertyFunctions import get_lod_indexes
@@ -436,6 +437,7 @@ def get_selected_collections(context=None) -> list[bpy.types.Collection]:
             cols = [layer_col.collection]
     return cols
 
+@object_lookups()
 def get_item_collections_from_collections(cols: list[bpy.types.Collection]) -> list[bpy.types.Collection]:
     """
     resolve collections to exportable item collections:
@@ -473,6 +475,7 @@ def is_waypoint_collection(col: bpy.types.Collection) -> bool:
 
 # export
 
+@object_lookups()
 def is_collection_exportable(coll: bpy.types.Collection, hidden_ok: bool = False)->bool:
     """hidden_ok: objects hidden in the viewport (eye) count (map item lists: sources may be hidden, see
     is_object_exportable)"""
@@ -516,11 +519,12 @@ def get_instanced_collections(objs) -> list[bpy.types.Collection]:
             walk(obj.instance_collection)
     return list(result.values())
 
+@object_lookups()
 def get_template_objects(col: bpy.types.Collection) -> list[bpy.types.Object]:
     """meshes and lights of an instanced collection (own sub collections included, nested instances excluded)"""
     return [o for o in col.all_objects
             if o.type in (EXPORTABLE_OBJECT_MESH, EXPORTABLE_OBJECT_LIGHT)
-            and not any(is_helper_collection(c) for c in o.users_collection)]
+            and not any(is_helper_collection(c) for c in collections_of(o))]
 
 def get_instanced_moving_groups(cols: list[bpy.types.Collection]) -> list[bpy.types.Collection]:
     """moving groups defined in instanced collections: the collections themselves and the groups below them"""
@@ -544,12 +548,14 @@ def get_instanced_moving_groups(cols: list[bpy.types.Collection]) -> list[bpy.ty
         walk(col)
     return list(groups.values())
 
+@object_lookups()
 def get_template_particle_fx(col: bpy.types.Collection) -> list[bpy.types.Object]:
     """particle fx empties of an instanced collection (own sub collections included, nested instances excluded)"""
     return [o for o in col.all_objects
             if is_particle_fx_node(o)
-            and not any(is_helper_collection(c) for c in o.users_collection)]
+            and not any(is_helper_collection(c) for c in collections_of(o))]
 
+@object_lookups()
 def get_instanced_particle_fx(objs) -> list[bpy.types.Object]:
     """all particle fx empties living in collections instanced by objs (recursive), unique"""
     result: dict[str, bpy.types.Object] = {}
@@ -558,6 +564,7 @@ def get_instanced_particle_fx(objs) -> list[bpy.types.Object]:
             result.setdefault(o.name, o)
     return list(result.values())
 
+@object_lookups()
 def get_instanced_template_objects(objs) -> list[bpy.types.Object]:
     """all meshes/lights living in collections instanced by objs (recursive), unique"""
     result: dict[str, bpy.types.Object] = {}
@@ -573,7 +580,7 @@ def is_particle_fx_node(obj: bpy.types.Object) -> bool:
 def is_object_exportable(obj: bpy.types.Object, hidden_ok: bool = False)-> bool:
     """hidden_ok: hidden in the viewport (eye) still counts, only disabled / excluded from the view layer doesn't"""
     if hidden_ok:
-        if obj.hide_viewport or bpy.context.view_layer.objects.get(obj.name) != obj:
+        if obj.hide_viewport or not in_view_layer(obj, bpy.context.view_layer):
             return False
     elif obj.visible_get() is False:
         return False
@@ -588,7 +595,7 @@ def is_object_exportable(obj: bpy.types.Object, hidden_ok: bool = False)-> bool:
         if is_slot_particle_source(obj):
             return False   # emitter of an attachment slot: a helper
     # ignored group (container/moving group) on the way up to the item root hides its objects
-    col   = obj.users_collection[0] if obj.users_collection else None
+    col   = next(iter(collections_of(obj)), None)
     scene = bpy.context.scene
     while col is not None:
         if is_collection_ignored(col):
@@ -600,6 +607,7 @@ def is_object_exportable(obj: bpy.types.Object, hidden_ok: bool = False)-> bool:
         col = get_parent_collection(col, scene)
     return True
 
+@object_lookups()
 def get_exportable_collections(objs, stop_after: int | None = None) -> set:
     scene     = bpy.context.scene
     accepted  = set()
@@ -610,7 +618,7 @@ def get_exportable_collections(objs, stop_after: int | None = None) -> set:
 
         # collection-level checks first, cached
         candidates = []
-        for col in obj.users_collection:
+        for col in collections_of(obj):
             root = root_of.get(col)
             if root is None:
                 root = root_of[col] = get_item_root(col, scene)
@@ -646,6 +654,7 @@ def get_exportable_collections(objs, stop_after: int | None = None) -> set:
 
     return accepted
 
+@object_lookups()
 def get_exportable_collection_objects(objs: List[bpy.types.Object])->set:
     objects = set()
     for obj in objs:

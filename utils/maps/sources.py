@@ -27,6 +27,7 @@ from ..FunctionsV2 import (
     is_collection_exportable, is_collection_ignored, is_container_collection, is_group_collection, is_map_collection,
     parent_cache,
 )
+from ..ObjectLookups import object_lookups
 
 KIND_THIS_FILE = "THIS_FILE"
 KIND_BLEND = "BLEND"
@@ -122,8 +123,9 @@ def this_file_item_collections(scene: bpy.types.Scene) -> list[bpy.types.Collect
                 result.append(child)
             walk(child)
 
-    # every check below climbs the parents: uncached each step scans the whole tree (240 items: 46 s per save)
-    with parent_cache():
+    # every check below climbs the parents: uncached each step scans the whole tree (240 items: 46 s per save);
+    # same for the collections of each object (3200 items: 21 s)
+    with parent_cache(), object_lookups():
         walk(scene.collection)
     return result
 

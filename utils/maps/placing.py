@@ -9,6 +9,7 @@ from mathutils import Matrix
 
 from ...properties.PropertyIdentifiers import ObjectProp
 from ..FunctionsV2 import get_map_collection_of, is_collection_instance, is_container_collection
+from ..ObjectLookups import collections_of, object_lookups
 from .proxies import ensure_proxy
 from .sources import KIND_BLEND, KIND_ITEM_FILE, KIND_ONE_TIME, KIND_THIS_FILE, ItemSource, ensure_item_info
 
@@ -76,10 +77,11 @@ def copy_placement(obj: bpy.types.Object) -> bpy.types.Object:
     return copy
 
 
+@object_lookups()
 def selected_placements(context, map_col: bpy.types.Collection) -> list[bpy.types.Object]:
     return [o for o in context.selected_objects
-            if is_collection_instance(o) and o.users_collection
-            and get_map_collection_of(o.users_collection[0]) == map_col]
+            if is_collection_instance(o) and (cols := collections_of(o))
+            and get_map_collection_of(cols[0]) == map_col]
 
 
 def refresh_proxies(scene: bpy.types.Scene, map_col: bpy.types.Collection) -> list[str]:
