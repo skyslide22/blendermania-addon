@@ -103,7 +103,9 @@ def _group_materials(group: str) -> dict:
 
 def get_materiallibrary_material_names(collection_name: str) -> list:
     if collection_name in GROUPS:
-        return sorted(_group_materials(collection_name), key=str.lower)
+        from . import UiCache         # the enum fields ask ~10 times per redraw
+        return list(UiCache.memo(("material group", collection_name),
+                                 lambda: sorted(_group_materials(collection_name), key=str.lower)))
     return sorted(get_materiallibrary_materials().get(collection_name, {}).keys())
 
 

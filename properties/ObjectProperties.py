@@ -185,9 +185,12 @@ def _sync_objects(objects):
 _known_object_names = set()
 
 @persistent
-def _on_depsgraph_new_objects(*_):
+def _on_depsgraph_new_objects(_scene=None, depsgraph=None):
     """new objects (new/duplicate/import) do not trigger the name msgbus, sync them here"""
     global _known_object_names
+    if depsgraph is not None and len(bpy.data.objects) == len(_known_object_names) \
+            and not depsgraph.id_type_updated('OBJECT'):
+        return      # nothing about objects (every tick of the playing preview clock comes here)
     names = {o.name for o in bpy.data.objects}
     if names == _known_object_names:
         return

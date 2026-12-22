@@ -196,7 +196,10 @@ def _slot_owner_collections(scene) -> tuple:
     import time
     now = time.monotonic()
     if _slot_cols[0] != scene.as_pointer() or now - _slot_cols[1] > 0.5:
-        found = tuple(c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c))
+        from ...utils import UiCache
+        with UiCache.drawing():     # kept until collections change
+            found = UiCache.memo(("slot owners", scene.as_pointer()), lambda: tuple(
+                c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c)))
         _slot_cols[:] = [scene.as_pointer(), now, found]
     return _slot_cols[2]
 

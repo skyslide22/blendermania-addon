@@ -906,13 +906,40 @@ def tree_models(context) -> list:
     return out
 
 
+def _may_instance_fx(scene) -> bool:
+    """whether an object of the scene can show fx nodes as instances: a collection instance with fx inside (nested
+    ones included), or vertex / face / geometry nodes instancing (not looked into)"""
+    known = {}
+
+    def has_fx(col) -> bool:
+        key = col.as_pointer()
+        if key not in known:
+            known[key] = False       # instancing loop
+            known[key] = any(is_fx_node(o) or instances(o) for o in col.all_objects)
+        return known[key]
+
+    def instances(o) -> bool:
+        if o.instance_type == "COLLECTION":
+            return o.instance_collection is not None and has_fx(o.instance_collection)
+        return o.instance_type != "NONE" or any(m.type == "NODES" for m in o.modifiers)
+
+    return any(instances(o) for o in scene.objects)
+
+
 def _fx_objects(context, p):
     """(fx node, world matrix) of every visible fx node of the preview scope (Preview panel 'Active Collection
     Only'), plus the fx nodes shown by collection instances (map placements, also of linked items) at each instance"""
     from ..utils.Animations import scope_collection, object_in_scope
-    scope = scope_collection(context.scene, context)
-    out = [(ob, ob.matrix_world) for ob in context.scene.objects
-           if is_fx_node(ob) and ob.visible_get() and object_in_scope(ob, scope)]
+    from ..utils import UiCache
+    scene = context.scene
+    scope = scope_collection(scene, context)
+    with UiCache.drawing():          # which objects are fx nodes is kept until collections / objects change
+        nodes = UiCache.memo(("fx nodes", scene.as_pointer()), lambda: [o for o in scene.objects if is_fx_node(o)])
+        instanced = UiCache.memo(("fx instances", scene.as_pointer()), lambda: _may_instance_fx(scene))
+    out = [(ob, ob.matrix_world) for ob in nodes
+           if object_in_scope(ob, scope) and is_fx_node(ob) and ob.visible_get()]
+    if not instanced:
+        return out                   # the loop below visits every object of the scene
     try:
         depsgraph = context.evaluated_depsgraph_get()
     except Exception:

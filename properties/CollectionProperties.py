@@ -620,9 +620,12 @@ def _on_collection_renamed():
 _known_collection_names = set()
 
 @persistent
-def _on_depsgraph_new_collections(*_):
+def _on_depsgraph_new_collections(_scene=None, depsgraph=None):
     """new collections (new/duplicate/import) do not trigger the name msgbus, sync them here"""
     global _known_collection_names
+    if depsgraph is not None and len(bpy.data.collections) == len(_known_collection_names) \
+            and not depsgraph.id_type_updated('COLLECTION'):
+        return      # nothing about collections
     names = {c.name for c in bpy.data.collections}
     if names == _known_collection_names:
         return

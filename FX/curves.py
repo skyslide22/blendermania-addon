@@ -26,7 +26,27 @@ def _tree(create=False):
     return tree
 
 
+_index = [None]         # {node name: node} inside node_index()
+
+
+class node_index:
+    """reading a whole fx system: node lookups from one map (tree.nodes.get is a scan, all fx curves of the file
+    share the store). Nothing may add or remove curves meanwhile."""
+    def __enter__(self):
+        self._outer = _index[0]
+        if self._outer is None:
+            tree = _tree()
+            _index[0] = {n.name: n for n in tree.nodes} if tree else {}
+        return self
+
+    def __exit__(self, *exc):
+        _index[0] = self._outer
+        return False
+
+
 def get_node(c):
+    if _index[0] is not None:
+        return _index[0].get(c.uid) if c.uid else None
     tree = _tree()
     return tree.nodes.get(c.uid) if (tree and c.uid) else None
 

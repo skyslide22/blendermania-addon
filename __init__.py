@@ -471,6 +471,11 @@ def register():
     from .utils import Log
     Log.install(f"Blendermania {AddonUpdate.addon_version_label} | Blender {bpy.app.version_string}")
 
+    from .utils import UiCache
+    from .FX import preview, ui     # noqa: F401  panels not imported yet
+    from .panels import PT_Map      # noqa: F401
+    UiCache.register(__package__)   # before any panel is registered
+
     register_panel_widgets()
 
     for cls in classes:
@@ -614,6 +619,8 @@ def register():
 
 # delete classes
 def unregister():
+    from .utils import UiCache
+    UiCache.unregister()
     from .utils.CustomImporter import unregister_convert_batch
     unregister_convert_batch()
     for cls in reversed(classes):

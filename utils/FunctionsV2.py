@@ -2,6 +2,7 @@ from typing import List
 import bpy
 
 from .Functions import *
+from . import UiCache
 import json
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.PropertyFunctions import get_lod_indexes
@@ -37,6 +38,8 @@ class parent_cache:
 def get_parent_collection(col, scene):
     if _PARENT_CACHE is not None and _PARENT_CACHE[0] == scene.as_pointer() and col.name in _PARENT_CACHE[1]:
         return _PARENT_CACHE[1][col.name]
+    if UiCache.active():     # panels ask hundreds of times per redraw
+        return UiCache.parent_of(col, scene)
     for c in scene.collection.children_recursive:
         if col.name in c.children:
             return c
@@ -93,7 +96,7 @@ def get_active_collection_of_selected_object() -> bpy.types.Collection:
     col  = None
     if objs:
         obj = objs[0]
-        col = obj.users_collection[0]
+        col = UiCache.collections_of(obj)[0]
     return col
     
 
@@ -123,7 +126,7 @@ def get_active_item_collection_of_selected_object() -> bpy.types.Collection:
     col  = None
     if objs:
         obj = objs[0]
-        col = obj.users_collection[0]
+        col = UiCache.collections_of(obj)[0]
     if col:
         col = get_item_root(col, bpy.context.scene)
     return col
@@ -148,7 +151,7 @@ def get_item_collections_from_selected(context=None) -> list[bpy.types.Collectio
 
     result = []
     for obj in objs:
-        root = get_item_root(obj.users_collection[0], scene)
+        root = get_item_root(UiCache.collections_of(obj)[0], scene)
         if root and root not in result:
             result.append(root)
     if result:
@@ -359,7 +362,7 @@ def get_item_moving_groups(item: bpy.types.Collection) -> list[bpy.types.Collect
 
 def get_object_moving_group(obj: bpy.types.Object) -> bpy.types.Collection | None:
     """nearest moving group of the object, containers are transparent"""
-    col = obj.users_collection[0] if obj.users_collection else None
+    col = next(iter(UiCache.collections_of(obj)), None)
     scene = bpy.context.scene
     while col is not None and is_group_collection(col):
         if is_moving_group_collection(col):
@@ -372,7 +375,7 @@ def is_tree_model_collection(col: bpy.types.Collection | None) -> bool:
 
 def get_object_tree_model(obj: bpy.types.Object) -> bpy.types.Collection | None:
     """nearest tree model collection of the object, containers are transparent"""
-    col = obj.users_collection[0] if obj.users_collection else None
+    col = next(iter(UiCache.collections_of(obj)), None)
     scene = bpy.context.scene
     while col is not None and is_group_collection(col):
         if is_tree_model_collection(col):

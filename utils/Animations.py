@@ -8,6 +8,7 @@ import math
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..utils.ItemsExportV2Models import AnimEase
+from . import UiCache
 
 
 def _in_out(f_in):
@@ -268,8 +269,14 @@ def scope_collection(scene=None, context=None):
     root = _scope_root_cache[2]
     if _scope_root_cache[0] == key and now - _scope_root_cache[1] <= 0.25 and (root is None or _alive(root)):
         return root
-    if key[0] == "OB":
-        users = ob.users_collection
+    with UiCache.drawing():              # only reads: the parent lookups share one map
+        root = _find_scope_root(key[0] == "OB", ob, col, scene, vl)
+    _scope_root_cache[:] = [key, now, root]
+    return root
+
+def _find_scope_root(by_object, ob, col, scene, vl):
+    if by_object:
+        users = UiCache.collections_of(ob)
         own = users[0] if users else None
         if ob.instance_type == 'COLLECTION' and ob.instance_collection and _is_placement(own, scene):
             col = ob.instance_collection # selected map placement: the item it shows
@@ -283,7 +290,6 @@ def scope_collection(scene=None, context=None):
     else:
         from .FunctionsV2 import get_item_root
         root = get_item_root(col, scene) or col
-    _scope_root_cache[:] = [key, now, root]
     return root
 
 _scope_root_cache = [None, 0.0, None]
