@@ -397,6 +397,8 @@ class TM_PT_AssetLibrary_Sound(AssetLibrary_TypePanel, Panel):
                 r = row.row()
                 r.active = s.use_max_distance
                 r.prop(s, "max_distance", text="")
+                sub.prop(s, "rolloff")
+                sub.prop(s, "doppler")
         draw_target(self.layout, mat)
 
 

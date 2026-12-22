@@ -8,6 +8,7 @@ from ..ui.drawers.placement import draw_item_placement_editor, draw_item_placeme
 from ..utils.diagnostics import timed, performance
 
 from ..operators.OT_Items_ExportV2 import TM_OT_Items_ExportV2
+from ..utils.CustomImporter import get_convert_batch, is_batch_running
 
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 
@@ -362,7 +363,10 @@ def draw_convert_panel(self:Panel) -> None:
     row = col.row(align=True)
     # row.alert   = atlest_1_convert_failed
     row.prop(tm_props, "NU_converted", text=f"{converted} of {convert_count}")
-    row.prop(tm_props, "CB_stopAllNextConverts", icon_only=True, text="", icon=ICON_CANCEL)
+    if is_batch_running():
+        row.operator("view3d.tm_cancel_export", text="", icon=ICON_CANCEL)
+    if (batch := get_convert_batch()) is not None and batch.messages:
+        layout.operator("view3d.tm_show_export_messages", text=f"Show {len(batch.messages)} export message(s)", icon=ICON_INFO)
 
     row = col.row(align=True)
     # row.alert   = atlest_1_convert_failed
@@ -495,6 +499,7 @@ class TM_PT_ExportV2_Options(Panel):
         col = self.layout.column()
         col.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
         col.prop(tm_props, "CB_assetFolderLinks")
+        col.prop(tm_props, "CB_exportInBackground")
         col.label(text="Moving group without collision")
         col.prop(tm_props, "LI_movingMissingCollision", text="")
 

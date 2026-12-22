@@ -301,6 +301,33 @@ def on_reload(*_args) -> None:
     touch()
     _REPORTS.clear()
     _VARS.clear()
+    _EMITTERS.clear()
+
+
+# ---- emitter limits of the game (tested in the map editor 2026-12-21/22, FxResearch/findings.md round 39)
+MAP_EMITTER_LIMIT = 2048    # particle emitters of all different items of a map, the game's own effects included
+MAP_EMITTER_BUDGET = 1900   # what a map should stay below: the game itself used 29, more with other effects
+ITEM_EMITTER_LIMIT = 1000   # emitters of one item: 1000 load, 1024 crash the game on map load
+_EMITTERS = {}              # fx node pointer (master resolved) -> (key, count)
+
+
+def count_emitters(vfx: dict) -> int:
+    """particle emitter nodes of an fx system wire tree"""
+    return sum(1 for p in _effect_nodes((vfx.get("props") or {}).get("Root")) if p.get("Type") == 4)
+
+
+def fx_emitter_count(obj) -> int:
+    """particle emitters of the system ``obj`` uses (its master's), cached until the fx data changes"""
+    src = fx_source(obj)
+    key = fx_cache_key(src)
+    hit = _EMITTERS.get(src.as_pointer())
+    if hit is None or hit[0] != key:
+        try:
+            count = count_emitters(bridge.export_document(_settings(src))["vfx"])
+        except Exception:       # unreadable fx data is reported by get_fx_issues
+            return 0
+        hit = _EMITTERS[src.as_pointer()] = (key, count)
+    return hit[1]
 
 
 def fx_report(obj) -> tuple[list, list]:
@@ -325,6 +352,10 @@ def get_fx_warnings(obj) -> list:
         empty = _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
         out = [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[1]]
         out += [f"<{obj.name}>: override '{n}' is no number variable of the master: ignored" for n in unknown]
+        emitters = count_emitters(doc["vfx"])
+        if emitters > ITEM_EMITTER_LIMIT:
+            out.append(f"<{obj.name}>: {emitters} particle emitters, more than about {ITEM_EMITTER_LIMIT} in one item "
+                       "crash the game when the map loads")
         if empty:
             out.append(f"<{obj.name}>: {empty} sound node(s) without a sound: left out on export (pick a Sound asset)")
         return out

@@ -295,6 +295,8 @@ classes = (
     TM_PT_ExportV2_Placement,
     TM_OT_Items_ExportV2,
     TM_OT_Items_Export_ExportAndOrConverFailedOnesV2,
+    TM_OT_Items_CancelExport,
+    TM_OT_Items_ShowExportMessages,
 
 
     # xml,
@@ -594,6 +596,8 @@ def register():
     register_keymaps()
     register_outliner_menus()
     register_header_menus()
+    from .utils.CustomImporter import register_convert_batch
+    register_convert_batch()
     from .panels.PT_Animation import register_preview_header
     register_preview_header()
 
@@ -610,6 +614,8 @@ def register():
 
 # delete classes
 def unregister():
+    from .utils.CustomImporter import unregister_convert_batch
+    unregister_convert_batch()
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.Scene.tm_props
@@ -746,6 +752,10 @@ def on_startup(dummy) -> None:
             debug(f"placement templates: {n} assignment(s) converted to template names")
     except Exception as e:
         debug(f"converting placement template assignments failed: {e}")
+
+    from .utils.BackgroundExport import is_worker
+    if is_worker():     # short-lived export process: no downloads or installs
+        return
 
     @in_new_thread
     def checkUpdate():

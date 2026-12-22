@@ -1,22 +1,19 @@
 import re
 import os
 import math
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import bpy
-from mathutils import Matrix, Vector
+import numpy as np
+from mathutils import Euler, Matrix, Vector
 from ..properties.PropertyIdentifiers import ObjectProp
 
-from .BlenderObjects import apply_modifiers
 from .Functions import (
     debug,
-    deselect_all_objects,
     get_global_props,
     get_path_filename,
     is_file_existing,
-    is_obj_visible_by_name,
     radians,
     radian_list,
-    set_active_object,
     fix_slash,
     load_image_into_blender,
     get_addon_assets_path,
@@ -25,9 +22,6 @@ from .Functions import (
 from .FunctionsV2 import (
     is_obj_visible,
     get_item_collection_objects,
-)
-from .Constants import (
-    SPECIAL_NAME_PREFIX_ICON_ONLY
 )
 
 def _get_cam_position() -> list:
@@ -57,278 +51,129 @@ def _expand_instances(objects, depth: int = 0):
         elif obj.type == "MESH":
             yield obj, obj.matrix_world.copy()
 
-def _make_joined_object(objects: list[bpy.types.Object]) -> bpy.types.Object:
-    if bpy.context.object and bpy.context.object.mode != "OBJECT":
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-    deselect_all_objects()
-
-    scene_coll = bpy.context.scene.collection
-    duplicates: list[bpy.types.Object] = []
+def _icon_copies(objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    """copies (sharing the mesh data) of everything the icon shows, at their world position"""
+    is_single_object = len(objects) == 1 and objects[0].type == "MESH"   # shown even if it is hidden
+    copies: list[bpy.types.Object] = []
 
     for obj, world_matrix in _expand_instances(objects):
-        if not (is_obj_visible(obj) or getattr(obj, ObjectProp.ICON_ONLY, False)):
-            continue
-        if getattr(obj, ObjectProp.ENABLE_LODS, False):
-            lod_indexes = getattr(obj, ObjectProp.LOD_INDEXES, [])
-            if not any(item.value == 0 for item in lod_indexes):
+        if not is_single_object:
+            if not (is_obj_visible(obj) or getattr(obj, ObjectProp.ICON_ONLY, False)):
                 continue
+            if getattr(obj, ObjectProp.ENABLE_LODS, False):
+                lod_indexes = getattr(obj, ObjectProp.LOD_INDEXES, [])
+                if not any(item.value == 0 for item in lod_indexes):
+                    continue
 
         dup = obj.copy()
-        dup.data = obj.data.copy()
+        dup.name = "ICON_COPY"
         dup.animation_data_clear()  # moving group animation would override the transform
         dup.parent = None
         dup.constraints.clear()
-        scene_coll.objects.link(dup)
         dup.matrix_world = world_matrix
         dup.hide_viewport = False
-        dup.hide_set(False)
-        duplicates.append(dup)
+        dup.hide_render = False
+        for mod in dup.modifiers:   # the icon shows what the viewport shows (and the fbx contains)
+            mod.show_render = mod.show_viewport
+            if hasattr(mod, "render_levels"):
+                mod.render_levels = mod.levels
+        copies.append(dup)
 
-    if not duplicates:
-        debug("icon: no visible mesh objects found to join, skipping")
-        return None
-
-    bpy.context.view_layer.update()
-
-    for dup in duplicates:
-        deselect_all_objects()
-        bpy.context.view_layer.objects.active = dup
-        dup.select_set(True)
-        try:
-            apply_modifiers(dup)
-        except RuntimeError as e:
-            debug(f"icon: could not apply modifiers on <{dup.name}>: {e}")
-
-    deselect_all_objects()
-    for dup in duplicates:
-        dup.select_set(True)
-    bpy.context.view_layer.objects.active = duplicates[0]
-
-    if len(duplicates) > 1:
-        bpy.ops.object.join()
-    bpy.ops.object.origin_set(type='ORIGIN_GEOMETRY', center='BOUNDS')
-    joined_obj = bpy.context.view_layer.objects.active
-
-    joined_obj.name = "JOINED_OBJECT_FOR_ICON"
-    joined_obj.hide_render = False
-
-    bpy.ops.object.transform_apply(location=False, scale=True, rotation=True)
-
-    return joined_obj
-
-def _make_empty_object(location: list[float]) -> bpy.types.Object:
-    empty = bpy.data.objects.new("EMPTY_ANCHOR_FOR_ICON", None)  # Create new empty object
-    empty.empty_display_type = 'CUBE'
-    empty.location = location.copy()
-
-    bpy.context.scene.collection.objects.link(empty)
-
-    return empty
+    return copies
 
 
-
-
-
-def _add_icon_view_layer_and_set_active() -> bpy.types.ViewLayer:
-    ICON_VW_NAME = "ICON_VIEW_LAYER"
-    icon_view_layer = bpy.context.scene.view_layers.get(ICON_VW_NAME, None)
-
-    if not icon_view_layer:
-        bpy.ops.scene.view_layer_add(type="NEW")
-        icon_view_layer = bpy.context.window.view_layer
-        icon_view_layer.name = ICON_VW_NAME
-
-    bpy.context.window.view_layer = icon_view_layer
-    for vl_col in  bpy.context.scene.view_layers[ICON_VW_NAME].layer_collection.children:
-        vl_col.exclude = True
-
-    return icon_view_layer
-
-
-
-
-def _add_camera(empty: bpy.types.Object) -> bpy.types.Camera:
-
-    bpy.ops.object.camera_add(
-        location=(0, 0, 0), 
-        rotation=(0, 0, 0))
-
-    icon_cam = bpy.context.object
-    icon_cam.name = "ICON_CAMERA"
-
-    icon_cam.data.type        = "ORTHO"
-    icon_cam.data.show_limits = False
-    icon_cam.data.clip_end    = 10_000
-    bpy.context.scene.camera  = icon_cam
-
-    icon_cam.parent = empty
-
-    return icon_cam
-
-
-
-
-def generate_collection_icon(coll: bpy.types.Collection, export_path: str = None):
-    generate_objects_icon(get_item_collection_objects(coll), coll.name, export_path)
-
-
-
-
-def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_path: str = None):
-    tm_props           = get_global_props()
-    overwrite_icon     = tm_props.CB_icon_overwriteIcons
-    icon_name          = get_path_filename(export_path) if export_path is not None else name
-    icon_size          = tm_props.NU_icon_padding / 100
-    current_view_layer = bpy.context.window.view_layer
-    current_selection  = bpy.context.selected_objects.copy()
-    user_camera        = bpy.context.scene.camera   # replaced by the icon camera, restored at the end
-
-    if not overwrite_icon:
-        debug(f"icon creation canceled, <{ icon_name }> already exists")
-        return
-    
-    
-    debug(f"creating icon <{icon_name}>")
-
-    is_single_object = len(objects) == 1 and objects[0].type == "MESH"
-
-    joined_obj = _make_joined_object(objects) if not is_single_object else objects[0]
-    
-    if joined_obj is None:
-        debug(f"icon creation skipped, nothing to render for <{icon_name}>")
-        return
-
-    joined_obj.hide_render = False
-
-    vl = _add_icon_view_layer_and_set_active()
-
-    # objects in root collection "Scene Collection" need to stay linked/relinked after icon creation
-    # other objects/collections can be unlinked
-    root_coll_objs = []
-
+def _world_vertices(scene: bpy.types.Scene, objects: list[bpy.types.Object]) -> np.ndarray:
+    """evaluated vertices of the objects in world space, n x 3"""
+    depsgraph = scene.view_layers[0].depsgraph
+    chunks = []
     for obj in objects:
+        evaluated = obj.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        if mesh is not None and len(mesh.vertices):
+            co = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+            mesh.vertices.foreach_get("co", co)
+            matrix = np.array(evaluated.matrix_world, dtype=np.float64)
+            chunks.append(co.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
+        evaluated.to_mesh_clear()
+    return np.concatenate(chunks) if chunks else np.empty((0, 3))
+
+
+def _aim_camera(camera: bpy.types.Object, points: np.ndarray) -> None:
+    """orthographic camera looking at the center of the points in the chosen perspective, the points fill the padding"""
+    rotation = Euler(_get_cam_position()).to_matrix()
+    local = points @ np.array(rotation)           # = rotation^T * point: camera space, looking along -Z
+    low, high = local.min(axis=0), local.max(axis=0)
+    size = high - low
+    center = (low + high) / 2
+    distance = float(size[2]) / 2 + 1.0           # in front of everything
+    location = rotation @ Vector((center[0], center[1], center[2] + distance))
+    camera.matrix_world = Matrix.LocRotScale(location, rotation, None)
+    padding = max(get_global_props().NU_icon_padding, 1) / 100
+    camera.data.ortho_scale = max(float(size[0]), float(size[1]), 0.001) / padding   # square image
+
+
+# background export workers render one after the other: at the same time each render takes 10x longer (tested)
+RENDER_LOCK = nullcontext()
+
+# the icon scene of the running export (icon_batch), None = one scene per icon
+_batch_scene: "_IconScene | None" = None
+
+
+class _IconScene:
+    """
+    Temporary scene with nothing but the icon's objects, camera and world. A render in the user's scene evaluates that
+    whole scene again (4x slower with a few hundred objects), and nothing in it has to be hidden or changed this way.
+    """
+
+    def __enter__(self):
+        source = bpy.context.scene
+        # a copy keeps all render settings (engine, EEVEE, color management); its content is only linked: unlink it
+        self.scene = scene = source.copy()
+        scene.name = "ICON_SCENE"
+        for child in list(scene.collection.children):
+            scene.collection.children.unlink(child)
+        for obj in list(scene.collection.objects):
+            scene.collection.objects.unlink(obj)
+        layer = scene.view_layers.new("ICON")    # default settings (no material override, holdouts, ...)
+        for other in list(scene.view_layers):
+            if other != layer:
+                scene.view_layers.remove(other)
+
+        data = bpy.data.cameras.new("ICON_CAMERA")
+        data.type = "ORTHO"
+        data.show_limits = False
+        data.clip_end = 10_000
+        self.camera = bpy.data.objects.new("ICON_CAMERA", data)
+        scene.collection.objects.link(self.camera)
+        scene.camera = self.camera
         try:
-            vl.active_layer_collection.collection.objects.link(obj)
-        except RuntimeError as e:
-            root_coll_objs.append(obj)
+            self._render_settings()
+        except Exception:
+            self.__exit__()
+            raise
+        return self
 
-    # HIDE ALL BUT JOINED
-    for obj in bpy.context.scene.collection.objects:
-        if obj.name != joined_obj.name:
-            obj.hide_render = True
+    def __exit__(self, *exc):
+        data = self.camera.data
+        bpy.data.objects.remove(self.camera, do_unlink=True)
+        bpy.data.cameras.remove(data)
+        bpy.data.scenes.remove(self.scene)
+        return False
 
-    # EMPTY
-    empty = _make_empty_object(joined_obj.location.copy())
-
-    # CAM------------------
-    camera = _add_camera(empty)
-
-    style = _get_cam_position()
-    empty.rotation_euler = style
-
-    deselect_all_objects()
-
-    try:
-        joined_obj.select_set(True)
-        bpy.context.scene.camera = camera
-        bpy.ops.view3d.camera_to_view_selected()
-        camera.data.ortho_scale = camera.data.ortho_scale/icon_size
-        deselect_all_objects()
-        
-    except Exception as e:
-        show_report_popup("ERROR, no icon generated: Icon camera is None, please make bugreport and provide your blendfile.")
-        print(e)
-
-
-    
-    # RENDER----------------------
-    # icon settings only while rendering, the scene's own render settings and world are restored afterwards
-    with _icon_render_settings(export_path):
+    def _render_settings(self) -> None:
         tm_props = get_global_props()
-        backdrop = None
-        if tm_props.LI_icon_world == "HDRI" and tm_props.LI_icon_background == "WORLD":
-            backdrop = _add_hdri_backdrop(camera)
-        try:
-            bpy.ops.render.render(write_still=export_path is not None)
-        finally:
-            _remove_hdri_backdrop(backdrop)
-
-
-    # CLEAN UP -----------------
-    # CLEAN UP -----------------
-    # CLEAN UP -----------------
-    # CLEAN UP -----------------
-    
-    # remove icon dummy if it was generated from a collection
-    # single item with _item_ prefix needs to stay
-    if not is_single_object:
-        bpy.data.objects.remove(joined_obj, do_unlink=True)
-
-    for obj in objects:
-        coll = vl.active_layer_collection.collection
-        coll.objects.unlink(obj)
-    
-    for obj in root_coll_objs:
-        coll = vl.active_layer_collection.collection
-        try: # object could have been removed
-            coll.objects.link(obj)
-        except ReferenceError:
-            pass # ReferenceError: StructRNA of type Object has been removed
-
-
-    
-    bpy.context.window.view_layer = current_view_layer
-    
-    bpy.data.objects.remove(camera, do_unlink=True)
-    bpy.data.objects.remove(empty, do_unlink=True)
-    try:
-        bpy.context.scene.camera = user_camera
-    except ReferenceError:
-        pass   # removed meanwhile
-    for obj in current_selection:
-        print(obj)
-        try: set_active_object(obj)
-        except: pass
-
-    debug(f"created icon <{icon_name}>")
-
-    # show render window (test render button clicked)
-    if export_path is None:
-        bpy.ops.render.view_show("INVOKE_DEFAULT")
-
-
-
-@contextmanager
-def _icon_render_settings(export_path: str | None):
-    """apply the icon render settings (world, transparency, size, format, ...) and restore the scene's afterwards"""
-    tm_props = get_global_props()
-    scene    = bpy.context.scene
-    render   = scene.render
-    saved = {
-        "world":              scene.world,
-        "film_transparent":   render.film_transparent,
-        "file_format":        render.image_settings.file_format,
-        "color_mode":         render.image_settings.color_mode,
-        "filepath":           render.filepath,
-        "use_single_layer":   render.use_single_layer,
-        "resolution_x":       render.resolution_x,
-        "resolution_y":       render.resolution_y,
-        "resolution_percentage": render.resolution_percentage,
-        "taa_render_samples": scene.eevee.taa_render_samples,
-        "view_transform":     scene.view_settings.view_transform,
-        "look":               scene.view_settings.look,
-    }
-    try:
+        scene, render = self.scene, self.scene.render
         render.image_settings.file_format = "TARGA"
         render.image_settings.color_mode  = "RGBA"
-        render.filepath          = export_path if export_path is not None else ""
-        render.use_single_layer  = True
+        render.use_single_layer  = False   # means the window's view layer, which is not in this scene
+        render.use_sequencer     = False
         render.resolution_x      = 256   # MP & TM icons are always 64px, rendered larger
         render.resolution_y      = 256
         render.resolution_percentage = 100
+        render.use_border        = False
         render.film_transparent  = tm_props.CB_icon_transparentBG
         scene.eevee.taa_render_samples = 16
+        scene.eevee.shadow_pool_size = "64"   # allocated for every render, plenty for one item (default 512 MB)
         try:
             if tm_props.ST_icon_viewTransform:   # empty = the scene's color management (as before the icon Style option)
                 scene.view_settings.view_transform = tm_props.ST_icon_viewTransform
@@ -336,25 +181,97 @@ def _icon_render_settings(export_path: str | None):
         except TypeError:
             debug(f"icon: unknown view transform <{tm_props.ST_icon_viewTransform}>, using the scene's")
         scene.world = generate_world_node()
+
+    def render(self, objects: list[bpy.types.Object], filepath: str) -> bool:
+        """False: nothing to render"""
+        scene    = self.scene
+        tm_props = get_global_props()
+        copies   = _icon_copies(objects)
+        backdrop = None
+        try:
+            for obj in copies:
+                scene.collection.objects.link(obj)
+            scene.view_layers[0].update()
+            points = _world_vertices(scene, copies)
+            if not len(points):
+                return False
+            _aim_camera(self.camera, points)
+            if tm_props.LI_icon_world == "HDRI" and tm_props.LI_icon_background == "WORLD":
+                backdrop = _add_hdri_backdrop(self.camera, scene)
+            scene.render.filepath = filepath
+            with RENDER_LOCK:
+                bpy.ops.render.render(write_still=True, scene=scene.name)
+        finally:
+            _remove_hdri_backdrop(backdrop)
+            for obj in copies:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        return True
+
+
+@contextmanager
+def icon_batch():
+    """icons made inside share one icon scene (created with the first icon)"""
+    global _batch_scene
+    _batch_scene = _IconScene()
+    _batch_scene.scene = None
+    try:
         yield
     finally:
-        scene.world                       = saved["world"]
-        render.film_transparent           = saved["film_transparent"]
-        render.image_settings.file_format = saved["file_format"]
-        try: render.image_settings.color_mode = saved["color_mode"]
-        except TypeError: pass   # mode not available for the restored format
-        render.filepath                   = saved["filepath"]
-        render.use_single_layer           = saved["use_single_layer"]
-        render.resolution_x               = saved["resolution_x"]
-        render.resolution_y               = saved["resolution_y"]
-        render.resolution_percentage      = saved["resolution_percentage"]
-        scene.eevee.taa_render_samples    = saved["taa_render_samples"]
-        scene.view_settings.view_transform = saved["view_transform"]
-        try: scene.view_settings.look = saved["look"]
-        except TypeError: pass
+        batch, _batch_scene = _batch_scene, None
+        if batch.scene is not None:
+            batch.__exit__()
 
 
-def _add_hdri_backdrop(camera: bpy.types.Object) -> bpy.types.Object | None:
+def generate_collection_icon(coll: bpy.types.Collection, export_path: str = None):
+    generate_objects_icon(get_item_collection_objects(coll), coll.name, export_path)
+
+
+def generate_objects_icon(objects: list[bpy.types.Object], name: str, export_path: str = None):
+    """export_path None: test icon, shown in a window"""
+    icon_name = get_path_filename(export_path) if export_path is not None else name
+
+    if not get_global_props().CB_icon_overwriteIcons:
+        debug(f"icon creation canceled, <{ icon_name }> already exists")
+        return
+
+    debug(f"creating icon <{icon_name}>")
+    filepath = export_path or os.path.join(bpy.app.tempdir, "blendermania_test_icon.tga")
+
+    if _batch_scene is not None:
+        if _batch_scene.scene is None:
+            _batch_scene.__enter__()
+        rendered = _batch_scene.render(objects, filepath)
+    else:
+        with _IconScene() as icon_scene:
+            rendered = icon_scene.render(objects, filepath)
+
+    if not rendered:
+        debug(f"icon creation skipped, nothing to render for <{icon_name}>")
+        return
+    debug(f"created icon <{icon_name}>")
+
+    if export_path is None:
+        _show_test_icon(filepath)
+
+
+def _show_test_icon(filepath: str) -> None:
+    """test icon in its own image editor window (the Render Result only shows renders of the window's scene)"""
+    name  = "Blendermania Test Icon"
+    image = bpy.data.images.get(name)
+    if image is not None:
+        bpy.data.images.remove(image)
+    image = bpy.data.images.load(filepath)
+    image.name = name
+    image.pack()   # the file is temporary
+    if bpy.app.background:
+        return
+    bpy.ops.wm.window_new()
+    area = bpy.context.window_manager.windows[-1].screen.areas[0]
+    area.type = "IMAGE_EDITOR"
+    area.spaces.active.image = image
+
+
+def _add_hdri_backdrop(camera: bpy.types.Object, scene: bpy.types.Scene) -> bpy.types.Object | None:
     """
     The icon camera is orthographic: all its rays have the same direction, so the world shows a single color of the
     HDRI (EEVEE also has no screen coordinates in world shaders). A camera-only plane behind the item shows the
@@ -366,7 +283,6 @@ def _add_hdri_backdrop(camera: bpy.types.Object) -> bpy.types.Object | None:
     if env is None or env.image is None:
         return None
 
-    bpy.context.view_layer.update()
     # sampled direction = view direction turned like the environment (Mapping node rotation)
     view_dir = camera.matrix_world.to_3x3() @ Vector((0, 0, -1))
     view_dir = Matrix.Rotation(tm_props.NU_icon_hdriRotation, 3, "Z") @ view_dir
@@ -399,7 +315,7 @@ def _add_hdri_backdrop(camera: bpy.types.Object) -> bpy.types.Object | None:
     mesh.materials.append(mat)
 
     plane = bpy.data.objects.new("ICON_BACKDROP", mesh)
-    bpy.context.scene.collection.objects.link(plane)
+    scene.collection.objects.link(plane)
     plane.parent = camera
     distance = camera.data.clip_end * 0.95
     plane.location = (0, 0, -distance)
@@ -422,7 +338,7 @@ def _remove_hdri_backdrop(plane: bpy.types.Object | None) -> None:
 
 
 def generate_world_node() -> bpy.types.World:
-    """build/update the icon world (not assigned to the scene, see _icon_render_settings)"""
+    """build/update the icon world (assigned to the icon scene only)"""
     tm_props = get_global_props()
     worlds   = bpy.data.worlds
     tm_world = "tm_icon_world"

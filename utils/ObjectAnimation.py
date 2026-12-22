@@ -88,6 +88,15 @@ def muted_transform_animation(objs):
 def show_animated_objects_popup(collection_name: str, objs) -> None:
     names = [o.name for o in objs]
 
+    from . import Functions
+    if Functions.POPUP_SINK is not None:
+        Functions.show_report_popup("Keyframes found", (
+            f"<{collection_name}>: keyframes/drivers on the transform of {', '.join(names[:12])}"
+            + (" ..." if len(names) > 12 else ""),
+            "Trackmania ignores them, they were muted for this export. Use moving groups for moving parts.",
+        ))
+        return
+
     def draw(self, context):
         lay = self.layout
         lay.label(text=f"<{collection_name}>: {len(names)} object(s) have keyframes/drivers on their transform:")

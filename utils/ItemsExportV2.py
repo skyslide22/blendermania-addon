@@ -9,19 +9,20 @@ from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
 from ..utils.Functions import strip_ignore_prefix
-from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects, get_object_moving_group
+from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
-from .ParticleFx import get_particle_fx_issues
+from .ParticleFx import get_item_emitter_warning, get_particle_fx_issues
 from .ObjectAnimation import get_animated_objects, muted_transform_animation, show_animated_objects_popup
-from .ItemsIconV2 import generate_collection_icon, get_icon_path_from_fbx_path, generate_objects_icon
+from .ItemsIconV2 import generate_collection_icon, get_icon_path_from_fbx_path, icon_batch
 from .ItemsUVs import generate_base_material_cube_projection, generate_lightmap
 from ..utils.CustomImporter import is_collection_exportable, start_batch_convert, get_convert_items_failed_props
 from . import SharedParts
 import queue
 import json
 import math
+import time
 
 
 
@@ -52,8 +53,9 @@ import math
 
 
 
-def export_and_convert(only_failed_ones: bool=False, which: str | None = None, collections: list[bpy.types.Collection] | None = None, plan_only: bool=False):
-    """plan_only: export fbx (+ json config) only, no icon, no gbx convert; returns the list of ExportedItem"""
+def export_and_convert(only_failed_ones: bool=False, which: str | None = None, collections: list[bpy.types.Collection] | None = None, plan_only: bool=False, file_saved: bool=False):
+    """plan_only: export fbx (+ json config) only, no icon, no gbx convert; returns the list of ExportedItem
+    file_saved: the caller has just saved the .blend, a bigger export may run in background processes that read it"""
     tm_props = get_global_props()
     failed = get_convert_items_failed_props()
 
@@ -67,8 +69,10 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
             if is_group_collection(col) and (root := get_item_root(col, scene)) is not None:
                 EXPLICIT_EXPORT_COLLECTIONS.add(root.name)
         try:
-            if colls := get_item_collections_from_collections(collections):
-                return export_collections(colls, plan_only=plan_only)
+            with parent_cache():
+                colls = get_item_collections_from_collections(collections)
+            if colls:
+                return export_collections(colls, plan_only=plan_only, file_saved=file_saved)
         finally:
             EXPLICIT_EXPORT_COLLECTIONS.clear()
         show_report_popup("Error", ("No exportable item collections found in the selected collections!",))
@@ -88,21 +92,28 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
     #     return export_objects(single_objs)
     
     # export normal way
-    if colls := get_exportable_collections(objs):
-        return export_collections(colls, plan_only=plan_only)
+    with parent_cache():
+        colls = get_exportable_collections(objs)
+    if colls:
+        return export_collections(colls, plan_only=plan_only, file_saved=file_saved)
     
     show_report_popup("Error", ("No objects/collections found to export!",))
 
     
     
-def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
-    from .FunctionsV2 import parent_cache
+def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False, on_exported=None, file_saved: bool=False) -> list[ExportedItem] | None:
+    """on_exported(collection, items, seconds): called after each collection (no items: it was skipped) instead of
+    converting the items at the end (background export worker)"""
+    if file_saved and not plan_only and on_exported is None:
+        from . import BackgroundExport
+        if BackgroundExport.should_run_in_background(colls):
+            return BackgroundExport.start(colls)
     from ..FX.bridge import export_cache
-    with parent_cache(), SharedParts.instancing_batch(colls), export_cache():
-        return _export_collections(colls, plan_only)
+    with parent_cache(), SharedParts.instancing_batch(colls), export_cache(), icon_batch():
+        return _export_collections(colls, plan_only, on_exported)
 
 
-def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
+def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False, on_exported=None) -> list[ExportedItem] | None:
     current_selection       = bpy.context.selected_objects.copy()
     tm_props                = get_global_props()
     
@@ -134,8 +145,22 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
     deselect_all_objects()
 
     shared_parts = SharedParts.ExportSession()
+    exported_count, started = 0, time.perf_counter()
+    previous = None
+
+    def finish_previous() -> None:
+        """the loop skips collections in many places: the one before is reported when the next one starts"""
+        nonlocal exported_count, started
+        if previous is not None:
+            seconds = time.perf_counter() - started
+            EXPORT_SECONDS[previous.name_full] = seconds
+            if on_exported is not None:
+                on_exported(previous, items_to_export[exported_count:], seconds)
+        exported_count, started = len(items_to_export), time.perf_counter()
 
     for coll in colls:
+        finish_previous()
+        previous = coll
         if not is_collection_exportable(coll):
             continue
 
@@ -185,6 +210,9 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                 *(f"  - {msg}" for msg in fx_errors),
             ))
             continue
+
+        if emitter_warning := get_item_emitter_warning(objs):
+            show_report_popup("FX warnings", (f"<{coll.name}>: {emitter_warning}",))
 
         # the converter puts every light into the static part (AssignLightsToGroups); a light in a moving group's mesh
         # isn't rendered at all (tested in game), so the light stays at its start position
@@ -344,6 +372,8 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         items_to_export += scaled_items
 
+    finish_previous()
+
     if shared_warnings := shared_parts.finish():
         show_report_popup("Shared parts", tuple(f"  - {w}" for w in shared_warnings))
 
@@ -351,13 +381,14 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
         try: select_obj(obj)
         except: pass
 
-    if plan_only:
+    if plan_only or on_exported is not None:
         return items_to_export
 
-    clean_failed_converts()
-
-    _clean_up_addon_export_settings(len(items_to_export))
     start_batch_convert(items_to_export)
+
+
+# seconds the last export of a collection took on the main thread (fbx, uvs, icon), by full name
+EXPORT_SECONDS: dict[str, float] = {}
 
 
 def _only_in_attachments(obj: bpy.types.Object) -> bool:
@@ -597,22 +628,3 @@ def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
     os.remove(item.fbx_path) # rm original
 
     return items
-
-def clean_failed_converts() -> None:
-    failes = get_convert_items_failed_props()
-    failes.objects.clear()
-    # failes.collections.clear()
-
-def _clean_up_addon_export_settings(total: int):
-    tm_props = get_global_props()
-    tm_props.NU_convertCount        = total
-    tm_props.NU_converted           = 0
-    tm_props.NU_convertedRaw        = 0
-    tm_props.NU_convertedError      = 0
-    tm_props.NU_convertedSuccess    = 0
-    tm_props.ST_convertedErrorList  = ""
-    tm_props.CB_converting          = True
-
-    tm_props.NU_convertDurationSinceStart = 0
-    tm_props.NU_convertStartedAt          = 0
-    tm_props.NU_currentConvertDuration    = 0

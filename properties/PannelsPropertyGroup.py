@@ -297,6 +297,10 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
                     "(origin, pivot, magnet, icon only) need no material and are not checked",
         default=False)
+    CB_exportInBackground : BoolProperty(name="Export in background",
+        description="Bigger exports run in hidden Blender processes that open the saved file, so you can keep working. "
+                    "Changes made after the export started are not part of it. Off: Blender is blocked while exporting",
+        default=True, update=redraw_panels)
     CB_assetFolderLinks : BoolProperty(name="Folder links for far assets",
         description="The game only loads asset files (textures, sounds of the asset library) that are close enough "
                     "above an item: at most 4 folders, and item depth + folders up at most 10. On: a folder link "

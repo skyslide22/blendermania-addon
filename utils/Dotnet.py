@@ -4,6 +4,7 @@ import bpy
 import math
 import json
 import subprocess
+import threading
 
 from .Constants      import *
 from .Functions      import *
@@ -399,8 +400,10 @@ def run_convert_fbx_to_gbx(
         target,
         optimization
     )
-    res = _run_dotnet(CONVERT_FBX_TO_GBX, json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False))
-    return res
+    text = json.dumps(payload, cls=ComplexEncoder, ensure_ascii=False)
+    if (res := CONVERT_SERVERS.convert(text)) is not None:
+        return res
+    return _run_dotnet(CONVERT_FBX_TO_GBX, text)
 
 def run_plan_fbx_to_gbx(
     fbx_path: str,
@@ -505,6 +508,103 @@ def _run_dotnet_with_payload_file(command: str, payload: dict) -> DotnetExecResu
         except OSError:
             pass
 
+def _exec_result(returncode: int, out_msg: str, err_msg: str = "") -> DotnetExecResult:
+    messages = out_msg + ("\n" + err_msg if len(err_msg) > 0 else "")
+    if returncode == DOTNET_RETURN_CODE_SUCCESS:
+        return DotnetExecResult(message=messages, success=True, stdout=out_msg, stderr=err_msg)
+    messages = DOTNET_RETURN_CODES.get(returncode, "Unknown Error") + "\n" + messages
+    return DotnetExecResult(message=messages, success=False, stdout=out_msg, stderr=err_msg)
+
+
+# no console window, and Blender itself stays responsive while they use the cpu
+BACKGROUND_PROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+
+
+class ConvertServers:
+    """converter processes that stay open during an item export (convert-server): a new process per item spends
+    ~1.4 of ~1.5 s on its start. Used from the convert threads; one process converts one item at a time."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._idle: list[subprocess.Popen] = []
+        self._all: set[subprocess.Popen] = set()
+        self._open = False
+        self._kills = 0
+
+    def open(self) -> None:
+        """from now on converts keep their process for the next item, until close()"""
+        with self._lock:
+            self._open = True
+
+    def close(self) -> None:
+        """idle processes end now, busy ones after their item"""
+        with self._lock:
+            self._open = False
+            idle, self._idle = self._idle, []
+        for proc in idle:
+            self._end(proc)
+
+    def kill(self) -> None:
+        """cancelled export / Blender quits: also stops running converts"""
+        with self._lock:
+            self._open = False
+            self._kills += 1
+            procs, self._idle = list(self._all), []
+        for proc in procs:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def convert(self, payload: str) -> DotnetExecResult | None:
+        """None: no server available (not opened, not startable, died): the caller starts a normal process"""
+        with self._lock:
+            if not self._open:
+                return None
+            kills = self._kills
+            proc = self._idle.pop() if self._idle else None
+        try:
+            if proc is None:
+                proc = subprocess.Popen([get_blendermania_dotnet_path(), CONVERT_SERVER, "-"], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        creationflags=BACKGROUND_PROCESS_FLAGS)
+                with self._lock:
+                    self._all.add(proc)
+            proc.stdin.write(payload.encode("utf-8") + b"\n")
+            proc.stdin.flush()
+            answer = json.loads(proc.stdout.readline())   # empty (process died) = ValueError
+            result = _exec_result(int(answer["ExitCode"]), answer["Output"].strip())
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            if proc is not None:
+                self._end(proc, kill=True)
+            if self._kills != kills:
+                return _exec_result(DOTNET_RETURN_CODE_UNKNOWN_ERROR, "Cancelled")
+            debug(f"convert server failed, using a normal converter process: {err}")
+            return None
+        with self._lock:
+            if self._open:
+                self._idle.append(proc)
+                return result
+        self._end(proc)
+        return result
+
+    def _end(self, proc: subprocess.Popen, kill: bool = False) -> None:
+        with self._lock:
+            self._all.discard(proc)
+        try:
+            proc.stdin.close()    # end of input ends the process
+        except OSError:
+            pass
+        if kill:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
+CONVERT_SERVERS = ConvertServers()
+
+
 def _run_dotnet(command: str, payload: str) -> DotnetExecResult:
     dotnet_exe = get_blendermania_dotnet_path()
 
@@ -524,11 +624,4 @@ def _run_dotnet(command: str, payload: str) -> DotnetExecResult:
     out_msg = out.decode("utf-8", errors="replace").strip()
     err_msg = err.decode("utf-8", errors="replace").strip()
 
-    messages = out_msg + ("\n" + err_msg if len(err_msg) > 0 else "")
-
-    if process.returncode == DOTNET_RETURN_CODE_SUCCESS:
-        return DotnetExecResult(message=messages, success=True, stdout=out_msg, stderr=err_msg)
-    
-    messages = DOTNET_RETURN_CODES.get(process.returncode, "Unknown Error") + "\n" + messages
-
-    return DotnetExecResult(message=messages, success=False, stdout=out_msg, stderr=err_msg)
+    return _exec_result(process.returncode, out_msg, err_msg)

@@ -126,8 +126,6 @@ class ItemConvert(threading.Thread):
         """method called when method start() is called on an instance of this class"""
         debug()
         self.add_progress_step(f"""Start convert to game {self.game}""")
-
-        tm_props = get_global_props()
         
         # trackmania 2020 convert process
         if self.game_is_trackmania2020:
@@ -449,89 +447,236 @@ class ItemConvert(threading.Thread):
 
 
 
-_CONVERT_QUEUE = queue.Queue()
-_CONVERT_THREADS = []
-# dotnet converts running at once (configs are fast now: without a limit a big export starts one process per item)
-_CONVERT_SLOTS = threading.BoundedSemaphore(max(2, (os.cpu_count() or 4) - 1))
-_convert_timer_running = False
+_CONVERT_QUEUE = queue.Queue()      # (entry index, values of the entry, ConvertResult), filled by the convert threads
+# converts running at once: with convert servers one takes ~0.1 s, more processes only cost memory
+_CONVERT_SLOTS = threading.BoundedSemaphore(max(2, min(6, (os.cpu_count() or 4) - 1)))
 
-_CONVERT_RESULTS = []
+_TICK_SECONDS = 0.25
 
-_CONVERT_STEP_UPDATE = "update"
-_CONVERT_STEP_COMPLETE = "complete"
 
-# convert index -> (collection name, Item.Gbx relative to Items, origin): written to the collection when the convert succeeds
-_EXPORTED_ITEM_TARGETS: dict[int, tuple[str, str, tuple]] = {}
+class ConvertBatch:
+    """
+    One item export. The state lives here and is mirrored into the scene properties the panels draw: the user keeps
+    working meanwhile, and an undo (Ctrl+Z) puts the scene properties back to an older state.
+    """
 
-def exported_item_targets(items: list[ExportedItem]) -> dict[int, tuple[str, str, tuple]]:
-    """one target per item collection: the unscaled copy (scale 1) of scaled items, else the first exported file"""
+    def __init__(self, exporting: bool):
+        self.scene_name = bpy.context.scene.name
+        self.exporting  = exporting         # a background export still delivers items
+        self.cancelled  = False
+        self.finished   = False
+        self.started    = time.perf_counter()
+        self.entries: list[dict] = []       # values of ConvertingItemsProperties
+        self.dirty: set[int] = set()        # entries not mirrored yet
+        self.items: dict[int, ExportedItem] = {}
+        self.first_objects: dict[int, str] = {}   # for "Convert failed ones again"
+        self.failed_objects: list[str] = []
+        self.targets: dict[int, tuple[str, str, tuple]] = {}   # see exported_item_targets
+        self.stored: list[tuple[str, str, tuple]] = []         # targets already written to their collection
+        self.threads: list[threading.Thread] = []
+        self.results: list[ConvertResult] = []
+        self.messages: list[tuple[str, tuple]] = []            # (title, lines) of a background export
+
+    def add_entry(self, name: str, name_raw: str) -> int:
+        self.entries.append({"name": name, "name_raw": name_raw, "icon": "TIME", "failed": False, "converted": False})
+        self.dirty.add(len(self.entries) - 1)
+        return len(self.entries) - 1
+
+    def set_entry(self, index: int, values: dict) -> None:
+        self.entries[index].update(values)
+        self.dirty.add(index)
+
+    def add_item(self, item: ExportedItem, index: int | None = None) -> None:
+        """index: entry that already waits for this item, None = new entry"""
+        name = get_path_filename(item.fbx_path, remove_extension=True)
+        if index is None:
+            index = self.add_entry(name, item.name_raw)
+        else:
+            self.set_entry(index, {"name": name, "name_raw": item.name_raw})
+        item.assigned_index = index
+        self.items[index] = item
+
+    def convert(self, item: ExportedItem) -> None:
+        """start the convert of an item whose fbx, icon and config are written"""
+        thread = threading.Thread(target=convert_fbx, args=[item, self], daemon=True)
+        self.threads.append(thread)
+        thread.start()
+
+    @property
+    def converted(self) -> int:
+        return sum(1 for e in self.entries if e["converted"])
+
+    @property
+    def failed(self) -> int:
+        return sum(1 for e in self.entries if e["failed"])
+
+
+_BATCH: ConvertBatch | None = None
+
+
+def get_convert_batch() -> ConvertBatch | None:
+    """the running or last export of this session"""
+    return _BATCH
+
+
+def is_batch_running() -> bool:
+    return _BATCH is not None and not _BATCH.finished
+
+
+def exported_item_targets(items: dict[int, ExportedItem]) -> dict[int, tuple[str, str, tuple]]:
+    """entry index -> (collection name, Item.Gbx relative to Items, origin), written to the collection when the convert
+    succeeds. One target per item collection: the unscaled copy (scale 1) of scaled items, else the first exported file"""
     from .FunctionsV2 import item_gbx_relative_path
-    chosen: dict[str, ExportedItem] = {}
-    for item in items:
-        col = item.collection
-        if col is None:
-            continue
-        current = chosen.get(col.name)
-        if current is None or (current.scale != 1 and item.scale == 1):
-            chosen[col.name] = item
-    return {item.assigned_index: (name, item_gbx_relative_path(item.fbx_path), tuple(item.origin))
-            for name, item in chosen.items()}
+    chosen: dict[str, int] = {}
+    for index, item in items.items():
+        current = chosen.get(item.name_raw)
+        if current is None or (items[current].scale != 1 and item.scale == 1):
+            chosen[item.name_raw] = index
+    return {index: (name, item_gbx_relative_path(items[index].fbx_path), tuple(items[index].origin))
+            for name, index in chosen.items()}
 
-def start_batch_convert(items: list[ExportedItem]):
-    """convert each fbx one after one, create a new thread for it"""
-    tm_props_convertingItems = get_convert_items_props()
-    tm_props        = get_global_props()
 
-    _reset_convert_progress_values()
+def begin_batch(exporting: bool = False) -> ConvertBatch:
+    """new batch, its progress shows in the panel and the viewport header until it is finished"""
+    global _BATCH
+    _CONVERT_QUEUE.queue.clear()
+    _BATCH = ConvertBatch(exporting)
+    CONVERT_SERVERS.open()
 
+    tm_props = get_global_props()
     tm_props.CB_converting = True
     tm_props.CB_showConvertPanel = True
-    tm_props.NU_convertStartedAt = int(time.perf_counter()) 
+    if not bpy.app.timers.is_registered(_process_convert_queue):
+        bpy.app.timers.register(_process_convert_queue, first_interval=_TICK_SECONDS)
+    from .HeaderMenus import track_export_progress
+    track_export_progress()
+    return _BATCH
 
-    tm_props_convertingItems.clear()
-    counter = 0
 
+def prepare_item(item: ExportedItem) -> None:
+    """settings of the current file the convert needs"""
+    tm_props = get_global_props()
+    item.game = GAMETYPE_TRACKMANIA2020 if is_game_trackmania2020() else GAMETYPE_MANIAPLANET
+    item.target_type = ItemModel.Prefab if tm_props.LI_exportTargetType == ItemModel.Prefab else ItemModel.MeshModeler
+    item.material_lib_path = tm_props.ST_materialLibPath
+    item.folder_links = bool(getattr(tm_props, "CB_assetFolderLinks", True))
+
+
+def start_batch_convert(items: list[ExportedItem]):
+    """write the config of each exported fbx and convert it in its own thread"""
+    batch = begin_batch()
     debug(f"Starting batch convert of {len(items)} items")
-
-    for item_to_convert in items:
-        name = get_path_filename(item_to_convert.fbx_path, remove_extension=True)
-        item = tm_props_convertingItems.add()
-        item.name = name
-        item.name_raw = item_to_convert.name_raw
-        item_to_convert.assigned_index = counter
-
-        counter += 1
-
-    global _CONVERT_THREADS
-    _CONVERT_THREADS.clear()
-    _EXPORTED_ITEM_TARGETS.clear()
-    _EXPORTED_ITEM_TARGETS.update(exported_item_targets(items))
-
-    debug("Generating config and starting convert threads...")
+    for item in items:
+        batch.add_item(item)
+        batch.first_objects[item.assigned_index] = next((o.name for o in item.objects), "")
+    batch.targets = exported_item_targets(batch.items)
+    _mirror_batch(batch, rebuild=True)
 
     for item in items:
-        item.game = GAMETYPE_TRACKMANIA2020 if is_game_trackmania2020() else GAMETYPE_MANIAPLANET
-        item.target_type = ItemModel.Prefab if tm_props.LI_exportTargetType == ItemModel.Prefab else ItemModel.MeshModeler
-        item.material_lib_path = get_global_props().ST_materialLibPath
-        item.folder_links = bool(getattr(tm_props, "CB_assetFolderLinks", True))
+        prepare_item(item)
         try:
             generate_and_save_item_config(item)
         except OSError as err:   # config file locked (editor, antivirus, sync tool) or folder not writable
-            _queue_failed_item(item, f"Could not write the item config: {err}")
+            queue_failed_item(item, f"Could not write the item config: {err}")
             continue
+        batch.convert(item)
 
-        thread = threading.Thread(target=convert_fbx, args=[item])
-        _CONVERT_THREADS.append(thread)
-        thread.start()
 
-    debug("All convert threads started.")
-    global _CONVERT_RESULTS
-    _CONVERT_RESULTS.clear()
+def cancel_batch() -> None:
+    """stop the running export: items not converted yet count as failed ("Convert failed ones again" continues)"""
+    if not is_batch_running():
+        return
+    from . import BackgroundExport
+    _BATCH.cancelled = True
+    BackgroundExport.stop_workers()
+    CONVERT_SERVERS.kill()
+    _BATCH.exporting = False
 
-    bpy.app.timers.register(_process_convert_queue, first_interval=0.5)
 
-    from .HeaderMenus import track_export_progress
-    track_export_progress()
+def _mirror_batch(batch: ConvertBatch, rebuild: bool = False) -> None:
+    """batch state -> scene properties"""
+    scene = bpy.data.scenes.get(batch.scene_name)
+    if scene is None:
+        return
+    tm_props, rows = scene.tm_props, scene.tm_props_convertingItems
+
+    if rebuild or len(rows) > len(batch.entries):
+        rows.clear()
+    if len(rows) == 0:
+        batch.dirty.update(range(len(batch.entries)))
+    while len(rows) < len(batch.entries):
+        rows.add()
+    for index in sorted(batch.dirty):
+        for key, value in batch.entries[index].items():
+            setattr(rows[index], key, value)
+    batch.dirty.clear()
+
+    count, converted, failed = len(batch.entries), batch.converted, batch.failed
+    values = {
+        "CB_converting":           not batch.finished,
+        "NU_convertCount":         count,
+        "NU_convertedRaw":         converted,
+        "NU_converted":            int(converted / count * 100) if count else 0,
+        "NU_convertedError":       failed,
+        "NU_convertedSuccess":     converted - failed,
+    }
+    if not batch.finished:
+        values["NU_convertDurationSinceStart"] = int(time.perf_counter() - batch.started)
+    for key, value in values.items():
+        if getattr(tm_props, key) != value:
+            setattr(tm_props, key, value)
+
+    failed_objects = scene.tm_props_failed_converts.objects
+    if rebuild or len(failed_objects) != len(batch.failed_objects):
+        failed_objects.clear()
+        for name in batch.failed_objects:
+            failed_objects.add().object = bpy.data.objects.get(name)
+
+
+@bpy.app.handlers.persistent
+def _on_undo(*_args) -> None:
+    """undo / redo restored older scene properties: progress, and where the exported items are"""
+    if _BATCH is None:
+        try:
+            get_global_props().CB_converting = False
+        except AttributeError:
+            pass
+        return
+    from .FunctionsV2 import store_exported_item_info
+    _mirror_batch(_BATCH, rebuild=not _BATCH.finished)
+    for target in _BATCH.stored:
+        store_exported_item_info(*target)
+
+
+@bpy.app.handlers.persistent
+def _on_load_pre(*_args) -> None:
+    """another file is opened: its scene has nothing to do with the running export"""
+    global _BATCH
+    from . import BackgroundExport
+    cancel_batch()
+    BackgroundExport.clean_up(discard_uvs=True)
+    _BATCH = None
+
+
+def _handlers():
+    handlers = bpy.app.handlers
+    return ((handlers.undo_post, _on_undo), (handlers.redo_post, _on_undo), (handlers.load_pre, _on_load_pre))
+
+
+def register_convert_batch() -> None:
+    for handler_list, func in _handlers():
+        handler_list.append(func)
+
+
+def unregister_convert_batch() -> None:
+    _on_load_pre()
+    CONVERT_SERVERS.kill()
+    for handler_list, func in _handlers():
+        if func in handler_list:
+            handler_list.remove(func)
+    if bpy.app.timers.is_registered(_process_convert_queue):
+        bpy.app.timers.unregister(_process_convert_queue)
+
 
 def plan_item(item: ExportedItem) -> dict | None:
     """save config next to the (already exported) fbx and run the dotnet planner, no gbx is generated"""
@@ -612,6 +757,13 @@ def _report_asset_problems(item_name: str) -> None:
         debug(f"asset problem in {item_name}: {name}: {reason}")
     for name, reason in warnings:
         debug(f"config warning in {item_name}: {name}: {reason}")
+    from . import Functions
+    if Functions.POPUP_SINK is not None:
+        for title, entries in (("Assets can't be used in game", problems), ("Settings left out of the export", warnings),
+                               ("Tree UV maps don't fit the texture set kind", uv_hints)):
+            if entries:
+                show_report_popup(f"<{item_name}>: {title}", tuple(f"{name}: {text}" for name, text in entries))
+        return
     if bpy.app.background:
         return
 
@@ -648,102 +800,73 @@ def _save_item_config(config: ItemConfig, filepath: str) -> None:
         f.write(json.dumps(cfg_dict, ensure_ascii=False, separators=(",", ":")))
 
 def _process_convert_queue():
-    """
-    Timer callback on main thread. Apply queued updates to bpy safely.
-    Return a float to reschedule, or None to stop.
-    """
-    debug("_process_convert_queue")
-
-    tm_props = get_global_props()
-    tm_props.NU_convertDurationSinceStart = int(time.perf_counter()) - tm_props.NU_convertStartedAt
-    if tm_props.CB_converting is False: 
+    """timer (main thread): take over finished converts, returns None (stops) when the batch is done"""
+    batch = _BATCH
+    if batch is None or batch.finished:
         return None
-    
-    failobjs = get_convert_items_failed_props().objects
 
-    tm_props = get_global_props()
+    if batch.exporting:
+        from . import BackgroundExport
+        BackgroundExport.process_events(batch)
 
-    global _convert_timer_running, _CONVERT_THREADS, _CONVERT_RESULTS
-
-    try:
-        tm_props_convertingItems = bpy.context.scene.tm_props_convertingItems
-    except Exception:
-        debug("context not available yet, try later")
-        # if context not available yet, try later
-        return 0.5
-
+    from .FunctionsV2 import store_exported_item_info
+    # before reading the queue: a thread that ended by now has queued its result
+    working = batch.exporting or any(t.is_alive() for t in batch.threads)
 
     while not _CONVERT_QUEUE.empty():
-        print("processing convert queue...")
-        msg = _CONVERT_QUEUE.get_nowait()
-        # msg example: ("item_update", index, dict_of_values)
+        index, values, result = _CONVERT_QUEUE.get_nowait()
+        batch.results.append(result)
+        batch.set_entry(index, values)
+        if values["failed"]:
+            batch.failed_objects.append(batch.first_objects.get(index, ""))
+        elif (target := batch.targets.get(index)) is not None:
+            store_exported_item_info(*target)
+            batch.stored.append(target)
 
-        convert_step = msg[0]
-
-        if convert_step == _CONVERT_STEP_UPDATE:
-            idx = msg[1]
-            vals = msg[2]
-            result = msg[3]
-            obj = msg[4] 
-
-            debug(f"update convert queue: {idx} {vals}")
-            
-            _CONVERT_RESULTS.append( result )
-            
-            # ensure index still valid
-            try:
-                entry = tm_props_convertingItems[idx]
-            except Exception:
-                continue
-            # update properties (safe on main thread)
-            for k, v in vals.items():
-                setattr(entry, k, v)
-
-            failed = vals.get("failed", False)
-
-            debug(f"update convert status numbers in ui: failed={failed} for {entry.name}")
-            debug(f"failcount before: {tm_props.NU_convertedError}")
-
-            tm_props.NU_convertedRaw += 1
-            tm_props.NU_converted = int(tm_props.NU_convertedRaw / tm_props.NU_convertCount * 100)
-            if failed:
-                tm_props.NU_convertedError += 1 
-                failobjs.add().object = obj
-            else:
-                tm_props.NU_convertedSuccess += 1
-                if (target := _EXPORTED_ITEM_TARGETS.get(idx)) is not None:
-                    from .FunctionsV2 import store_exported_item_info
-                    store_exported_item_info(*target)
+    if not working:
+        _finish_batch(batch)
+    _mirror_batch(batch)
+    return None if batch.finished else _TICK_SECONDS
 
 
-        elif convert_step == _CONVERT_STEP_COMPLETE:
-            # optional: do final UI updates, show report, etc. later i guess
-            pass
+def _finish_batch(batch: ConvertBatch) -> None:
+    from . import BackgroundExport
+    batch.finished = True
+    batch.threads.clear()
+    CONVERT_SERVERS.close()
+    BackgroundExport.clean_up()
+    for index, entry in enumerate(batch.entries):
+        if not entry["converted"]:
+            message = "Cancelled" if batch.cancelled else "The export of this item stopped unexpectedly"
+            batch.results.append(_failed_result(entry["name"], message))
+            batch.set_entry(index, _failed_values(entry["name"]))
+            batch.failed_objects.append(batch.first_objects.get(index, ""))
 
-    # check if any worker still alive
-    any_alive = any(t.is_alive() for t in _CONVERT_THREADS)
-    if any_alive or not _CONVERT_QUEUE.empty():
-        # keep polling
-        _convert_timer_running = True
-        debug("_process_convert_queue: still converting, continue polling")
-        return 0.5
-    
-    debug("_process_convert_queue: all done")
-    
-    tm_props.CB_converting = False
-    tm_props.NU_prevConvertDuration = tm_props.NU_convertDurationSinceStart
+    tm_props = get_global_props()
+    tm_props.NU_prevConvertDuration = int(time.perf_counter() - batch.started)
+    debug(f"export finished: {len(batch.entries)} items, {batch.failed} failed, "
+          f"{time.perf_counter() - batch.started:.1f} s")
 
-    _write_convert_report(results=_CONVERT_RESULTS)
+    _write_convert_report(results=batch.results)
     try:
         from .BugReport import save_last_convert
-        save_last_convert(_CONVERT_RESULTS)
+        save_last_convert(batch.results)
     except Exception as e:
         debug(f"saving last convert info for bug reports failed: {e}")
+    if batch.messages:
+        show_export_messages(batch)
 
-    _convert_timer_running = False
-    _CONVERT_THREADS.clear()
-    return None
-    
+
+def show_export_messages(batch: ConvertBatch) -> None:
+    """warnings and skipped items of a background export, together in one popup"""
+    lines: list[str] = []
+    for title, infos in batch.messages:
+        lines += [f"{title}:", *(f"    {info}" for info in infos)]
+    limit = 40
+    more = (f"... and {len(lines) - limit} more lines (see the log)",) if len(lines) > limit else ()
+    show_report_popup(f"Export messages ({len(batch.messages)})", (*lines[:limit], *more), "ERROR")
+
+
 import html
 import json
 
@@ -806,6 +929,10 @@ def _html_error(r: "ConvertResult") -> str:
 
 
 def _config_to_text(config) -> str:
+    if isinstance(config, str):   # path of the config file (item of a background export)
+        with open(config, encoding="utf-8") as f:
+            return json.dumps(json.load(f), indent=2, ensure_ascii=False)
+
     cfg = item_config_to_dict(config)
 
     # in case the converter already returned a JSON string
@@ -925,24 +1052,45 @@ def _write_convert_report(results: list["ConvertResult"]) -> None:
             ],
         )
 
-def _queue_failed_item(item: ExportedItem, message: str) -> None:
-    """report an item as failed without starting a convert (shows up in the panel and the convert report)"""
+def _failed_result(name: str, message: str) -> ConvertResult:
     result = ConvertResult()
-    result.name_raw = get_path_filename(item.fbx_path, remove_extension=True)
-    result.relative_fbx_filepath = fix_slash("Items/" + item.fbx_path.split("/Work/Items/")[-1])
-    result.fbx_filepath = fix_slash(item.fbx_path)
+    result.name_raw = name
+    result.relative_fbx_filepath = ""
     result.item_error_message = message
     result.item_returncode = 1
     result.mesh_returncode = 0
     result.convert_has_failed = True
-    result.convert_steps = [ConvertStep("Convert failed", (message,))]
+    result.convert_steps = [ConvertStep("Export failed", (message,))]
+    return result
+
+
+def _failed_values(name: str) -> dict:
+    return {"name": name, "icon": "FILE_FONT", "failed": True, "converted": True, "convert_duration": 0,
+            "embed_size": 0.0, "embed_refs_size": 0.0, "embed_refs": ""}
+
+
+def queue_failed_entry(index: int, name: str, message: str) -> None:
+    """an entry whose export failed before there was anything to convert"""
+    _CONVERT_QUEUE.put((index, _failed_values(name), _failed_result(name, message)))
+
+
+def queue_failed_item(item: ExportedItem, message: str) -> None:
+    """report an item as failed without starting a convert (shows up in the panel and the convert report)"""
+    result = _failed_result(get_path_filename(item.fbx_path, remove_extension=True), message)
+    result.relative_fbx_filepath = fix_slash("Items/" + item.fbx_path.split("/Work/Items/")[-1])
+    result.fbx_filepath = fix_slash(item.fbx_path)
     result.config = getattr(item, "config", None)
-    update = {"name": result.name_raw, "icon": "FILE_FONT", "failed": True, "converted": True, "convert_duration": 0,
-              "embed_size": 0.0, "embed_refs_size": 0.0, "embed_refs": ""}
-    _CONVERT_QUEUE.put((_CONVERT_STEP_UPDATE, item.assigned_index, update, result, next(iter(item.objects), None)))
+    _CONVERT_QUEUE.put((item.assigned_index, _failed_values(result.name_raw), result))
 
 
-def convert_fbx(item: ExportedItem) -> None:
+def convert_fbx(item: ExportedItem, batch: ConvertBatch) -> None:
+    try:
+        _convert_fbx(item, batch)
+    except Exception as err:   # without a result the entry would wait until the end of the batch
+        queue_failed_item(item, f"{type(err).__name__}: {err}")
+
+
+def _convert_fbx(item: ExportedItem, batch: ConvertBatch) -> None:
 
     name = get_path_filename(item.fbx_path, remove_extension=True)
 
@@ -954,6 +1102,8 @@ def convert_fbx(item: ExportedItem) -> None:
         target_type=item.target_type,
         folder_links=getattr(item, "folder_links", True))
     with _CONVERT_SLOTS:
+        if batch.cancelled:
+            return
         current_convert_timer = Timer()     # the convert itself, not the wait for a slot
         current_convert_timer.start()
         conversion.start() #start the convert (call internal run())
@@ -998,29 +1148,5 @@ def convert_fbx(item: ExportedItem) -> None:
         "ref_warnings": "\n".join(result.ref_warnings),
     }
 
-    _CONVERT_QUEUE.put( (_CONVERT_STEP_UPDATE, item.assigned_index, update, result, next(iter(item.objects), None)) )
-
-
-
-def _reset_convert_progress_values() -> None:
-    """reset all convert related properties in the ui"""
-    
-    fails = get_convert_items_failed_props()
-    fails.objects.clear()
-
-    tm_props = get_global_props()
-    tm_props.NU_converted        = 0
-    tm_props.NU_convertedRaw     = 0
-    tm_props.NU_convertedSuccess = 0
-    tm_props.NU_convertedError   = 0
-    tm_props.NU_convertDurationSinceStart = 0
-    tm_props.ST_convertedErrorList = ""
-    tm_props.CB_showConvertPanel = False
-
-    global _CONVERT_RESULTS, _CONVERT_THREADS, _convert_timer_running, _CONVERT_QUEUE
-    _CONVERT_RESULTS.clear()
-    _CONVERT_THREADS.clear()
-    _convert_timer_running = False
-    _CONVERT_QUEUE.queue.clear()
-
-
+    if not batch.cancelled or not failed:   # a convert stopped by the cancel is reported as cancelled
+        _CONVERT_QUEUE.put((item.assigned_index, update, result))

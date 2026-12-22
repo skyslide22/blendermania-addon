@@ -2221,6 +2221,9 @@ def show_windows_toast(title: str, text: str, baloon_icon: str="Info", duration:
         pass # execute ps1 scripts can be disabled in windows
 
 
+# set in the background export worker: messages go to the Blender the user works in (title, infos, icon)
+POPUP_SINK = None
+
 def show_report_popup(title=str("some error occured"), infos: tuple=(), icon: str='INFO'):
     """create a small info(text) popup in blender, write infos to a file on desktop"""
     frameinfo   = getframeinfo(currentframe().f_back)
@@ -2229,6 +2232,10 @@ def show_report_popup(title=str("some error occured"), infos: tuple=(), icon: st
     pyinfos     = f"\n\nLINE: {line}\nFILE: {name}"
 
     title = str(title)
+
+    if POPUP_SINK is not None:
+        POPUP_SINK(title, infos, icon)
+        return
 
     def draw(self, context):
         # self.layout.label(text=f"This report is saved at: {desktopPath} as {fileName}.txt", icon="FILE_TEXT")

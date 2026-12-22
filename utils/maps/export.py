@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 import bpy
 
 from ...properties.MapProperties import MAP_ITEMS_REMOVE_ALL, MAP_WRITE_NEW_FILE
-from ...properties.PropertyIdentifiers import CollectionProp
+from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..Dotnet import run_sync_map
 from ..Functions import (
     debug, fix_slash, get_abs_path, get_game_doc_path, get_game_doc_path_items, is_game_trackmania2020,
@@ -102,6 +102,8 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     if result.errors:
         return result
 
+    _warn_emitters(content, result.warnings)
+
     # one-time items first: their Item.Gbx path and origin come from this export
     one_time = _export_one_time_items(map_col, content, result)
     if result.errors:
@@ -160,6 +162,22 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     return result
 
 
+def _warn_emitters(content: MapContent, warnings: list[str]) -> None:
+    """too many particle emitters in one item / in all different items of the map (first in the list: they crash the
+    game). Counted from the collections: item files without a model in Blender can't be counted."""
+    from ..FunctionsV2 import get_item_collection_objects
+    from ..ParticleFx import get_item_emitter_count, get_item_emitter_warning, get_map_emitter_warning
+    found, counts = [], {}
+    for col in dict.fromkeys(p.collection for p in content.placements):
+        objs = [o for o in get_item_collection_objects(col) if not getattr(o, ObjectProp.IGNORE, False)]
+        counts[col.name_full] = get_item_emitter_count(objs)
+        if message := get_item_emitter_warning(objs):
+            found.append(f"<{col.name}>: {message}")
+    if message := get_map_emitter_warning(counts):
+        found.insert(0, message)
+    warnings[:0] = found
+
+
 @dataclass
 class MapCheck:
     """dry run of the map export: what would be placed, what has to be exported first"""
@@ -198,6 +216,7 @@ def check_map(map_col: bpy.types.Collection) -> MapCheck:
     content = collect_map(map_col)
     check.errors += content.errors
     check.warnings += content.warnings
+    _warn_emitters(content, check.warnings)
     check.one_time_items = len(content.one_time_items)
     check.placements = len(content.placements)
     seen = set()
