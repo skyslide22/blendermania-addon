@@ -48,6 +48,7 @@ class CollectionProp(StrEnum):
     TREE_MODEL_GROUP = "tm_tree_model_group"      # read-only bool derived from COLLECTION_TYPE
     VEGET_TREE = "tm_veget_tree"    # veget tree settings of a collection of type TreeModel
     ITEM_MODE = "tm_item_mode"      # SINGLE or VARIANTS, how an item collection is split into variants
+    EXPORT_NAME = "tm_export_name"      # folder / file name in Items instead of the collection name (utils/ExportNames.py)
     ITEM_GBX_PATH = "tm_item_gbx_path"  # written by item export: Item.Gbx of the last successful export, relative to Items
     ITEM_ORIGIN = "tm_item_origin"      # written by item export: world position used as the item origin by that export
     MAP_SETTINGS = "tm_map"             # map settings of a map collection

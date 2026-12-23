@@ -307,6 +307,12 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "(junction) to the library is made close enough above the item and the item uses it (no copies, "
                     "works in the editor, maps embed it normally). Off: only a warning",
         default=True)
+    CB_shareFxEmitters : BoolProperty(name="Share FX emitters",
+        description="A map can hold about 1000 particle emitters of different items, with more some effects keep glowing. "
+                    "On: emitters with equal settings are saved once, in _Blendermania/GbxAssets/FxEmitters, "
+                    "and count once for all items in the same folder (position, timing and colour can differ). "
+                    "The items need these files, like their textures. Off: every item holds its own copies",
+        default=True)
     # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
     # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)
     LI_movingMissingCollision : EnumProperty(name="Moving Group w/o Collision",

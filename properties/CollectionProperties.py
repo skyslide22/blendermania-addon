@@ -200,6 +200,13 @@ def register_collection_properties():
         default=ITEM_MODE_SINGLE,
     ))
 
+    setattr(bpy.types.Collection, CollectionProp.EXPORT_NAME, StringProperty(
+        name="Export Name",
+        description="Name of the folder / Item.Gbx in Items. Empty: the collection name. Several collections can have the "
+                    "same export name (in different folders), collection names are unique in Blender",
+        default="",
+    ))
+
     setattr(bpy.types.Collection, CollectionProp.ITEM_GBX_PATH, StringProperty(
         name="Exported Item",
         description="Item.Gbx of the last successful export of this item, relative to the Items folder (used by map export)",

@@ -10,7 +10,7 @@ from mathutils import Vector, Quaternion, Matrix
 import html, json
 from .Wiki import wiki_url
 
-from ..properties.PropertyIdentifiers import LightProp
+from ..properties.PropertyIdentifiers import CollectionProp, LightProp
 
 from ..utils.NadeoImporter import BinaryReader, HeaderChunk
 
@@ -489,6 +489,8 @@ class ConvertBatch:
     def add_item(self, item: ExportedItem, index: int | None = None) -> None:
         """index: entry that already waits for this item, None = new entry"""
         name = get_path_filename(item.fbx_path, remove_extension=True)
+        if getattr(item.collection, CollectionProp.EXPORT_NAME, ""):
+            name = item.name_raw            # several files of a batch can have the same export name
         if index is None:
             index = self.add_entry(name, item.name_raw)
         else:

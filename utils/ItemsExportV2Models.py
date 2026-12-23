@@ -684,6 +684,7 @@ class ItemConfig:
     Assets: list[AssetConfig] = field(default_factory=list)
     VegetTrees: list[VegetTreeConfig] = field(default_factory=list)
     ParticleFx: list[ParticleFxConfig] = field(default_factory=list)
+    FxEmitterFolder: str | None = None   # equal emitters are saved once there (None: embedded)
     LodParameters: LodParameters | None = None
     IconBadges: IconBadgeConfig | None = None
     ConversionOptions: ItemConversionOptions = ItemConversionOptions.None_

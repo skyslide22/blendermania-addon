@@ -499,6 +499,7 @@ class TM_PT_ExportV2_Options(Panel):
         col = self.layout.column()
         col.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
         col.prop(tm_props, "CB_assetFolderLinks")
+        col.prop(tm_props, "CB_shareFxEmitters")
         col.prop(tm_props, "CB_exportInBackground")
         col.label(text="Moving group without collision")
         col.prop(tm_props, "LI_movingMissingCollision", text="")

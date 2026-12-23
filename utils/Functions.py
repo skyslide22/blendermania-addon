@@ -1362,7 +1362,11 @@ def strip_ignore_prefix(name: str) -> str:
     return name
 
 def get_coll_relative_path(coll: bpy.types.Collection) -> str:
-    return '/'.join(safe_name(strip_ignore_prefix(n)) for n in get_collection_hierachy(coll.name, [coll.name]))
+    """path below Items (no extension), every collection with its export name if it has one"""
+    from .ExportNames import export_name_of
+    names = get_collection_hierachy(coll.name, [coll.name])
+    cols  = [bpy.data.collections.get(n) for n in names[:-1]] + [coll]
+    return '/'.join(export_name_of(c) if c is not None else safe_name(strip_ignore_prefix(n)) for n, c in zip(names, cols))
 
 def get_object_relative_path(obj: bpy.types.Object) -> str:
     return '/'.join(map(safe_name, get_collection_hierachy(obj.users_collection[0].name, [obj.name, obj.users_collection[0].name])))

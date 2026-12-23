@@ -21,6 +21,7 @@ from mathutils import Matrix, Quaternion, Vector
 from . import Constants
 from .Attachments import get_attachment_configs, get_patch_configs
 from .AssetLibraryFunctions import asset_image, blend_dir, dds_is_block_compressed, gbx_rel_path, resolve_image_file
+from .Folders import FX_EMITTERS, gbx_assets_sub, write_readme
 from .FunctionsV2 import *
 from .ItemsExportV2Models import *
 from .MovingTexturePreview import grid as flipbook_grid
@@ -78,7 +79,27 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
 
     cfg.DisableAutoCreateSound = getattr(collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, False)
     cfg.Assets = list(assets.values())
+    if cfg.ParticleFx and tm_props.CB_shareFxEmitters:
+        cfg.FxEmitterFolder = _get_fx_emitter_folder(cfg.Assets)
     return cfg
+
+
+def _get_fx_emitter_folder(assets: list[AssetConfig]) -> str | None:
+    """folder for the emitter files shared by the items of this .blend (named like the one of its light animations), with a
+    folder link to every texture folder the item uses"""
+    from .AssetFolderLinks import link_texture_folder
+    from .LightAnimations import shared_strip_dir
+    root = gbx_assets_sub(FX_EMITTERS)
+    if root is None or not bpy.data.filepath:
+        return None
+    folder = root / shared_strip_dir(root, bpy.data.filepath).name
+    folder.mkdir(parents=True, exist_ok=True)
+    write_readme()
+    base = os.path.realpath(folder)
+    for textures in dict.fromkeys(os.path.dirname(os.path.realpath(a.Path)) for a in assets if a.Type == AssetType.Bitmap):
+        if problem := link_texture_folder(base, textures):
+            _warn("Share FX emitters", f"{problem}. The emitters with these textures are copied into the item")
+    return base
 
 
 # -----------------------------

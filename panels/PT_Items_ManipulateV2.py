@@ -25,6 +25,7 @@ from ..ui.drawers.attachments import draw_attachments_collection, draw_attachmen
 from ..utils.Attachments import get_slot_owner
 from ..ui.drawers.collection_types import draw_collection_type_toggle, draw_collection_type_toggles
 from ..utils.CollectionTypes import get_type_def
+from ..ui.drawers.export_name import draw_export_name
 from ..ui.drawers.variants import draw_item_mode, draw_variant_collection
 from ..ui.drawers.tree_model import draw_tree_model_collection
 
@@ -518,6 +519,7 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
 
 
         if is_default:
+            draw_export_name(col, current_collection)
 
             row = col.row(align=True)
 
@@ -1221,6 +1223,9 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
             return
     
         draw_collection_type_toggles(toggle_area, current_collection, enabled=col.enabled)
+
+        if is_container:
+            draw_export_name(col, current_collection)
 
         if is_variant_collection(current_collection):
             draw_variant_collection(col, current_collection)

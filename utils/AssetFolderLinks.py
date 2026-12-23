@@ -5,6 +5,8 @@ The game only loads the external references (Texture.Gbx, Sound.Gbx, ... in an a
 - the reference climbs at most MAX_CLIMB folders ("..\\" x4); with more the item can't be placed in the editor,
 - item depth below Items + climb <= MAX_DEPTH_SUM (10); with more the item places but loads nothing (no particles,
   no sound): 7 deep works with "..\\" x3, not x4; 8 deep with x2, 9 with x1, 10 only with none,
+- an item with shared emitter files (.ParticleModel.Gbx) climbs at most EMITTER_MAX_CLIMB folders: with x4 the game reports
+  the items of a second folder using the same files as missing (FxShare6-8; textures and sounds are fine with x4),
 - the item is at most 10 folders deep (11 deep, link in its own folder: the sprite came out wrong).
 No crash, no log. Other ways to write the reference don't help: an AncestorLevel or Items-relative path doesn't
 place, useFile 1 CRASHES the game. What works: a folder link (junction) to the library close enough above the item,
@@ -29,10 +31,13 @@ import subprocess
 import threading
 
 MAX_CLIMB = 4
+EMITTER_MAX_CLIMB = 3   # for items that reference shared emitter files
 MAX_DEPTH_SUM = 10      # item depth below Items + climb of a reference
 MAX_DEPTH = 10          # deepest item whose references load (through a link in its own folder)
 LIB_MARKER = "blendermania_asset_library.json"
 LINK_PREFIX = "_Assets_"
+
+FX_EMITTER_EXT = ".particlemodel.gbx"   # emitters shared by exported items (Folders.FX_EMITTERS, converter FxEmitterSharing)
 
 _LINK_LOCK = threading.Lock()   # converts run in parallel threads and may want the same link
 
@@ -162,6 +167,21 @@ def library_root(target: str, items: str) -> str:
     return os.path.dirname(target)
 
 
+def shared_emitter_folder(item_path: str) -> str:
+    """folder an exported item references its emitter files in, as the game sees it: the item's folder + the reference with
+    its '..', neither shortened nor resolved. It counts a file once per such path, so once per item folder, also
+    through the same folder link (FxShare8). '' if the emitters are embedded"""
+    try:
+        with open(item_path, "rb") as f:
+            table = read_ref_table(f.read())
+    except (OSError, ValueError, struct.error, IndexError, UnicodeDecodeError):
+        return ""
+    for _flags, name, _node, _uf, folders in table[3] if table is not None else ():
+        if folders is not None and name.lower().endswith(FX_EMITTER_EXT):
+            return os.path.normcase(os.path.join(os.path.normpath(os.path.dirname(item_path)), *folders))
+    return ""
+
+
 def _same(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
@@ -192,6 +212,27 @@ def make_junction(link: str, target: str) -> str | None:
     except OSError as e:
         return str(e)
     return None
+
+
+def link_texture_folder(emitters: str, textures: str) -> str | None:
+    """folder link to a texture folder inside the folder of the shared emitter files (real paths); problem or None.
+
+    The game follows the emitter's texture reference from the unresolved path of the emitter file, item\\..\\..\\_Assets_x\\..,
+    and loads nothing when that has more than 13 folders ('..' counted, FxShare4). A link straight to the textures keeps
+    it as short as an item's own texture reference, "..\\..\\Assets\\library\\Texture" would be too long."""
+    name = "_".join(os.path.normpath(textures).split(os.sep)[-2:])
+    with _LINK_LOCK:
+        i = 1
+        while True:
+            link = os.path.join(emitters, name if i == 1 else f"{name}_{i}")
+            if not os.path.lexists(link):
+                problem = make_junction(link, textures)
+                if problem and not os.path.lexists(link):
+                    return f"can't create the folder link {link}: {problem}"
+            target = _link_target(link)     # may be made by another export process meanwhile
+            if target and _same(target, textures):
+                return None
+            i += 1
 
 
 def allowed_climb(depth: int) -> int:
@@ -251,6 +292,8 @@ def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], li
     items = _items_root(real)
     depth = 0 if items is None or _same(item_dir, items) else len(os.path.relpath(item_dir, items).split(os.sep))
     max_up = allowed_climb(depth) if items is not None else MAX_CLIMB
+    if any(r[4] is not None and r[1].lower().endswith(FX_EMITTER_EXT) for r in refs):
+        max_up = min(max_up, EMITTER_MAX_CLIMB)
     if max_up < 0:
         too_deep = (f"the item is {depth} folders below Items: the game loads its textures and sounds only up to "
                     f"{MAX_DEPTH} folders deep (it places, but shows nothing). Move it to a shallower collection")

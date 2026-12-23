@@ -11,6 +11,7 @@ variable defaults (``tm_fx.overrides``), so many items share one definition with
     fx_api.export_fx(item_fx)    # the master's document with these variable defaults
 """
 import copy
+import json
 import struct
 import time
 
@@ -370,11 +371,11 @@ def _refresh_panels():
     return None
 
 
-# ---- emitter limits of the game (tested in the map editor 2026-12-21/22, FxResearch/findings.md round 39)
-MAP_EMITTER_LIMIT = 2048    # particle emitters of all different items of a map, the game's own effects included
-MAP_EMITTER_BUDGET = 1900   # what a map should stay below: the game itself used 29, more with other effects
+# ---- emitter limits of the game (tested in the map editor 2026-12-21/22, FxResearch/findings.md round 39 + FxLimit2)
+MAP_EMITTER_BUDGET = 990    # emitters of all different items of a map: with more (about 1024) some effects keep glowing
+MAP_EMITTER_LIMIT = 2048    # the game logs an overrun above it (its own effects included, 29 on the test maps)
 ITEM_EMITTER_LIMIT = 1000   # emitters of one item: 1000 load, 1024 crash the game on map load
-_EMITTERS = {}              # fx node pointer (master resolved) -> (key, count)
+_EMITTERS = {}              # fx node pointer (master resolved) -> (key, emitter keys)
 
 
 def count_emitters(vfx: dict) -> int:
@@ -382,17 +383,20 @@ def count_emitters(vfx: dict) -> int:
     return sum(1 for p in _effect_nodes((vfx.get("props") or {}).get("Root")) if p.get("Type") == 4)
 
 
-def fx_emitter_count(obj) -> int:
-    """particle emitters of the system ``obj`` uses (its master's), cached until the fx data changes"""
+def fx_emitters(obj) -> tuple:
+    """key of every particle emitter of the system ``obj`` uses (its master's), cached until the fx data changes.
+    Equal keys = equal emitter settings = one file when the export shares emitters"""
     src = fx_source(obj)
     key = fx_cache_key(src)
     hit = _EMITTERS.get(src.as_pointer())
     if hit is None or hit[0] != key:
         try:
-            count = count_emitters(bridge.export_document(_settings(src))["vfx"])
+            vfx = bridge.export_document(_settings(src))["vfx"]
+            emitters = tuple(hash(json.dumps(p.get("Emitter"), sort_keys=True))
+                             for p in _effect_nodes((vfx.get("props") or {}).get("Root")) if p.get("Type") == 4)
         except Exception:       # unreadable fx data is reported by get_fx_issues
-            return 0
-        hit = _EMITTERS[src.as_pointer()] = (key, count)
+            return ()
+        hit = _EMITTERS[src.as_pointer()] = (key, emitters)
     return hit[1]
 
 

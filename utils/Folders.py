@@ -5,7 +5,7 @@
         Assets/             asset libraries: installs (InternalGameAssets, MaterialAssetsLibrary, AddonAssetsLibrary,
                             DefaultTextures) and the user's own libraries
         Cache/              safe to delete, rebuilt when needed (MapItemCache, ModCache, GbxImport)
-        GbxAssets/          referenced by exported items, NOT safe to delete (LightAnims, ItemParts)
+        GbxAssets/          referenced by exported items, NOT safe to delete (LightAnims, ItemParts, FxEmitters)
         BugReports/         zips of the "Create Bug Report" button (utils/BugReport.py), safe to delete
 
 Older versions wrote to Items/_BlenderAssets/... and Items/_Shared/...; nothing is moved (decision 2026-12-13):
@@ -35,6 +35,7 @@ MOD_CACHE = "ModCache"
 GBX_IMPORT_CACHE = "GbxImport"
 LIGHT_ANIMS = "LightAnims"
 ITEM_PARTS = "ItemParts"
+FX_EMITTERS = "FxEmitters"
 
 # where older versions wrote (read only: still found and used, never written for new things)
 OLD_ASSETS = "_BlenderAssets"
@@ -204,6 +205,9 @@ Cache/       SAFE TO DELETE at any time, rebuilt when needed.
 
 GbxAssets/   NOT SAFE TO DELETE: items you exported reference these files.
              LightAnims: light animation images.  ItemParts: shared parts (meshes) of items.
+             FxEmitters: particle emitters shared by items, one folder per .blend, with links to the texture
+             folders they use. Emitters that changed leave their old file behind: to clean up, delete the folder of
+             a .blend and export all its FX items again.
              If deleted, export the items again (maps with embedded items are not affected).
 
 BugReports/  SAFE TO DELETE: zips made with the "Create Bug Report" button.

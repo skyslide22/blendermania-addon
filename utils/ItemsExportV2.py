@@ -8,7 +8,7 @@ from ..properties.ObjectProperties import sync_object_properties_with_names
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
-from ..utils.Functions import strip_ignore_prefix
+from .ExportNames import export_name_of, find_path_conflicts
 from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
 from .ObjectLookups import collections_of
 from .Materials import is_material_exportable, save_mat_props_json
@@ -145,6 +145,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
     deselect_all_objects()
 
+    path_conflicts = find_path_conflicts(colls)
     shared_parts = SharedParts.ExportSession()
     exported_count, started = 0, time.perf_counter()
     previous = None
@@ -166,6 +167,15 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
             continue
 
         debug(f"Preparing collection <{coll.name}> for export")
+
+        if coll.name in path_conflicts:
+            show_report_popup("Same export path", (
+                f"<{coll.name}> skipped: it would be written to the same file as",
+                *(f"  - {n}" for n in path_conflicts[coll.name][:12]),
+                f"{get_coll_relative_path(coll)}.Item.Gbx",
+                "Change the export name of one of them or move it to another folder.",
+            ), icon="ERROR")
+            continue
 
         if is_inside_group_collection(coll):
             show_report_popup("Invalid item collection", (
@@ -276,7 +286,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         # fill metadata
         item_to_export = ExportedItem()
-        item_to_export.name = safe_name(strip_ignore_prefix(coll.name))
+        item_to_export.name = export_name_of(coll)
         item_to_export.name_raw = coll.name
         item_to_export.objects = objs
         item_to_export.collection = coll
@@ -554,6 +564,11 @@ def _name_without_scale_sanitized(name):
     """Removes the scale token from an already sanitized collection name."""
     return _SANITIZED_SCALE_RE.sub("", name)
 
+def _replace_file_name(path: str, old: str, new: str) -> str:
+    """a folder can have the same name as the item (export names): only the last one is the file"""
+    head, found, tail = path.rpartition(old)
+    return f"{head}{new}{tail}" if found else path
+
 def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
 
     if getattr(item.collection, CollectionProp.SCALE_ITEM, False) is False:
@@ -611,10 +626,10 @@ def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
         new_item = copy(item)
         new_item.scale = scale
         new_item.name = f"{name_without_scale_str}_#{index}"
-        new_item.r_path = str.replace(item.r_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.fbx_path = str.replace(item.fbx_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.icon_path = str.replace(item.icon_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.item_path = str.replace(item.item_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
+        new_item.r_path = _replace_file_name(item.r_path, name_with_scale_str, new_item.name)
+        new_item.fbx_path = _replace_file_name(item.fbx_path, name_with_scale_str, new_item.name)
+        new_item.icon_path = _replace_file_name(item.icon_path, name_with_scale_str, new_item.name)
+        new_item.item_path = _replace_file_name(item.item_path, name_with_scale_str, new_item.name)
 
         debug(f"create new file: {new_item.fbx_path}")
         copyfile(item.fbx_path, new_item.fbx_path)
