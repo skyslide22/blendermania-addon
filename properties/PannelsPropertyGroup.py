@@ -277,7 +277,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     CB_icon_badgePodium     : BoolProperty(name="Podium",      default=True, description="Top row: the item has podium slots")
     CB_icon_badgeSpectator  : BoolProperty(name="Spectators",  default=True, description="Top row: the item spawns spectators")
     CB_icon_badgePlacement  : BoolProperty(name="Placement",   default=True, description="Top row: complex placement (attaches to placement groups or has patch layouts)")
-    CB_icon_badgeParticleFx : BoolProperty(name="FX", default=True, description="Top row: the item has FX")
+    CB_icon_badgeParticleFx : BoolProperty(name="FX", default=True, description="Top row: the item has FX (one badge: particles, sound, or both)")
     CB_icon_badgeLights     : BoolProperty(name="Lights",      default=True, description="Top row: the item has lights (moon = night only)")
     CB_icon_badgeVegetTree  : BoolProperty(name="Veget Tree",  default=True, description="Top row: the item has vegetation trees")
     CB_icon_badgeEmbedded   : BoolProperty(name="Embedded",    default=True, description="Top row: the item uses own textures/assets, which get embedded into the map")
