@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 
 import bpy
+import numpy as np
 
 from .Functions import fix_slash, get_game_doc_path, get_game_doc_path_items_assets, get_global_props, debug
 
@@ -296,7 +297,11 @@ def mod_texture_files(path: str) -> dict[str, str]:
 # - packed local images (e.g. materials from Blender's online asset library): a new filepath would not show, Blender
 #   draws the packed pixels. A separate "<file> [mod]" image takes over all their users; the packed original stays
 #   (fake user) and the mod image names it in "tm_mod_of".
+# - packed linked images (online library materials with import method Link or Pack): Blender allows neither pack/unpack
+#   on them nor local images in linked materials, so the mod's pixels are written into the loaded image. Path and packed
+#   file stay as they are: only in memory, image.reload() shows the original again.
 _ORIGINAL_PATHS: dict[tuple[str, str], str] = {}
+_PIXELS_REPLACED: set[tuple[str, str]] = set()
 _ORIGINAL_PROP = "tm_mod_original"
 _MOD_OF_PROP = "tm_mod_of"
 _FAKE_USER_PROP = "tm_mod_fake_user"
@@ -348,6 +353,47 @@ def _swap_packed(image, new: str) -> None:
     image.use_fake_user = True          # keep the packed original for restore_original_textures
 
 
+def _replace_linked_pixels(image, new: str) -> bool:
+    """packed image of a library: shows the pixels of the file new until image.reload()"""
+    mod = bpy.data.images.load(new, check_existing=False)
+    try:
+        mod.alpha_mode = image.alpha_mode
+        if not image.is_float:
+            mod.colorspace_settings.name = "Non-Color"      # 16 bit files: raw values, not converted to linear
+        width, height = mod.size
+        if not width or not height:
+            return False                                    # unreadable file
+        _PIXELS_REPLACED.add(_image_key(image))
+        if tuple(image.size) != (width, height):
+            image.scale(width, height)
+        if mod.channels != image.channels:
+            debug(f"mod texture skipped, {mod.channels} instead of {image.channels} channels: {new}")
+            image.reload()
+            return False
+        pixels = np.empty(width * height * mod.channels, dtype=np.float32)
+        mod.pixels.foreach_get(pixels)
+        image.pixels.foreach_set(pixels)
+        image.update()
+        _clear_modified(image)
+        return True
+    finally:
+        bpy.data.images.remove(mod)
+
+
+def _clear_modified(image) -> None:
+    """Blender asks to save on every close while an image has changed pixels, with an error line per linked one.
+    Saving a copy to a temp file clears that state (packed file and path of the image don't change)."""
+    temp = os.path.join(bpy.app.tempdir, "tm_mod_texture.bmp")
+    try:
+        image.file_format = "BMP"       # fast to write; belongs to the loaded pixels, reload() resets it
+        image.save(filepath=temp)
+    except RuntimeError as e:
+        debug(f"mod texture {image.name}: still marked as modified: {e}")
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
 def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, int]:
     """show the textures of a mod on Blender images whose name (or file name) matches a mod texture.
     An earlier mod is undone first. Returns (mod textures, images swapped, of those linked from a library =
@@ -365,6 +411,9 @@ def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, 
             if not image.users:
                 continue
             _swap_packed(image, new)
+        elif image.packed_file is not None:
+            if not image.users or not _replace_linked_pixels(image, new):
+                continue
         else:
             if _same_file(image, image.filepath, new):
                 continue
@@ -389,6 +438,9 @@ def restore_original_textures() -> int:
             restored += 1
         bpy.data.images.remove(mod)
     for image in bpy.data.images:
+        if image.library is not None and _image_key(image) in _PIXELS_REPLACED:
+            image.reload()
+            restored += 1
         original = _original_path(image)
         if original is None:
             continue
@@ -400,4 +452,5 @@ def restore_original_textures() -> int:
             image.filepath = original
             image.reload()
             restored += 1
+    _PIXELS_REPLACED.clear()
     return restored
