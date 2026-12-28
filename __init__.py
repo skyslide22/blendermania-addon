@@ -329,7 +329,6 @@ classes = (
     TM_OT_Items_Attachment_SelectSources,
     TM_OT_Items_Patch_SwapEdges,
     TM_OT_Items_Patch_FlipUp,
-    TM_OT_Items_Patch_ProfileCurve,
     TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2

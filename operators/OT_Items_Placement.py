@@ -474,33 +474,6 @@ class TM_OT_Items_Patch_FlipUp(Operator):
         return {'FINISHED'}
 
 
-class TM_OT_Items_Patch_ProfileCurve(Operator):
-    bl_idname = "view3d.tm_patch_profile_curve"
-    bl_label = "Profile Curves"
-    bl_options = {"REGISTER", "UNDO"}
-
-    index: bpy.props.IntProperty(default=-1, options={'HIDDEN'})     # entry to remove, -1: add one
-
-    @classmethod
-    def description(cls, context, properties):
-        if properties.index >= 0:
-            return "Remove this profile curve from the patch (the curve object stays)"
-        return ("Add a curve on the surface between edge A and edge B, so attached items follow a hump or a bowl "
-                "instead of the straight line between the edges")
-
-    def execute(self, context):
-        patch = getattr(context, "tm_patch", None)
-        if patch is None:
-            self.report({'ERROR'}, "No patch in context")
-            return {'CANCELLED'}
-        if self.index < 0:
-            patch.profile_curves.add()
-        else:
-            patch.profile_curves.remove(self.index)
-        _redraw_viewports(context)
-        return {'FINISHED'}
-
-
 class TM_OT_Items_Attachment_HidePlaceholder(Operator):
     bl_idname = "view3d.tm_attachment_hide_placeholder"
     bl_label = "Hide Placeholders"

@@ -13,7 +13,7 @@ from ...properties.AttachmentProperties import (
     ATTACHMENT_INT_KEYS,
     ATTACHMENT_KNOWN_KEYS,
     SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
-    get_podium_slots,
+    get_podium_slots, _redraw_patch_preview,
 )
 from ...properties.PropertyIdentifiers import CollectionProp
 from ...utils import UiCache
@@ -63,6 +63,9 @@ def _draw_slot_row(layout, item, index):
     sub.prop(item, "show_placeholder", text="", emboss=False,
              icon='HIDE_OFF' if item.show_placeholder else 'HIDE_ON')
 
+def _profile_curve_removed(patch, index):
+    _redraw_patch_preview(patch, bpy.context)
+
 def register_attachment_callbacks():
     global _draw_handle
     register_list_hooks(AttachmentOptionProperties, "entries", after_add=_attachment_entry_added)
@@ -70,6 +73,7 @@ def register_attachment_callbacks():
     register_row_drawer(AttachmentSlotProperties, _draw_slot_row)
     register_list_hooks(AttachmentSlotsProperties, "patches", after_add=_patch_added)
     register_row_drawer(ItemPatchProperties, _draw_patch_row)
+    register_list_hooks(ItemPatchProperties, "profile_curves", after_remove=_profile_curve_removed)
     if _draw_handle is None:
         _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_attachment_placeholders, (), 'WINDOW', 'POST_VIEW')
 
@@ -80,6 +84,7 @@ def unregister_attachment_callbacks():
     unregister_row_drawer(AttachmentSlotProperties)
     unregister_list_hooks(AttachmentSlotsProperties, "patches")
     unregister_row_drawer(ItemPatchProperties)
+    unregister_list_hooks(ItemPatchProperties, "profile_curves")
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, 'WINDOW')
         _draw_handle = None
@@ -559,23 +564,27 @@ def draw_attachment_slots(layout, owner):
             body.label(text="Strips between 2 curves, PlacementClass items snap onto them", icon='INFO')
 
 
+def _draw_profile_curve(layout, entry, index):
+    row = layout.row(align=True)
+    row.prop(entry, "curve", text="", icon='MOD_CURVE')
+    if entry.curve is None:
+        row.context_pointer_set("tm_patch_profile", entry)
+        row.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = "PROFILE"
+
+
 def _draw_profile_curves(layout, patch):
-    col = layout.column(align=True)
-    row = col.row(align=True)
-    row.context_pointer_set("tm_patch", patch)
-    row.label(text=f"Profile Curves ({len(patch.profile_curves)})", icon='IPO_ELASTIC')
-    row.operator("view3d.tm_patch_profile_curve", text="", icon='ADD').index = -1
-    for i, entry in enumerate(patch.profile_curves):
-        row = col.row(align=True)
-        row.context_pointer_set("tm_patch", patch)
-        row.prop(entry, "curve", text="", icon='MOD_CURVE')
-        if entry.curve is None:
-            sub = row.row(align=True)
-            sub.context_pointer_set("tm_patch_profile", entry)
-            sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = "PROFILE"
-        row.operator("view3d.tm_patch_profile_curve", text="", icon='REMOVE').index = i
-    if not patch.profile_curves:
-        col.label(text="None: straight from edge A to edge B", icon='INFO')
+    header, body = layout.panel("TM_PT_attachment_patch_profiles", default_closed=not patch.profile_curves)
+    header.label(text=f"Profile Curves ({len(patch.profile_curves)})", icon='IPO_ELASTIC')
+    if body is not None:
+        if not patch.profile_curves:
+            body.label(text="None: straight from edge A to edge B", icon='INFO')
+        item_list(body,
+                  patch,
+                  "profile_curves",
+                  draw_item=_draw_profile_curve,
+                  add=WIDGET_ADD_BUTTON_BOTTOM,
+                  add_text="Add Profile Curve",
+                  inline_buttons=True)      # no move buttons: the export sorts them
 
 
 def _draw_patch_detail(layout, patch, index):
