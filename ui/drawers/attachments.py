@@ -21,7 +21,7 @@ from ...utils.Constants import *
 from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
-    get_patches, get_patch_edges, get_patch_warnings, patch_frame,
+    get_patches, get_patch_edges, get_patch_profiles, get_patch_warnings, patch_frame,
     get_evaluation_hints, get_slot_hints, patch_objects,
 )
 from ...utils.FunctionsV2 import (
@@ -238,14 +238,17 @@ def _draw_patches():
         if edges is None:
             continue
         a, b = edges
-        for pts, c in ((a, _PATCH_COLOR_A), (b, _PATCH_COLOR_B)):
+        profiles = get_patch_profiles(patch, edges)
+        for pts, c in ((a, _PATCH_COLOR_A), (b, _PATCH_COLOR_B), *((p, _PATCH_COLOR_RUNG) for p in profiles)):
             for p, q in zip(pts, pts[1:]):
                 pos += [p[:], q[:]]
                 col += [c, c]
         step = max(1, len(a) // 16)
         for i in list(range(0, len(a), step)) + [len(a) - 1]:
-            pos += [a[i][:], b[i][:]]
-            col += [_PATCH_COLOR_RUNG] * 2
+            section = [a[i], *(p[i] for p in profiles), b[i]]     # along the surface
+            for p, q in zip(section, section[1:]):
+                pos += [p[:], q[:]]
+                col += [_PATCH_COLOR_RUNG] * 2
         # arrow at the start, in the middle between the edges, pointing along V
         if len(a) >= 2:
             mid0 = (a[0] + b[0]) / 2
@@ -556,6 +559,25 @@ def draw_attachment_slots(layout, owner):
             body.label(text="Strips between 2 curves, PlacementClass items snap onto them", icon='INFO')
 
 
+def _draw_profile_curves(layout, patch):
+    col = layout.column(align=True)
+    row = col.row(align=True)
+    row.context_pointer_set("tm_patch", patch)
+    row.label(text=f"Profile Curves ({len(patch.profile_curves)})", icon='IPO_ELASTIC')
+    row.operator("view3d.tm_patch_profile_curve", text="", icon='ADD').index = -1
+    for i, entry in enumerate(patch.profile_curves):
+        row = col.row(align=True)
+        row.context_pointer_set("tm_patch", patch)
+        row.prop(entry, "curve", text="", icon='MOD_CURVE')
+        if entry.curve is None:
+            sub = row.row(align=True)
+            sub.context_pointer_set("tm_patch_profile", entry)
+            sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = "PROFILE"
+        row.operator("view3d.tm_patch_profile_curve", text="", icon='REMOVE').index = i
+    if not patch.profile_curves:
+        col.label(text="None: straight from edge A to edge B", icon='INFO')
+
+
 def _draw_patch_detail(layout, patch, index):
     box = layout.column()
     row = box.row(align=True)
@@ -572,7 +594,8 @@ def _draw_patch_detail(layout, patch, index):
             sub = r.row(align=True)
             sub.context_pointer_set("tm_patch", patch)
             sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
-    row = col.row(align=True)
+    _draw_profile_curves(box, patch)
+    row = box.row(align=True)
     row.context_pointer_set("tm_patch", patch)
     row.prop(patch, "reverse", toggle=True, icon='ARROW_LEFTRIGHT')
     row.operator("view3d.tm_patch_swap_edges", icon='UV_SYNC_SELECT')

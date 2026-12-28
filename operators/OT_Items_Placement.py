@@ -243,6 +243,7 @@ CREATE_TARGETS = [
     ("REFERENCE", "Reference", "The reference curve of the source"),
     ("EDGE_A", "Edge A", "Edge A curve of the patch"),
     ("EDGE_B", "Edge B", "Edge B curve of the patch"),
+    ("PROFILE", "Profile Curve", "Profile curve of the patch, halfway between its edges"),
 ]
 
 
@@ -259,6 +260,27 @@ def _new_curve(name, start, direction, length=8.0):
     sp.bezier_points.add(1)
     for i, p in enumerate(sp.bezier_points):
         p.co = start + direction * (length * i)
+        p.handle_left_type = p.handle_right_type = 'AUTO'
+    return bpy.data.objects.new(name, cu)
+
+
+def _new_profile_curve(patch, name):
+    """a curve halfway between the edges (to be moved onto the surface), None without edges"""
+    from ..utils.Attachments import get_patch_edges, get_patch_profiles, surface_point
+    edges = get_patch_edges(patch)
+    if edges is None:
+        return None
+    lines = [edges[0], *get_patch_profiles(patch, edges), edges[1]]
+    middle = [surface_point(list(section), 0.5) for section in zip(*lines)]
+    chord = middle[-1] - middle[0]
+    bent = any((p - middle[0]).cross(chord).length > 0.01 * chord.length for p in middle)
+    count = min(len(middle), 5) if bent else 2
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(count - 1)
+    for i, p in enumerate(sp.bezier_points):
+        p.co = middle[round(i * (len(middle) - 1) / (count - 1))]
         p.handle_left_type = p.handle_right_type = 'AUTO'
     return bpy.data.objects.new(name, cu)
 
@@ -340,6 +362,17 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
             made = _new_curve(f"{patch.name} {self.target[-1]}", cursor + offset, Vector((0.0, 1.0, 0.0)))
             container.objects.link(made)
             setattr(patch, self.target.lower(), made)
+        elif self.target == "PROFILE":
+            entry = getattr(context, "tm_patch_profile", None)
+            if entry is None:
+                return {'CANCELLED'}
+            patch = entry.id_data.path_resolve(entry.path_from_id().rsplit(".profile_curves", 1)[0])
+            made = _new_profile_curve(patch, f"{patch.name} Profile")
+            if made is None:
+                self.report({'ERROR'}, "The patch needs edge A and edge B first")
+                return {'CANCELLED'}
+            get_or_create_container(entry.id_data, PATCHES_KEY, "Patches").objects.link(made)
+            entry.curve = made
         else:
             source = getattr(context, "tm_slot_source", None)
             if source is None:
@@ -437,6 +470,33 @@ class TM_OT_Items_Patch_FlipUp(Operator):
             self.report({'INFO'}, "Flipped up by reversing the direction")
         else:
             self.report({'INFO'}, "Flipped up by swapping the edges")
+        _redraw_viewports(context)
+        return {'FINISHED'}
+
+
+class TM_OT_Items_Patch_ProfileCurve(Operator):
+    bl_idname = "view3d.tm_patch_profile_curve"
+    bl_label = "Profile Curves"
+    bl_options = {"REGISTER", "UNDO"}
+
+    index: bpy.props.IntProperty(default=-1, options={'HIDDEN'})     # entry to remove, -1: add one
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.index >= 0:
+            return "Remove this profile curve from the patch (the curve object stays)"
+        return ("Add a curve on the surface between edge A and edge B, so attached items follow a hump or a bowl "
+                "instead of the straight line between the edges")
+
+    def execute(self, context):
+        patch = getattr(context, "tm_patch", None)
+        if patch is None:
+            self.report({'ERROR'}, "No patch in context")
+            return {'CANCELLED'}
+        if self.index < 0:
+            patch.profile_curves.add()
+        else:
+            patch.profile_curves.remove(self.index)
         _redraw_viewports(context)
         return {'FINISHED'}
 

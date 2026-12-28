@@ -452,7 +452,7 @@ def patch_frame(patch, edges=None):
     if up.length < 1e-6:
         return None
     up.normalize()
-    mid = (a[i] + b[i]) / 2
+    mid = surface_point([a[i], *(p[i] for p in get_patch_profiles(patch, edges)), b[i]], 0.5)
     front = Matrix.Rotation(math.radians(patch.frame_yaw), 3, up) @ v
     return mid, v, across, up, front
 
@@ -466,6 +466,11 @@ def get_patch_warnings(patch) -> list[str]:
         for label, obj in (("A", patch.edge_a), ("B", patch.edge_b)):
             if len(curve_polylines(obj)) > 1:
                 warnings.append(f"Edge {label} has several splines, only the first is used")
+    used = [p.curve for p in patch.profile_curves if p.curve is not None]
+    if len(used) < len(patch.profile_curves):
+        warnings.append("Profile curve without a curve selected")
+    if any(c in (patch.edge_a, patch.edge_b) for c in used):
+        warnings.append("An edge is also used as profile curve")
     if not patch.group.strip():
         warnings.append("No group: nothing can snap onto this patch attachment")
     return warnings
@@ -490,8 +495,42 @@ def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
         edge_b.reverse()
     return edge_a, edge_b
 
+def get_patch_profiles(patch, edges=None) -> list[list[Vector]]:
+    """world space points of the profile curves (every spline of every curve): on the surface between the edges, with
+    the point count and run direction of the edges, sorted from edge A to edge B"""
+    curves = [p.curve for p in patch.profile_curves if p.curve is not None and p.curve not in (patch.edge_a, patch.edge_b)]
+    edges = (edges or get_patch_edges(patch)) if curves else None
+    if edges is None:
+        return []
+    a, b = edges
+    n = len(a)
+
+    def fraction(p: Vector, i: int) -> float:
+        across = b[i] - a[i]
+        return (p - a[i]).dot(across) / max(across.length_squared, 1e-9)
+
+    def distance(p: Vector, i: int) -> float:
+        return (p - a[i].lerp(b[i], min(max(fraction(p, i), 0.0), 1.0))).length
+
+    found = []
+    for obj in dict.fromkeys(curves):
+        for line in map(Polyline, curve_polylines(obj)):
+            if len(line.points) < 2:
+                continue
+            points = [line.point_at(line.length * i / (n - 1)) for i in range(n)]
+            if distance(points[-1], 0) + distance(points[0], n - 1) < distance(points[0], 0) + distance(points[-1], n - 1):
+                points.reverse()
+            found.append((sum(fraction(p, i) for i, p in enumerate(points)) / n, points))
+    return [points for _f, points in sorted(found, key=lambda e: e[0])]
+
+def surface_point(section: list[Vector], fraction: float) -> Vector:
+    """point of a cross section (edge A, profile curves, edge B) at a fraction of its length along the surface, as the
+    game measures it (Items/Claude/PatchCurves1)"""
+    line = Polyline(section)
+    return line.point_at(line.length * fraction)
+
 def patch_objects(patch) -> list[bpy.types.Object]:
-    return [o for o in (patch.edge_a, patch.edge_b) if o is not None]
+    return [o for o in (patch.edge_a, patch.edge_b, *(p.curve for p in patch.profile_curves)) if o is not None]
 
 def source_objects(source) -> list[bpy.types.Object]:
     """the objects a slot source uses (points, emitter, curve, reference)"""
@@ -527,7 +566,8 @@ def get_patch_configs(item_collection: bpy.types.Collection, item_objects: list[
                 return [Vec3.from_seq(to_world @ p - offset) for p in points]
             configs.append(PatchAttachmentConfig(
                 Name=patch.name or None, Variant=variant, Group=patch.group.strip() or "Border",
-                EdgeA=local(edges[0]), EdgeB=local(edges[1]), Yaw=round(patch.frame_yaw, 4)))
+                EdgeA=local(edges[0]), EdgeB=local(edges[1]),
+                ProfileCurves=[local(p) for p in get_patch_profiles(patch, edges)], Yaw=round(patch.frame_yaw, 4)))
 
     identity = Matrix.Identity(4)
     for owner in get_slot_owners(item_collection):

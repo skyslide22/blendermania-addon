@@ -65,7 +65,7 @@ from .properties.LinkedMaterialsProperties  import *
 from .properties.MapObjectProperties        import *
 from .properties.PannelsPropertyGroup       import *
 from .properties.PlacementProperties        import *
-from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, ItemPatchProperties, AttachmentSlotsProperties
+from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, PatchProfileCurveProperties, ItemPatchProperties, AttachmentSlotsProperties
 from .properties.VariantProperties          import VariantProperties
 from .properties.VegetTreeProperties        import PositionProperties, VegetTreeProperties
 from .properties.CollectionProperties       import *
@@ -165,6 +165,7 @@ classes = (
     AttachmentProperties,
     AttachmentSlotSourceProperties,
     AttachmentSlotProperties,
+    PatchProfileCurveProperties,
     ItemPatchProperties,
     AttachmentSlotsProperties,
     VariantProperties,
@@ -328,6 +329,7 @@ classes = (
     TM_OT_Items_Attachment_SelectSources,
     TM_OT_Items_Patch_SwapEdges,
     TM_OT_Items_Patch_FlipUp,
+    TM_OT_Items_Patch_ProfileCurve,
     TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2

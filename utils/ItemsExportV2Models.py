@@ -616,6 +616,7 @@ class PatchAttachmentConfig:
     Group: str = "Border"
     EdgeA: list[Vec3] = field(default_factory=list)
     EdgeB: list[Vec3] = field(default_factory=list)
+    ProfileCurves: list[list[Vec3]] = field(default_factory=list)   # on the surface between the edges, A -> B
     Yaw: float = 90.0                # chunk 09128000 U19, rotation around up in degrees
 
 

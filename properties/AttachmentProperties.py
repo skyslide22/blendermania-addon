@@ -269,6 +269,14 @@ def _redraw_patch_preview(self, context):
             area.tag_redraw()
 
 
+class PatchProfileCurveProperties(bpy.types.PropertyGroup):
+    """curve(s) on the surface between the edges of a patch"""
+    curve: PointerProperty(
+        name="Profile Curve", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
+        description="Curve on the surface between edge A and edge B, running along the patch like them. Every spline "
+                    "(also from modifiers like Array) is one profile curve. Order and direction don't matter")
+
+
 class ItemPatchProperties(bpy.types.PropertyGroup):
     """a placement patch of the item: the strip between edge A and edge B, PlacementClass items whose compatible
     groups contain the group snap onto it (like on a block border). Written as a CPlugPlacementPatch."""
@@ -282,6 +290,9 @@ class ItemPatchProperties(bpy.types.PropertyGroup):
     edge_b: PointerProperty(
         name="Edge B", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
         description="Curve of edge B (U = 1), same direction as edge A")
+    profile_curves: CollectionProperty(
+        name="Profile Curves", type=PatchProfileCurveProperties,
+        description="Curves on the surface between the edges (humps, bowls); none: straight from edge A to edge B")
     point_spacing: FloatProperty(
         name="Point Spacing", default=1.0, update=_redraw_patch_preview, min=0.05, soft_max=8.0, unit='LENGTH',
         description="Both edges are resampled with the same number of points, about this far apart (vanilla blocks: 1 m)")
