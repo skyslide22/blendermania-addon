@@ -14,6 +14,7 @@ import time
 import bpy
 
 from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
+from .. import UiCache
 
 PHASE_ROOT_NAME = "Map Phase Previews"
 ROLE_PHASE_ROOT = "PHASE_ROOT"
@@ -149,13 +150,15 @@ def phase_copy(scene, item: bpy.types.Collection, phase_name: str, root=None, ex
     return copy
 
 
+_maps = UiCache.Kept(float("inf"))      # only collection changes matter
+
+
 def _placements(scene):
     from ..FunctionsV2 import is_map_collection
-    for col in bpy.data.collections:
-        if col.library is None and is_map_collection(col):
-            for obj in col.all_objects:
-                if obj.instance_type == "COLLECTION" and obj.instance_collection is not None:
-                    yield obj
+    for col in _maps.get(None, lambda: [c for c in bpy.data.collections if c.library is None and is_map_collection(c)]):
+        for obj in col.all_objects:
+            if obj.instance_type == "COLLECTION" and obj.instance_collection is not None:
+                yield obj
 
 
 def sync_phase_copies(scene, force: bool = False) -> None:

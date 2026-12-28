@@ -35,7 +35,9 @@ from .Functions import (debug, fix_slash, safe_name, create_folder_if_necessary,
                         is_game_trackmania2020)
 from .FunctionsV2 import (SUSPENDED_INSTANCERS, is_collection_instance, fresh_world_matrix, item_gbx_relative_path, get_template_objects,
                           get_object_tree_model, is_helper_collection)
+from .Evaluated import offscreen_evaluation
 from .ItemsExportV2Models import ExportedItem
+from . import ObjectLookups
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 
 INDEX_VERSION = 1
@@ -90,17 +92,20 @@ class _TempCollection:
         self.col = bpy.data.collections.new(_TEMP_NAME)
         bpy.context.scene.collection.children.link(self.col)
         self.objects: list[bpy.types.Object] = []
+        ObjectLookups.changed()
         return self
 
     def add(self, obj: bpy.types.Object) -> bpy.types.Object:
         self.col.objects.link(obj)
         self.objects.append(obj)
+        ObjectLookups.changed()
         return obj
 
     def __exit__(self, *exc):
         for o in self.objects:
             bpy.data.objects.remove(o)
         bpy.data.collections.remove(self.col)
+        ObjectLookups.changed()
         return False
 
 
@@ -242,6 +247,35 @@ def _collect_collections(item: ExportedItem, plan: PartPlan) -> None:
 _NOT_SHAREABLE_PROPS = (ObjectProp.IGNORE, ObjectProp.ICON_ONLY, ObjectProp.ORIGIN, ObjectProp.PIVOT, ObjectProp.MAGNET)
 
 
+# not settings: ui state and the measured time (differs between equal objects)
+_NOT_MODIFIER_SETTINGS = {"rna_type", "name", "show_expanded", "is_active", "is_override_data_editable", "persistent_uid",
+                          "execution_time", "show_group_selector", "show_manage_panel"}
+
+
+def _plain_value(value):
+    if isinstance(value, bpy.types.ID):
+        return value.name_full
+    if hasattr(value, "__len__") and not isinstance(value, (str, set)):
+        return tuple(_plain_value(v) for v in value)
+    return value
+
+
+def _geometry_nodes_inputs(modifier: bpy.types.Modifier) -> list[tuple] | None:
+    """(socket, setting, value) of every input of the node group; None when one is an object / a collection"""
+    values = []
+    properties = getattr(modifier, "properties", None)      # None without a node group
+    for socket in properties.inputs.bl_rna.properties if properties is not None else ():
+        if socket.type != "POINTER" or socket.identifier == "rna_type":
+            continue
+        data = getattr(properties.inputs, socket.identifier)
+        for setting in ("type", "value", "attribute_name", "layer_name"):
+            value = getattr(data, setting, None)
+            if isinstance(value, (bpy.types.Object, bpy.types.Collection)):
+                return None
+            values.append((socket.identifier, setting, repr(_plain_value(value))))
+    return values
+
+
 def _modifier_signature(obj: bpy.types.Object) -> tuple | None:
     """settings of the active modifiers; None when one depends on another object (its result changes with that
     object's position, a part built at the origin would be wrong)"""
@@ -252,7 +286,7 @@ def _modifier_signature(obj: bpy.types.Object) -> tuple | None:
         values = [m.type]
         for prop in m.bl_rna.properties:
             pid = prop.identifier
-            if pid in ("rna_type", "name", "show_expanded", "is_active", "is_override_data_editable", "persistent_uid"):
+            if pid in _NOT_MODIFIER_SETTINGS or pid.startswith("open_"):
                 continue
             value = getattr(m, pid, None)
             if prop.type == "POINTER":
@@ -264,15 +298,11 @@ def _modifier_signature(obj: bpy.types.Object) -> tuple | None:
             elif hasattr(value, "__len__") and not isinstance(value, str):
                 value = tuple(value)
             values.append((pid, repr(value)))
-        try:
-            keys = sorted(m.keys())   # geometry nodes inputs (other modifiers have no id properties)
-        except TypeError:
-            keys = []
-        for key in keys:
-            value = m[key]
-            if isinstance(value, bpy.types.Object):
+        if m.type == "NODES":
+            inputs = _geometry_nodes_inputs(m)
+            if inputs is None:
                 return None
-            values.append((key, repr(value.name_full if isinstance(value, bpy.types.ID) else value)))
+            values += inputs
         sig.append(tuple(values))
     return tuple(sig)
 
@@ -302,7 +332,7 @@ def _is_shareable_mesh_object(obj: bpy.types.Object, mesh_users: dict) -> bool:
         return False
     if any(getattr(obj, p, False) for p in _NOT_SHAREABLE_PROPS) or _get_mesh_flags(obj) != MeshFlags.None_:
         return False
-    if get_object_tree_model(obj) is not None or any(is_helper_collection(c) for c in obj.users_collection):
+    if get_object_tree_model(obj) is not None or any(is_helper_collection(c) for c in ObjectLookups.collections_of(obj)):
         return False
     return _modifier_signature(obj) is not None and _split_world(obj) is not None
 
@@ -378,8 +408,9 @@ def plan_item(item: ExportedItem) -> PartPlan | None:
     if not is_enabled(item.collection):
         return None
     plan = PartPlan()
-    for collector in PART_SOURCES:
-        collector(item, plan)
+    with offscreen_evaluation():      # suspended instances: the collections' objects are not in the view layer
+        for collector in PART_SOURCES:
+            collector(item, plan)
     return plan if plan.sources else None
 
 
@@ -478,6 +509,7 @@ class item_fbx_view:
                     self.temps.append(empty)
                     objs.append(empty)
             self.item.objects = objs
+            ObjectLookups.changed()
             bpy.context.view_layer.update()
         except Exception:
             self.__exit__(None, None, None)
@@ -497,6 +529,7 @@ class item_fbx_view:
         for orig, empty, name in self.swapped:
             bpy.data.objects.remove(empty)
             orig.name = name
+        ObjectLookups.changed()
         if _BATCH is None:      # inside an export run they stay off until its end
             resume_instancing(self.plan.empty_instancers)
         return False

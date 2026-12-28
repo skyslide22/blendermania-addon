@@ -449,9 +449,11 @@ class ItemConvert(threading.Thread):
 
 _CONVERT_QUEUE = queue.Queue()      # (entry index, values of the entry, ConvertResult), filled by the convert threads
 # converts running at once: with convert servers one takes ~0.1 s, more processes only cost memory
-_CONVERT_SLOTS = threading.BoundedSemaphore(max(2, min(6, (os.cpu_count() or 4) - 1)))
+_CONVERT_THREADS = max(2, min(6, (os.cpu_count() or 4) - 1))
 
 _TICK_SECONDS = 0.25
+_MANY_ITEMS = 200               # from here on the scene is updated less often: writing a scene property makes Blender
+_MANY_ITEMS_TICK_SECONDS = 1.0  # evaluate the whole scene again, slow in the big files such exports come from
 
 
 class ConvertBatch:
@@ -473,7 +475,10 @@ class ConvertBatch:
         self.failed_objects: list[str] = []
         self.targets: dict[int, tuple[str, str, tuple]] = {}   # see exported_item_targets
         self.stored: list[tuple[str, str, tuple]] = []         # targets already written to their collection
-        self.threads: list[threading.Thread] = []
+        self.waiting: queue.Queue = queue.Queue()  # items to convert
+        self.converting = 0                        # running convert threads
+        self.lock = threading.Lock()
+        self.mirrored = 0.0                        # time of the last _mirror_batch
         self.results: list[ConvertResult] = []
         self.messages: list[tuple[str, tuple]] = []            # (title, lines) of a background export
 
@@ -500,9 +505,22 @@ class ConvertBatch:
 
     def convert(self, item: ExportedItem) -> None:
         """start the convert of an item whose fbx, icon and config are written"""
-        thread = threading.Thread(target=convert_fbx, args=[item, self], daemon=True)
-        self.threads.append(thread)
-        thread.start()
+        with self.lock:
+            self.waiting.put(item)
+            if self.converting >= _CONVERT_THREADS:
+                return
+            self.converting += 1
+        threading.Thread(target=self._convert_waiting, daemon=True).start()
+
+    def _convert_waiting(self) -> None:
+        """convert thread: one item after the other until none waits"""
+        while True:
+            with self.lock:
+                if self.waiting.empty():
+                    self.converting -= 1      # with the lock: convert() starts a new thread for the next item
+                    return
+                item = self.waiting.get_nowait()
+            convert_fbx(item, self)
 
     @property
     def converted(self) -> int:
@@ -584,6 +602,50 @@ def start_batch_convert(items: list[ExportedItem]):
         batch.convert(item)
 
 
+class ConvertOverview:
+    """what the panel shows of the converted items. It redraws often and an export can have thousands of items:
+    read once per change, only some rows"""
+    MAX_ROWS = 100
+
+    def __init__(self, rows):
+        self.items_kb = 0.0
+        self.shared_refs: dict[str, float] = {}     # files used by several items are embedded once per map
+        self.warnings: dict[str, list[str]] = {}    # far reference warning / note -> names of the items
+        self.notes: dict[str, list[str]] = {}
+        seen, failed, waiting, done = set(), [], [], []
+        for index, item in enumerate(rows):
+            self.items_kb += item.embed_size
+            refs = item.embed_refs
+            if refs and refs not in seen:
+                seen.add(refs)
+                for line in refs.splitlines():
+                    kb, _, path = line.partition("|")
+                    try:
+                        self.shared_refs[path.lower()] = float(kb)
+                    except ValueError:
+                        pass
+            for lines, found in ((item.ref_warnings, self.warnings), (item.ref_notes, self.notes)):
+                for line in lines.splitlines() if lines else ():
+                    found.setdefault(line, []).append(item.name)
+            (failed if item.failed else done if item.converted else waiting).append(index)
+        self.count = len(failed) + len(waiting) + len(done)
+        self.rows = range(self.count) if self.count <= self.MAX_ROWS else (failed + waiting + done)[:self.MAX_ROWS]
+
+
+_overview: tuple = (None, None)     # (state it was made for, ConvertOverview)
+
+
+def get_convert_overview() -> ConvertOverview:
+    global _overview
+    scene = bpy.context.scene
+    tm_props, rows = scene.tm_props, scene.tm_props_convertingItems
+    key = (scene.as_pointer(), id(_BATCH), len(rows), tm_props.NU_convertedRaw, tm_props.NU_convertedError,
+           _BATCH.mirrored if _BATCH is not None else 0.0)
+    if _overview[0] != key:
+        _overview = (key, ConvertOverview(rows))
+    return _overview[1]
+
+
 def cancel_batch() -> None:
     """stop the running export: items not converted yet count as failed ("Convert failed ones again" continues)"""
     if not is_batch_running():
@@ -653,8 +715,9 @@ def _on_undo(*_args) -> None:
 @bpy.app.handlers.persistent
 def _on_load_pre(*_args) -> None:
     """another file is opened: its scene has nothing to do with the running export"""
-    global _BATCH
+    global _BATCH, _overview
     from . import BackgroundExport
+    _overview = (None, None)
     cancel_batch()
     BackgroundExport.clean_up(discard_uvs=True)
     _BATCH = None
@@ -813,7 +876,9 @@ def _process_convert_queue():
 
     from .FunctionsV2 import store_exported_item_info
     # before reading the queue: a thread that ended by now has queued its result
-    working = batch.exporting or any(t.is_alive() for t in batch.threads)
+    working = batch.exporting or batch.converting > 0
+    if working and len(batch.entries) > _MANY_ITEMS and time.perf_counter() - batch.mirrored < _MANY_ITEMS_TICK_SECONDS:
+        return _TICK_SECONDS
 
     while not _CONVERT_QUEUE.empty():
         index, values, result = _CONVERT_QUEUE.get_nowait()
@@ -828,13 +893,13 @@ def _process_convert_queue():
     if not working:
         _finish_batch(batch)
     _mirror_batch(batch)
+    batch.mirrored = time.perf_counter()
     return None if batch.finished else _TICK_SECONDS
 
 
 def _finish_batch(batch: ConvertBatch) -> None:
     from . import BackgroundExport
     batch.finished = True
-    batch.threads.clear()
     CONVERT_SERVERS.close()
     BackgroundExport.clean_up()
     for index, entry in enumerate(batch.entries):
@@ -1103,14 +1168,13 @@ def _convert_fbx(item: ExportedItem, batch: ConvertBatch) -> None:
         material_lib_path=item.material_lib_path,
         target_type=item.target_type,
         folder_links=getattr(item, "folder_links", True))
-    with _CONVERT_SLOTS:
-        if batch.cancelled:
-            return
-        current_convert_timer = Timer()     # the convert itself, not the wait for a slot
-        current_convert_timer.start()
-        conversion.start() #start the convert (call internal run())
-        conversion.join()  #waits until the thread terminated (function/convert is done..)
-    
+    if batch.cancelled:
+        return
+    current_convert_timer = Timer()
+    current_convert_timer.start()
+    conversion.start() #start the convert (call internal run())
+    conversion.join()  #waits until the thread terminated (function/convert is done..)
+
     result = ConvertResult()
     result.name_raw = conversion.name_raw
     result.relative_fbx_filepath = conversion.fbx_filepath_relative

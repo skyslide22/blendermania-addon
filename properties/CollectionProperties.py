@@ -15,6 +15,7 @@ from ..utils.Constants import *
 from ..utils.CollectionTypes import (
     COLLECTION_TYPE_ENUM_ITEMS, ITEM_MODE_ENUM_ITEMS, ITEM_MODE_SINGLE, TYPES_WITH_INFIX, TYPES_WITH_TOGGLE, all_infixes,
 )
+from ..utils.IconBadges import CUSTOM_BADGE, get_custom_badge_names
 from ..utils.FunctionsV2 import SCALE_RE, build_scale_token, get_active_item_collection, get_item_collection_objects, get_item_moving_groups, parse_scale_from_name
 from ..utils.ItemsExportV2Models import EAxis, AnimEase, ItemConfig
 
@@ -97,7 +98,12 @@ ICON_PHYSICS_BADGE_ENUM_ITEMS = [
     ('Snow',              'Snow',           "Snow"),
     ('Sand',              'Sand',           "Sand"),
     ('GrassPenalty',      'Penalty Grass',  "Grass, WetGrass: the slow grass (Penalty, deco hills)"),
+    (CUSTOM_BADGE,        'Custom',         "Your own physics_<name>.png from the badge folder (icon badge settings)"),   # saved by index: keep last
 ]
+
+def _search_custom_badges(self, context, edit_text) -> list[str]:
+    text = edit_text.lower()
+    return [name for name in get_custom_badge_names({item[0] for item in ICON_PHYSICS_BADGE_ENUM_ITEMS}) if text in name.lower()]
 
 SCALE_MODE_ENUM_ITEMS = [
     ('LINEAR', 'Linear', "Linear scaling"),
@@ -457,6 +463,11 @@ def register_collection_properties():
         setattr(bpy.types.Collection, prop, EnumProperty(
             name=f"Badge {i}", items=ICON_PHYSICS_BADGE_ENUM_ITEMS, default=default,
             description=f"Fixed physics badge {i}, counted from the bottom of the left edge"))
+    for i, prop in enumerate((CollectionProp.ICON_PHYSICS_CUSTOM_1, CollectionProp.ICON_PHYSICS_CUSTOM_2,
+                              CollectionProp.ICON_PHYSICS_CUSTOM_3, CollectionProp.ICON_PHYSICS_CUSTOM_4), 1):
+        setattr(bpy.types.Collection, prop, StringProperty(
+            name=f"Custom Badge {i}", default="", search=_search_custom_badges, search_options={'SUGGESTION'},
+            description="Name of your badge: physics_<name>.png in the badge folder"))
 
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))
@@ -624,20 +635,25 @@ def _on_collection_renamed():
         _syncing = False
 
 
-_known_collection_names = set()
+_known_collections = {}          # session uid -> name
 
 @persistent
 def _on_depsgraph_new_collections(_scene=None, depsgraph=None):
     """new collections (new/duplicate/import) do not trigger the name msgbus, sync them here"""
-    global _known_collection_names
-    if depsgraph is not None and len(bpy.data.collections) == len(_known_collection_names) \
-            and not depsgraph.id_type_updated('COLLECTION'):
-        return      # nothing about collections
-    names = {c.name for c in bpy.data.collections}
-    if names == _known_collection_names:
-        return
-    added = names - _known_collection_names
-    _known_collection_names = names
+    global _known_collections
+    if depsgraph is not None and len(bpy.data.collections) == len(_known_collections):
+        if not depsgraph.id_type_updated('COLLECTION'):
+            return
+        # same number: only updated ones can be new or renamed (never all of the file: this runs on every edit)
+        # (the scene's own collection is reported too, it is not in bpy.data.collections)
+        names = {u.id.original.session_uid: u.id.name for u in depsgraph.updates
+                 if isinstance(u.id, bpy.types.Collection) and not u.id.original.is_embedded_data}
+        added = {name for uid, name in names.items() if _known_collections.get(uid) != name}
+        _known_collections.update(names)
+    else:
+        names = {c.session_uid: c.name for c in bpy.data.collections}
+        added = {name for uid, name in names.items() if _known_collections.get(uid) != name}
+        _known_collections = names
     if added:
         _on_collection_renamed()
 

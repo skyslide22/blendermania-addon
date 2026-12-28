@@ -2,8 +2,8 @@
 
 ``obj.users_collection`` scans all collections in Python (3 ms with 7000 collections) and ``view_layer.objects.get(name)``
 all objects of the view layer: asked once per object, a loop gets quadratic. Inside ``object_lookups()`` the answers come
-from one map instead. Only for code that does not link / unlink / create / rename / remove objects or collections: the
-map is not updated (the item export moves objects around, so only its read-only steps use it)."""
+from one map instead. The map does not notice when objects or collections are linked / unlinked / created / renamed /
+removed: code that does this inside it (the item export keeps one map for the whole run) calls ``changed()`` after."""
 from contextlib import ContextDecorator
 
 import bpy
@@ -27,6 +27,11 @@ class object_lookups(ContextDecorator):
         if _state["depth"] == 0:
             _state.update(users=None, parents=None, view_layers={})
         return False
+
+
+def changed() -> None:
+    """objects or collections were linked / created / renamed / removed: the next question looks again"""
+    _state.update(asked=0, users=None, parents=None, view_layers={})
 
 
 def _build_users() -> dict:

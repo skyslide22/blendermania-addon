@@ -8,9 +8,10 @@ from ..properties.ObjectProperties import sync_object_properties_with_names
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
+from .Evaluated import has_active_constraints, parent_matrix, world_matrix
 from .ExportNames import export_name_of, find_path_conflicts
 from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
-from .ObjectLookups import collections_of
+from .ObjectLookups import collections_of, object_lookups
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
@@ -22,6 +23,10 @@ from ..utils.CustomImporter import is_collection_exportable, start_batch_convert
 from . import SharedParts
 import queue
 import json
+from typing import Callable
+
+from mathutils import Matrix, Vector
+from contextlib import contextmanager
 import math
 import time
 
@@ -110,7 +115,7 @@ def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False,
         if BackgroundExport.should_run_in_background(colls):
             return BackgroundExport.start(colls)
     from ..FX.bridge import export_cache
-    with parent_cache(), SharedParts.instancing_batch(colls), export_cache(), icon_batch():
+    with parent_cache(), object_lookups(), SharedParts.instancing_batch(colls), export_cache(), icon_batch(), _fbx_scene_batch():
         return _export_collections(colls, plan_only, on_exported)
 
 
@@ -326,7 +331,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         with muted_transform_animation(animated):
             # move collection to 0,0,0
-            offset = _move_collection_to(objs)
+            offset, move_back = _move_collection_to(objs)
             item_to_export.origin = tuple(offset)
 
             scaled_items: list[ExportedItem] = []
@@ -342,9 +347,9 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                     generate_collection_icon(coll, item_to_export.icon_path)
             except (PermissionError, OSError, RuntimeError) as e:
                 if isinstance(e, RuntimeError) and "Permission denied" not in str(e) and "Errno 13" not in str(e):
-                    _move_collection_by(objs, offset)
+                    move_back()
                     raise
-                _move_collection_by(objs, offset)
+                move_back()
                 deselect_all_objects()
                 show_report_popup("Export failed", (
                     f"<{coll.name}> skipped: permission denied (file may be in use).",
@@ -353,7 +358,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                 continue
 
             # move collection back to original position
-            _move_collection_by(objs, offset)
+            move_back()
 
         try:
             scaled_items = _duplicate_scaled(item_to_export)
@@ -491,25 +496,118 @@ def sync_name_and_properties():
     sync_object_properties_with_names()
     sync_collection_properties_with_names()
 
-def _move_collection_to(objects: list[bpy.types.Object]) -> list[float]:
+def _is_moved_by_parent(obj: bpy.types.Object, moved: set[int]) -> bool:
+    """an object above it is moved with the item (constraints of anything in between hold it in place)"""
+    parent = obj.parent
+    while parent is not None:
+        if parent.as_pointer() in moved:
+            return True
+        if has_active_constraints(parent):
+            return False
+        parent = parent.parent
+    return False
+
+_PLACEMENT_PROPS = ("location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale")
+
+def _move_collection_to(objects: list[bpy.types.Object]) -> tuple[list[float], Callable[[], None]]:
+    """moves the item origin to 0,0,0: (offset, function that puts everything back). Constraints would hold objects in
+    place: those get the transform their constraints give them, with the constraints muted meanwhile"""
     offset = get_offset_from_item_origin(objects)
-    
-    for obj in objects:
-        if obj.parent is not None:
-            continue
-        obj.location[0] -= offset[0]
-        obj.location[1] -= offset[1]
-        obj.location[2] -= offset[2]
+    move = Matrix.Translation(-Vector(offset))
+    moved = {o.as_pointer() for o in objects}
 
-    return offset
-
-def _move_collection_by(objects: list[bpy.types.Object], offset: list[float] = [0,0,0]):
+    # everything is read before anything changes
+    locations: list[tuple[bpy.types.Object, Vector]] = []
+    constrained: list[tuple[bpy.types.Object, Matrix]] = []
     for obj in objects:
-        if obj.parent is not None:
-            continue
-        obj.location[0] += offset[0]
-        obj.location[1] += offset[1]
-        obj.location[2] += offset[2]
+        carried = _is_moved_by_parent(obj, moved)
+        if has_active_constraints(obj):
+            parent = parent_matrix(obj)
+            if carried:
+                parent = move @ parent
+            constrained.append((obj, parent.inverted_safe() @ move @ world_matrix(obj)))
+        elif obj.parent is None:
+            locations.append((obj, obj.location - Vector(offset)))
+        elif not carried:      # the parent is not part of the export (a plain empty, a bone)
+            locations.append((obj, obj.location - parent_matrix(obj).to_3x3().inverted_safe() @ Vector(offset)))
+
+    before = [(obj, {p: tuple(getattr(obj, p)) for p in _PLACEMENT_PROPS}) for obj, _ in locations + constrained]
+    muted = [c for obj, _ in constrained for c in obj.constraints if not c.mute]
+
+    for obj, location in locations:
+        obj.location = location
+    for constraint in muted:
+        constraint.mute = True
+    for obj, matrix in constrained:
+        obj.matrix_basis = matrix
+
+    def move_back() -> None:
+        for obj, values in before:
+            for prop, value in values.items():
+                setattr(obj, prop, value)
+        for constraint in muted:
+            constraint.mute = False
+
+    return offset, move_back
+
+class _FbxScene:
+    """
+    Temporary scene holding only the objects of the item being exported. The fbx exporter evaluates its whole scene and
+    walks all instances in it, several times per item: in the user's scene each item costs as much as the file is big.
+    """
+
+    def __init__(self):
+        self.scene = None
+
+    def _create(self) -> None:
+        self.scene = scene = bpy.context.scene.copy()    # a copy keeps unit, frame and render settings
+        scene.name = "FBX_SCENE"
+        for child in list(scene.collection.children):
+            scene.collection.children.unlink(child)
+        for obj in list(scene.collection.objects):
+            scene.collection.objects.unlink(obj)
+        layer = scene.view_layers.new("FBX")             # default settings (no material override, nothing excluded)
+        for other in list(scene.view_layers):
+            if other != layer:
+                scene.view_layers.remove(other)
+
+    def export(self, objects: list[bpy.types.Object], args: dict) -> None:
+        if self.scene is None:
+            self._create()
+        scene, linked = self.scene, self.scene.collection.objects
+        objects = [o for o in objects if not o.hide_get() and o.visible_get()]     # as in the user's view layer
+        try:
+            for obj in objects:
+                linked.link(obj)
+            with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0], selected_objects=objects):
+                bpy.ops.export_scene.fbx(**args)
+        finally:
+            for obj in objects:
+                if linked.get(obj.name) == obj:
+                    linked.unlink(obj)
+
+    def remove(self) -> None:
+        if self.scene is not None:
+            bpy.data.scenes.remove(self.scene)
+
+
+# only in a background export worker (its file is never saved or shown), else the item is exported from the user's scene
+_fbx_scene: _FbxScene | None = None
+
+
+@contextmanager
+def _fbx_scene_batch():
+    """item fbx files written inside share one temporary scene"""
+    from .BackgroundExport import is_worker
+    global _fbx_scene
+    outer, _fbx_scene = _fbx_scene, _FbxScene() if is_worker() else None
+    try:
+        yield
+    finally:
+        if _fbx_scene is not None:
+            _fbx_scene.remove()
+        _fbx_scene = outer
+
 
 def _export_item_FBX(item: ExportedItem) -> None:
     """exports fbx, creates filepath if it does not exist"""
@@ -532,17 +630,18 @@ def _export_item_FBX(item: ExportedItem) -> None:
 
     # use_selection: everything selected ends up in the fbx. bpy.ops.object.select_all skips hidden objects,
     # selected hidden objects of other items would be exported into this one -> deselect explicitly
-    for obj in bpy.context.view_layer.objects:
-        obj.select_set(False)
+    if _fbx_scene is None:
+        for obj in list(bpy.context.view_layer.objects.selected):    # hidden ones included
+            obj.select_set(False)
 
-    unsupported_lights = []
+    unsupported_lights, to_export = [], []
     for obj in item.objects:
         if obj.type == EXPORTABLE_OBJECT_LIGHT and obj.data.type not in (LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT):
             unsupported_lights.append(obj.name)   # no config is written for them, the converter would fail
             continue
         if not getattr(obj, ObjectProp.IGNORE, False) and not getattr(obj, ObjectProp.ICON_ONLY, False) and \
         not obj.name.lower().startswith("delete"):
-            select_obj(obj)
+            to_export.append(obj)
 
     if unsupported_lights:
         show_report_popup("Unsupported lights", (
@@ -550,6 +649,11 @@ def _export_item_FBX(item: ExportedItem) -> None:
             *(f"  - {n}" for n in unsupported_lights[:12]),
         ))
 
+    if _fbx_scene is not None:
+        _fbx_scene.export(to_export, exportArgs)
+        return
+    for obj in to_export:
+        select_obj(obj)
     bpy.ops.export_scene.fbx(**exportArgs) #one argument is optional, so give a modified dict and **unpack
 
     deselect_all_objects()

@@ -271,6 +271,12 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     # icon badges: drawn by the converter onto the item's icon (the rendered .tga stays clean), sent as IconBadges in the item config
     CB_icon_badges          : BoolProperty(name="Badges",      default=True, update=redraw_panels,
                                            description="Draw small badges onto the item icon showing what's inside the item (waypoint, moving, effect, scale, ...)")
+    ST_icon_badgeFolder     : StringProperty(name="Badge Folder", default="", subtype="DIR_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"}, update=redraw_panels,
+                                             description="Optional folder with your own badge PNGs (drawn at the badge size, 12x12 by default). A file named like a built-in badge (e.g. moving.png, waypoint_Start.png, physics_Ice.png) replaces it, "
+                                                         "physics_<name>.png with a new name can be picked as Custom in the collection's fixed physics badges. Empty = built-in badges")
+    NU_icon_badgeSize       : IntProperty(name="Badge Size", default=12, min=8, max=24, subtype="PIXEL",
+                                          description="Size of the waypoint, top row, physics and ghost badges on the 64 px icon. Bigger badges leave room for fewer of them. "
+                                                      "The built-in badges are drawn for 12 px (24 px also stays sharp), own badges stay sharp when drawn at this size")
     CB_icon_badgeWaypoint   : BoolProperty(name="Waypoint",    default=True, description="Top-left: start, finish, checkpoint, multilap, dispenser")
     CB_icon_badgeVariant    : BoolProperty(name="Variants",    default=True, description="Top row: the item is a variant item")
     CB_icon_badgeMoving     : BoolProperty(name="Moving",      default=True, description="Top row: the item has moving groups")

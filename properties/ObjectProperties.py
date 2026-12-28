@@ -182,23 +182,28 @@ def _sync_objects(objects):
     finally:
         _syncing = False
 
-_known_object_names = set()
+_known_objects = {}          # session uid -> name
 
 @persistent
 def _on_depsgraph_new_objects(_scene=None, depsgraph=None):
     """new objects (new/duplicate/import) do not trigger the name msgbus, sync them here"""
-    global _known_object_names
-    if depsgraph is not None and len(bpy.data.objects) == len(_known_object_names) \
-            and not depsgraph.id_type_updated('OBJECT'):
-        return      # nothing about objects (every tick of the playing preview clock comes here)
-    names = {o.name for o in bpy.data.objects}
-    if names == _known_object_names:
-        return
-    added = names - _known_object_names
-    _known_object_names = names
+    global _known_objects
+    if depsgraph is not None and len(bpy.data.objects) == len(_known_objects):
+        if not depsgraph.id_type_updated('OBJECT'):
+            return
+        # same number: only updated ones can be new or renamed (never all of the file: this runs on every edit)
+        names = {u.id.original.session_uid: u.id.name for u in depsgraph.updates if isinstance(u.id, bpy.types.Object)}
+        added = {name for uid, name in names.items() if _known_objects.get(uid) != name}
+        _known_objects.update(names)
+    else:
+        names = {o.session_uid: o.name for o in bpy.data.objects}
+        added = {name for uid, name in names.items() if _known_objects.get(uid) != name}
+        _known_objects = names
     if added:
-        objects = bpy.data.objects
-        _sync_objects([o for o in (objects.get(n) for n in added) if o is not None])   # only the new ones
+        by_name = {}        # one pass: objects.get(name) is a linear search, after loading all names are new
+        for obj in bpy.data.objects:
+            by_name.setdefault(obj.name, obj)
+        _sync_objects([by_name[n] for n in added if n in by_name])   # only the new ones
 
 @persistent
 def _on_load_post(_):

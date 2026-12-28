@@ -1,16 +1,20 @@
-"""Lookups shared by all panels while the UI draws.
+"""Lookups shared by all panels while the UI draws, and lists kept until something changes (``Kept``).
 
 Blender has no fast "parent of a collection" / "collections of an object": both are scans over all collections in
 Python (3 / 2 ms with 3000 collections) and the panels ask hundreds of times per redraw (0.5 - 1 s per sidebar redraw
 in a big file). Drawing code can not change data, so inside ``drawing()`` the answers come from one map that is kept
-until collections change. Operators, handlers and the export never see it: they change data and need live answers."""
+until collections change. Operators, handlers and the export never see it: they change data and need live answers.
+
+``Kept`` is for code that runs on every preview frame: a frame must cost what is visible, never what is in the file.
+Blender reports every change that matters here to depsgraph_update_post (tested in 5.3: visibility toggles, and
+collection links / renames even inside excluded collections), so nothing is looked up again while nothing changed."""
 import functools
 import time
 
 import bpy
 from bpy.app.handlers import persistent
 
-_MAX_AGE = 1.0          # s, upper limit for changes no handler reports
+_MAX_AGE = 10.0         # s, upper limit for changes no handler reports
 _depth = [0]
 _SAME_REDRAW = 0.002    # s, panels of one redraw follow each other: the data blocks are counted once (a slow walk)
 _store = {"key": None, "born": 0.0, "left": 0.0, "memo": {}}
@@ -33,6 +37,30 @@ class drawing:
         if _depth[0] == 0:
             _store["left"] = time.perf_counter()
         return False
+
+
+_stamps = {"any": 0, "collections": 0}     # counted up by the handlers below
+
+
+class Kept:
+    """one value, built again only after a change: at once when collections changed, other changes (moved objects,
+    edited settings, visibility) at most every ``throttle`` seconds (0 = at once)"""
+    def __init__(self, throttle: float = 0.0):
+        self.throttle = throttle
+        self.clear()
+
+    def clear(self) -> None:
+        self._key, self._any, self._collections, self._born, self._value = None, -1, -1, 0.0, None
+
+    def get(self, key, build):
+        now = time.monotonic()
+        if self._key == key and self._collections == _stamps["collections"] \
+                and (self._any == _stamps["any"] or now - self._born <= self.throttle):
+            return self._value
+        self._any, self._collections = _stamps["any"], _stamps["collections"]
+        self._value = build()
+        self._key, self._born = key, now
+        return self._value
 
 
 def active() -> bool:
@@ -74,16 +102,25 @@ def collections_of(obj) -> tuple:
 
 @persistent
 def _on_depsgraph(scene=None, depsgraph=None):
-    if _store["memo"] and (depsgraph is None or depsgraph.id_type_updated("COLLECTION")):
+    _stamps["any"] += 1
+    if depsgraph is None or depsgraph.id_type_updated("COLLECTION"):
+        _stamps["collections"] += 1
         clear()
 
 
 @persistent
+def _on_frame(*_args):
+    _stamps["any"] += 1          # animated visibility / transforms
+
+
+@persistent
 def _on_reload(*_args):
+    _stamps["any"] += 1
+    _stamps["collections"] += 1
     clear()
 
 
-_HANDLERS = (("depsgraph_update_post", _on_depsgraph), ("load_pre", _on_reload), ("load_post", _on_reload),
+_HANDLERS = (("depsgraph_update_post", _on_depsgraph), ("frame_change_post", _on_frame), ("load_pre", _on_reload), ("load_post", _on_reload),
              ("undo_pre", _on_reload), ("undo_post", _on_reload), ("redo_pre", _on_reload), ("redo_post", _on_reload))
 
 # ---- panels: every callback of the addon's panels / menus runs inside drawing() (lists are drawn by a panel)

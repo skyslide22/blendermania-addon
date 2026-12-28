@@ -640,6 +640,7 @@ class ParticleFxConfig:
 class IconBadgeConfig:
     Enabled: bool = True
     Directory: str | None = None   # folder with replacement badge PNGs, None = the converter's built-in ones
+    BadgeSize: int = 12            # px on the 64 px icon, 8-24
     Waypoint: bool = True
     Variant: bool = True
     Moving: bool = True

@@ -107,6 +107,10 @@ class CollectionProp(StrEnum):
     ICON_PHYSICS_BADGE_2 = "tm_icon_physics_badge_2"
     ICON_PHYSICS_BADGE_3 = "tm_icon_physics_badge_3"
     ICON_PHYSICS_BADGE_4 = "tm_icon_physics_badge_4"
+    ICON_PHYSICS_CUSTOM_1 = "tm_icon_physics_custom_1"   # own badge name, used when the badge slot is CUSTOM
+    ICON_PHYSICS_CUSTOM_2 = "tm_icon_physics_custom_2"
+    ICON_PHYSICS_CUSTOM_3 = "tm_icon_physics_custom_3"
+    ICON_PHYSICS_CUSTOM_4 = "tm_icon_physics_custom_4"
 
     SCALE_ITEM = "tm_scale_item"
     SCALE_MODE = "tm_scale_mode"

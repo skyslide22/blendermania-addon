@@ -279,11 +279,45 @@ def _new_emitter(name, location):
     return ob
 
 
+def _points_node_group():
+    """starter nodes of a Generated Points source: a point every 4 m along the curve, Y along it, Z up"""
+    name = "TM Points On Curve"
+    tree = next((t for t in bpy.data.node_groups if t.name == name and t.library is None), None)
+    if tree is not None:
+        return tree
+    tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    tree.is_modifier = True
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    spacing = tree.interface.new_socket("Spacing", in_out="INPUT", socket_type="NodeSocketFloat")
+    spacing.default_value, spacing.min_value, spacing.subtype = 4.0, 0.05, 'DISTANCE'
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+    def node(kind, x, **settings):
+        n = tree.nodes.new(kind)
+        n.location.x = x
+        for key, value in settings.items():
+            setattr(n, key, value)
+        return n
+    start, end = node("NodeGroupInput", 0), node("NodeGroupOutput", 800)
+    points = node("GeometryNodeCurveToPoints", 200, mode='LENGTH')
+    align = node("FunctionNodeAlignRotationToVector", 400, axis='Y', pivot_axis='Z')
+    store = node("GeometryNodeStoreNamedAttribute", 600, data_type='QUATERNION', domain='POINT')
+    store.inputs["Name"].default_value = "rotation"      # read by Evaluated.generated_points
+    link = tree.links.new
+    link(start.outputs["Geometry"], points.inputs["Curve"])
+    link(start.outputs["Spacing"], points.inputs["Length"])
+    link(points.outputs["Tangent"], align.inputs["Vector"])
+    link(points.outputs["Points"], store.inputs["Geometry"])
+    link(align.outputs["Rotation"], next(s for s in store.inputs if s.name == "Value" and s.enabled))
+    link(store.outputs["Geometry"], end.inputs["Geometry"])
+    return tree
+
+
 class TM_OT_Items_Attachment_CreateSource(Operator):
     bl_idname = "view3d.tm_attachment_create_source"
     bl_label = "Create"
     bl_description = ("Create the helper for this field at the 3D cursor (points collection with an empty, empty, "
-                      "emitter plane with a hair particle system or curve) in the attachment's container of the "
+                      "emitter plane with a hair particle system, curve or curve with point nodes) in the attachment's container of the "
                       "_attachments_ collection")
     bl_options = {"REGISTER", "UNDO"}
 
@@ -292,7 +326,8 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
     def execute(self, context):
         from mathutils import Vector
         from ..utils.AttachmentSlots import get_or_create_container, slot_container, PATCHES_KEY
-        from ..properties.AttachmentProperties import SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE
+        from ..properties.AttachmentProperties import (SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE,
+                                                       SOURCE_GENERATED)
         cursor = context.scene.cursor.location.copy()
         made = None
         if self.target in ("EDGE_A", "EDGE_B"):
@@ -336,6 +371,11 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
                 made = _new_curve(f"{slot.name} Curve", cursor, Vector((1.0, 0.0, 0.0)))
                 container.objects.link(made)
                 source.curve = made
+            elif source.kind == SOURCE_GENERATED:
+                made = _new_curve(f"{slot.name} Points", cursor, Vector((1.0, 0.0, 0.0)))
+                made.modifiers.new("Points", 'NODES').node_group = _points_node_group()
+                container.objects.link(made)
+                source.generator = made
         if made is not None and context.view_layer.objects.get(made.name) is made:
             for o in context.view_layer.objects:
                 if o.select_get():

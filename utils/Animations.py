@@ -252,8 +252,8 @@ def scope_collection(scene=None, context=None):
     vl = getattr(context, "view_layer", None)
     if vl is None:
         return None
-    # asked every frame and on every redraw; users_collection and get_item_root scan all collections in Python
-    # (slow in big maps), so the result is memoized for a moment per active object / collection
+    # asked every frame and on every redraw; users_collection and get_item_root scan all collections in Python, so
+    # the answer is kept until another object / collection is active or something changed
     ob = vl.objects.active
     selected = ob is not None and ob.select_get(view_layer=vl)
     if selected:
@@ -265,13 +265,14 @@ def scope_collection(scene=None, context=None):
         return None
     key = key + (scene.as_pointer(), vl.active_layer_collection.collection.as_pointer()
                  if key[0] == "OB" and vl.active_layer_collection is not None else 0)
-    now = time.monotonic()
-    root = _scope_root_cache[2]
-    if _scope_root_cache[0] == key and now - _scope_root_cache[1] <= 0.25 and (root is None or _alive(root)):
-        return root
-    with UiCache.drawing():              # only reads: the parent lookups share one map
-        root = _find_scope_root(key[0] == "OB", ob, col, scene, vl)
-    _scope_root_cache[:] = [key, now, root]
+
+    def find():
+        with UiCache.drawing():          # only reads: the parent lookups share one map
+            return _find_scope_root(key[0] == "OB", ob, col, scene, vl)
+    root = _scope_root.get(key, find)
+    if root is not None and not _alive(root):
+        _scope_root.clear()
+        root = _scope_root.get(key, find)
     return root
 
 def _find_scope_root(by_object, ob, col, scene, vl):
@@ -292,7 +293,7 @@ def _find_scope_root(by_object, ob, col, scene, vl):
         root = get_item_root(col, scene) or col
     return root
 
-_scope_root_cache = [None, 0.0, None]
+_scope_root = UiCache.Kept()
 
 def _is_placement(own, scene) -> bool:
     """collection instance in a map, or loose in the scene collection (not part of an item)"""
@@ -301,58 +302,47 @@ def _is_placement(own, scene) -> bool:
     from .FunctionsV2 import is_inside_map_collection
     return is_inside_map_collection(own)
 
-_instanced_cache = [None, 0.0, ()]
-
-def _instanced_in(scope):
-    """collections shown by collection instances inside the scope (map placements), with their children"""
-    import time
-    key = scope.as_pointer()
-    if _instanced_cache[0] != key or time.monotonic() - _instanced_cache[1] > 0.25:
-        cols = {o.instance_collection for o in scope.all_objects
-                if o.instance_type == 'COLLECTION' and o.instance_collection is not None}
-        _instanced_cache[:] = [key, time.monotonic(), tuple(cols)]
-    return _instanced_cache[2]
-
-_scope_cols_cache = [None, 0.0, frozenset()]
+# What the scope holds, collected from the scope itself (never by testing every collection / object of the file).
+# Moved objects change it only through what they instance: looked at again at most 4 times a second then.
+_scope_cols = UiCache.Kept(0.25)
+_scope_objects = UiCache.Kept(0.25)
 
 def invalidate_scope_cache():
     """placements changed what they instance (phase copies): rebuild the scope sets on the next query"""
-    _instanced_cache[0] = _scope_cols_cache[0] = _scope_objects_cache[0] = None
+    _scope_cols.clear()
+    _scope_objects.clear()
+
+def scope_collections(scope) -> dict:
+    """pointer -> collection of the scope: its own, and those shown by its collection instances (map placements), all
+    with their children. By identity: names are not unique (linked collections, local copies of them)"""
+    def build():
+        found = {}
+        instanced = {o.instance_collection for o in scope.all_objects
+                     if o.instance_type == 'COLLECTION' and o.instance_collection is not None}
+        for c in (scope, *instanced):
+            if c.as_pointer() not in found:
+                found[c.as_pointer()] = c
+                found.update((ch.as_pointer(), ch) for ch in c.children_recursive)
+        return found
+    return _scope_cols.get(scope.as_pointer(), build)
+
+def scope_objects(scope) -> dict:
+    """pointer -> object of every collection of the scope"""
+    return _scope_objects.get(scope.as_pointer(), lambda: {
+        o.as_pointer(): o for c in scope_collections(scope).values() for o in c.objects})
 
 def collection_in_scope(col, scope) -> bool:
-    """by identity, from one cached set: children_recursive is rebuilt in Python on every access, testing it per
-    moving collection x instanced collection took most of a frame in maps with many placements"""
-    if scope is None:
-        return True
-    key = scope.as_pointer()
-    if _scope_cols_cache[0] != key or time.monotonic() - _scope_cols_cache[1] > 0.25:
-        ptrs = {scope.as_pointer()}
-        ptrs.update(c.as_pointer() for c in scope.children_recursive)
-        for c in _instanced_in(scope):
-            if c.as_pointer() not in ptrs:
-                ptrs.add(c.as_pointer())
-                ptrs.update(ch.as_pointer() for ch in c.children_recursive)
-        _scope_cols_cache[:] = [key, time.monotonic(), frozenset(ptrs)]
-    return col.as_pointer() in _scope_cols_cache[2]
-
-_scope_objects_cache = [None, 0.0, frozenset()]
+    return scope is None or col.as_pointer() in scope_collections(scope)
 
 def object_in_scope(ob, scope) -> bool:
-    """by identity: names are not unique (linked objects, local copies of them)"""
-    if scope is None:
-        return True
-    import time
-    key = scope.as_pointer()
-    if _scope_objects_cache[0] != key or time.monotonic() - _scope_objects_cache[1] > 0.25:
-        ptrs = {o.as_pointer() for o in scope.all_objects}
-        for c in _instanced_in(scope):
-            ptrs.update(o.as_pointer() for o in c.all_objects)
-        _scope_objects_cache[:] = [key, time.monotonic(), frozenset(ptrs)]
-    return ob.as_pointer() in _scope_objects_cache[2]
+    return scope is None or ob.as_pointer() in scope_objects(scope)
 
 def _scoped_moving_collections(scene):
     scope = scope_collection(scene)
-    return [c for c in _moving_collections() if collection_in_scope(c, scope)]
+    if scope is None:
+        return _moving_collections()
+    return sorted((c for c in scope_collections(scope).values() if getattr(c, CollectionProp.MOVING_GROUP)),
+                  key=lambda c: c.name)
 
 def _objects_to_track(col):
     objs = set(col.all_objects)
@@ -483,13 +473,18 @@ def restore_rest():
     clear_moving_textures()
 
 # ---------- evaluation ----------
+# The own clock lives here, not in the scene: writing any property of the scene makes Blender evaluate the scene again
+# and redraw every editor (60 ms per tick with 12,000 objects). Scene.tm_preview_time reads / sets it for the panels.
+_clock = [0.0]
+
+
 def current_time_ms(scene):
     """shared preview clock (moving parts, particle fx, tree propagation): own clock in ms,
     or the timeline (frame_start = 0 ms, scaled by the preview speed) when 'Sync with timeline' is on"""
     if scene.tm_preview_use_timeline:
         return (scene.frame_current + scene.frame_subframe - scene.frame_start) / scene_fps(scene) * 1000.0 \
             * scene.tm_preview_speed
-    return scene.tm_preview_time
+    return _clock[0]
 
 
 def scene_fps(scene) -> float:
@@ -629,7 +624,8 @@ def tm_preview_handler(scene, depsgraph=None):
     if scene.tm_preview_use_timeline:
         apply_preview(scene)
         apply_uv_anims(scene)
-        redraw_viewports()      # active segment rows / UV editor overlay
+        scr = bpy.context.screen
+        redraw_viewports(throttle_ui=bool(scr and scr.is_animation_playing))    # active segment rows / UV editor overlay
 
 @persistent
 def tm_detect_edits(scene, depsgraph):
@@ -750,11 +746,9 @@ def _tick():
     dt, _last[0] = now - _last[0], now
     if input_holds_clock():
         return 1 / 60                                               # paused while the mouse edits (see _hold)
-    _playing_tick[0] = True
-    try:
-        scene.tm_preview_time += dt * 1000.0 * scene.tm_preview_speed   # moving parts update via _u_time
-    finally:
-        _playing_tick[0] = False
+    _clock[0] += dt * 1000.0 * scene.tm_preview_speed
+    apply_preview(scene)
+    apply_uv_anims(scene)
     redraw_viewports(throttle_ui=True)                              # overlays (particles, trees) read the clock on draw
     return 1 / 60
 
@@ -816,15 +810,18 @@ def _clear_phase_copies(scene=None):
     except Exception as err:
         print("Blendermania phase preview:", err)
 
-_playing_tick = [False]
+def _get_time(self):
+    return _clock[0]
 
+def _set_time(self, value):
+    _clock[0] = max(0.0, value)
 
 def _u_time(self, ctx):
+    """time set in the panel / by a script; the playing clock (_tick) never comes here"""
     if not self.tm_preview_use_timeline:
         apply_preview(self)
         apply_uv_anims(self)
-        if not _playing_tick[0]:       # the playing tick redraws itself (sidebars throttled)
-            redraw_viewports()
+        redraw_viewports()
 
 def _u_mode(self, ctx):
     if self.tm_preview_use_timeline:
@@ -879,6 +876,7 @@ def on_preview_toggled(scene):
 @persistent
 def tm_preview_load(_dummy=None):
     """a saved 'playing' state has no timer after loading: restart it"""
+    _clock[0] = 0.0
     restamp_rests()                       # session_uids are new after loading
     from .MovingTexturePreview import repair_all as repair_moving_texture_switches
     repair_moving_texture_switches()      # packed library materials saved with the preview's switch
@@ -918,7 +916,7 @@ def register_animation_preview():
                                              description="Use the Blender timeline as preview clock (frame start = 0 s) "
                                                          "instead of the own clock. Beware of Auto Keying when moving "
                                                          "objects while scrubbing")
-    S.tm_preview_time = FloatProperty(name="Time (ms)", default=0.0, min=0.0, step=1000, update=_u_time)
+    S.tm_preview_time = FloatProperty(name="Time (ms)", min=0.0, step=1000, get=_get_time, set=_set_time, update=_u_time)
     S.tm_preview_speed = FloatProperty(name="Speed", default=1.0, min=0.0, soft_max=4.0, update=_u_speed,
                                        description="Preview speed, also with 'Sync with Timeline' (time = frames "
                                                    "since frame start / fps x speed). Below 1 = slow motion. "

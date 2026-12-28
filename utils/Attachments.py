@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.AttachmentProperties import (
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED,
     ORIENT_PATCH, ORIENT_ALWAYS_UP, ORIENT_TOWARD_REFERENCE, ORIENT_WORLD_DIR, ORIENT_OWN,
     ATTACHMENT_KEY_TYPE,
     ATTACHMENT_KEY_SLOT,
@@ -28,6 +28,7 @@ from .FunctionsV2 import (
     is_particle_fx_node,
     is_variant_collection,
 )
+from . import Evaluated
 from .ItemsExportV2Models import VariantAttachmentConfig, PatchAttachmentConfig, Vec3
 from .Variants import VariantResolver
 from .PatchFill import OWN_TOLERANCE, Polyline, curve_polylines, fill_axis_lengths, fill_spacing, sample_patch_fill
@@ -80,13 +81,16 @@ def _particle_points(source, depsgraph) -> list[Matrix]:
     obj = source.object
     if obj is None or not obj.particle_systems:
         return []
-    obj_eval = obj.evaluated_get(depsgraph)
     wanted = source.particle_system.strip()
-    matrices: list[Matrix] = []
-    for psys in obj_eval.particle_systems:
-        if wanted and psys.name != wanted:
-            continue
-        matrices += _particle_matrices(obj_eval, psys, depsgraph)
+
+    def read(obj_eval, graph) -> list[Matrix]:
+        return [m for psys in obj_eval.particle_systems if not wanted or psys.name == wanted
+                for m in _particle_matrices(obj_eval, psys, graph)]
+
+    obj_eval = obj.evaluated_get(depsgraph)
+    matrices = read(obj_eval, depsgraph) if obj_eval.is_evaluated else []
+    if not matrices and not obj.visible_get():      # particles of a helper that is not in the view layer
+        matrices = Evaluated.read_evaluated(obj, read, geometry=True) or []
     if source.ignore_rotation:
         rot = fresh_world_matrix(obj).to_quaternion().to_matrix().to_4x4()
         matrices = [Matrix.Translation(m.to_translation()) @ rot for m in matrices]
@@ -147,7 +151,7 @@ def _orient(m: Matrix, source, refs: list | None = None) -> Matrix:
     return Matrix.Translation(m.to_translation()) @ rot
 
 def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
-    """orientation of point sources (collection / empty / particles): own rotation, levelled, toward the nearest point
+    """orientation of point sources (collection / empty / particles / generated): own rotation, levelled, toward the nearest point
     of the reference curve or a world direction; then the yaw offset"""
     mode = source.point_orientation
     if mode == ORIENT_OWN and not source.yaw_offset:
@@ -216,13 +220,14 @@ def get_source_matrices(source, depsgraph=None) -> list[Matrix]:
         points = [fresh_world_matrix(e)] if e is not None and not getattr(e, ObjectProp.IGNORE, False) else []
     elif kind == SOURCE_PARTICLES:
         points = _particle_points(source, depsgraph or bpy.context.evaluated_depsgraph_get())
+    elif kind == SOURCE_GENERATED:
+        points = Evaluated.generated_points(source.generator) if source.generator is not None else []
     else:
         return []
     return _orient_points(points, source)
 
 def get_slot_matrices(slot, depsgraph=None) -> list[Matrix]:
-    """world matrices of all points of a slot, in source order"""
-    depsgraph = depsgraph or bpy.context.evaluated_depsgraph_get()
+    """world matrices of all points of a slot, in source order (only particles need the depsgraph: it evaluates the scene)"""
     matrices: list[Matrix] = []
     for source in slot.sources:
         matrices += get_source_matrices(source, depsgraph)
@@ -256,11 +261,13 @@ def get_slot_matrices_cached(slot) -> list[Matrix]:
 
 def clear_matrix_cache(*_args) -> None:
     _matrix_cache.clear()
+    Evaluated.clear_cache()
 
 def source_target(source):
     """the referenced object / collection of a source (None: not set)"""
     return {SOURCE_COLLECTION: source.collection, SOURCE_EMPTY: source.empty,
-            SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve}.get(source.kind)
+            SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve,
+            SOURCE_GENERATED: source.generator}.get(source.kind)
 
 def is_slot_particle_source(obj: bpy.types.Object) -> bool:
     """the object is the emitter of a Particles source of any slot: a helper, never exported"""
@@ -293,6 +300,26 @@ def get_slot_warnings(slot) -> list[str]:
               and source.reference is None):
             warnings.append(f"Source {i + 1}: Toward Reference needs a reference curve")
     return warnings
+
+def get_evaluation_hints(objs, generators=()) -> list[str]:
+    """ui: helpers whose modifiers / constraints are not (all) used"""
+    hints = []
+    for obj in dict.fromkeys(objs):
+        if hint := Evaluated.evaluation_hint(obj, points=obj in generators):
+            hints.append(f"{obj.name}: {hint}")
+    return hints
+
+def _particle_hint(source) -> str | None:
+    """ui: the emitter has particles, but Blender makes none for the preview"""
+    obj = source.object if source.kind == SOURCE_PARTICLES else None
+    if obj is None or not obj.particle_systems or obj.visible_get() or get_source_matrices(source):
+        return None
+    return f"{obj.name}: {Evaluated.PARTICLES_DISABLED if obj.hide_viewport else Evaluated.NO_PARTICLES}"
+
+def get_slot_hints(slot) -> list[str]:
+    hints = get_evaluation_hints([o for s in slot.sources for o in source_objects(s)],
+                                 [s.generator for s in slot.sources if s.kind == SOURCE_GENERATED])
+    return hints + [h for s in slot.sources if (h := _particle_hint(s))]
 
 def get_item_attachment_warnings(item_collection: bpy.types.Collection) -> list[str]:
     """a podium consists of separate slots (Type=Podium + PilotSlot/Slot); the item needs at least PilotSlot and Slot 01, 02, 03"""
@@ -337,6 +364,20 @@ def _walk_instance(inst: bpy.types.Object, inst_world: Matrix, stack: tuple):
         if is_collection_instance(o):
             yield from _walk_instance(o, to_world @ fresh_world_matrix(o), stack + (col.name,))
 
+def get_attachment_helpers(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    """every object the slots and patches of the item (its variants and the collections it instances) are made from"""
+    cols, pending = [item_collection], list(item_objects)
+    while pending:
+        obj = pending.pop()
+        if is_collection_instance(obj) and obj.instance_collection not in cols:
+            cols.append(obj.instance_collection)
+            pending += obj.instance_collection.all_objects
+    helpers = []
+    for owner in (o for col in cols for o in get_slot_owners(col)):
+        helpers += [o for slot in get_slots(owner) or () for s in slot.sources for o in source_objects(s)]
+        helpers += [o for patch in get_patches(owner) or () for o in patch_objects(patch)]
+    return list(dict.fromkeys(helpers))
+
 def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[VariantAttachmentConfig]:
     """
     one VariantAttachmentConfig per attachment slot (of the item, its variants and the collections it instances), holding all
@@ -346,13 +387,12 @@ def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: 
     """
     offset = get_offset_from_item_origin(item_objects) or [0.0, 0.0, 0.0]
     variants = variants or VariantResolver(item_collection)
-    depsgraph = bpy.context.evaluated_depsgraph_get()
 
     configs: dict[tuple[str, int, str | None], VariantAttachmentConfig] = {}
 
     def add(owner: bpy.types.Collection, to_world: Matrix, variant: str | None) -> None:
         for index, slot in enumerate(get_slots(owner) or ()):
-            matrices = get_slot_matrices(slot, depsgraph)
+            matrices = get_slot_matrices(slot)
             if not matrices:
                 continue
             key = (owner.name, index, variant)
@@ -464,6 +504,8 @@ def source_objects(source) -> list[bpy.types.Object]:
         objs = [source.object]
     elif source.kind == SOURCE_CURVE and source.curve is not None:
         objs = [source.curve]
+    elif source.kind == SOURCE_GENERATED and source.generator is not None:
+        objs = [source.generator]
     uses_reference = source.kind == SOURCE_CURVE or source.point_orientation == ORIENT_TOWARD_REFERENCE
     if uses_reference and source.reference is not None:
         objs.append(source.reference)

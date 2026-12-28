@@ -24,6 +24,7 @@ from .FunctionsV2 import (
     get_parent_collection, is_collection_ignored, is_group_collection, is_helper_collection, is_variant_collection,
 )
 from .Functions import strip_ignore_prefix
+from .ObjectLookups import collections_of
 from .ItemsExportV2Models import VariantConfig
 
 
@@ -77,7 +78,7 @@ class VariantResolver:
         return self._by_collection.get(col.name) if col is not None else None
 
     def of_object(self, obj: bpy.types.Object) -> str | None:
-        for col in obj.users_collection:
+        for col in collections_of(obj):
             name = self._by_collection.get(col.name)
             if name is not None:
                 return name

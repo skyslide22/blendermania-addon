@@ -2,7 +2,7 @@ from typing import List
 import bpy
 
 from .Functions import *
-from . import UiCache
+from . import Evaluated, UiCache
 from .ObjectLookups import collections_of, in_view_layer, object_lookups
 import json
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
@@ -79,11 +79,8 @@ def get_item_root(col, scene):
 
 
 def fresh_world_matrix(obj: bpy.types.Object):
-    """world matrix built from the current location/rotation/scale of the object and its parents (matrix_world can be stale)"""
-    matrix = obj.matrix_basis.copy()
-    if obj.parent is not None:
-        matrix = fresh_world_matrix(obj.parent) @ obj.matrix_parent_inverse @ matrix
-    return matrix
+    """current world matrix, constraints included (matrix_world can be stale), see Evaluated.world_matrix"""
+    return Evaluated.world_matrix(obj)
 
 
 # collection regardless of type
@@ -363,7 +360,7 @@ def get_item_moving_groups(item: bpy.types.Collection) -> list[bpy.types.Collect
 
 def get_object_moving_group(obj: bpy.types.Object) -> bpy.types.Collection | None:
     """nearest moving group of the object, containers are transparent"""
-    col = next(iter(UiCache.collections_of(obj)), None)
+    col = next(iter(collections_of(obj)), None)
     scene = bpy.context.scene
     while col is not None and is_group_collection(col):
         if is_moving_group_collection(col):
@@ -376,7 +373,7 @@ def is_tree_model_collection(col: bpy.types.Collection | None) -> bool:
 
 def get_object_tree_model(obj: bpy.types.Object) -> bpy.types.Collection | None:
     """nearest tree model collection of the object, containers are transparent"""
-    col = next(iter(UiCache.collections_of(obj)), None)
+    col = next(iter(collections_of(obj)), None)
     scene = bpy.context.scene
     while col is not None and is_group_collection(col):
         if is_tree_model_collection(col):

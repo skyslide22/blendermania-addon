@@ -17,6 +17,8 @@ from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..properties.Functions import ERROR_ENUM_ID
 from ..utils.FunctionsV2 import *
 from ..utils.Constants import * 
+from ..utils.InstanceSource import draw_back_button, opened as opened_instance_source
+from ..utils.IconBadges import CUSTOM_BADGE, clean_badge_name, get_custom_badge_problem
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp, LightProp
 from ..ui.widgets.lists import *
 from ..ui.widgets.foldouts import *
@@ -809,14 +811,18 @@ class TM_PT_ItemCollection_Lightmap(Panel):
 
     @classmethod
     def poll(cls, context):
+        if opened_instance_source() is not None:
+            return True     # the way back, whatever type the source collection has
         current_collection      = get_active_item_collection()
         return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
     
     def draw(self, context):
         layout = self.layout
         current_collection      = get_active_item_collection()
-        layout.enabled = current_collection is not None
-        plan = getattr(current_collection, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if current_collection else None
+        draw_back_button(layout)
+        if current_collection is None or getattr(current_collection, CollectionProp.COLLECTION_TYPE) != COLLECTION_TYPE_DEFAULT:
+            return
+        plan = getattr(current_collection, CollectionProp.ANALYZED_FBXGBX_PLAN, None)
         layout.operator("view3d.analyze_groups", text="Analyze Lightmap Groups", icon='FILE_REFRESH')
         draw_task_status(layout, "view3d.analyze_groups", show_bar=True)
 
@@ -950,8 +956,8 @@ class TM_PT_ItemCollection_Lightmap(Panel):
                     row.alert = True
                     row.label(text=f"UV x{n.uv_shared_count}" if n.uv_shared_count > 1 else "UV", icon='ERROR')
                     sub = row.row(align=True)
-                    # uvs are edited on the object itself: only possible while it is in the view layer
-                    sub.enabled = bool(n.obj and n.obj.name in bpy.context.view_layer.objects and n.obj.visible_get())
+                    # hidden in the source collection of an instance: the operator asks to open it
+                    sub.enabled = n.obj is not None
                     op = sub.operator("tm.select_all_uvs", text="", icon=ICON_EDIT)
                     op.node_name = n.obj.name if n.obj else ""
                     op.keep_visible= ",".join([n.obj.name for n in g.nodes if n.obj])
@@ -1141,9 +1147,18 @@ class TM_PT_ItemCollection_Icon(Panel):
         col.row().prop(current_collection, CollectionProp.ICON_PHYSICS_MODE, expand=True)
         if getattr(current_collection, CollectionProp.ICON_PHYSICS_MODE) == 'FIXED':
             slots = col.column(align=True)
-            for prop in (CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_BADGE_2,
-                         CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_BADGE_4):
+            for prop, custom in ((CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_CUSTOM_1),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_2, CollectionProp.ICON_PHYSICS_CUSTOM_2),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_CUSTOM_3),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_4, CollectionProp.ICON_PHYSICS_CUSTOM_4)):
                 slots.prop(current_collection, prop)
+                if getattr(current_collection, prop) != CUSTOM_BADGE:
+                    continue
+                slots.prop(current_collection, custom, text="Name")
+                if problem := get_custom_badge_problem(clean_badge_name(getattr(current_collection, custom))):
+                    row = slots.row()
+                    row.alert = True
+                    row.label(text=problem, icon="ERROR")
         elif not tm_props.CB_icon_badgePhysics:
             col.label(text="Physics badges are off in the icon settings", icon=ICON_INFO)
         else:

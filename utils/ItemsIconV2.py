@@ -82,19 +82,31 @@ def _icon_copies(objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
     return copies
 
 
-def _world_vertices(scene: bpy.types.Scene, objects: list[bpy.types.Object]) -> np.ndarray:
-    """evaluated vertices of the objects in world space, n x 3"""
-    depsgraph = scene.view_layers[0].depsgraph
+def _world_vertices(scene: bpy.types.Scene) -> np.ndarray:
+    """evaluated vertices of everything the scene renders in world space, n x 3 (instances made by geometry nodes too)"""
     chunks = []
-    for obj in objects:
-        evaluated = obj.evaluated_get(depsgraph)
-        mesh = evaluated.to_mesh()
-        if mesh is not None and len(mesh.vertices):
+    local: dict[int, np.ndarray] = {}    # many instances share one mesh
+    for instance in scene.view_layers[0].depsgraph.object_instances:
+        obj = instance.object
+        if obj.type != "MESH":
+            continue
+        # to_mesh: with all modifiers (GPU subdivision), an instance's geometry is its object data
+        mesh = obj.data if instance.is_instance else obj.to_mesh()
+        if mesh is None:
+            continue
+        key  = mesh.as_pointer() if instance.is_instance else 0
+        co   = local.get(key) if key else None
+        if co is None:
             co = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
             mesh.vertices.foreach_get("co", co)
-            matrix = np.array(evaluated.matrix_world, dtype=np.float64)
-            chunks.append(co.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
-        evaluated.to_mesh_clear()
+            co = co.reshape(-1, 3)
+            if key:
+                local[key] = co
+        if not instance.is_instance:
+            obj.to_mesh_clear()
+        if len(co):
+            matrix = np.array(instance.matrix_world, dtype=np.float64)
+            chunks.append(co @ matrix[:3, :3].T + matrix[:3, 3])
     return np.concatenate(chunks) if chunks else np.empty((0, 3))
 
 
@@ -114,6 +126,9 @@ def _aim_camera(camera: bpy.types.Object, points: np.ndarray) -> None:
 
 # background export workers render one after the other: at the same time each render takes 10x longer (tested)
 RENDER_LOCK = nullcontext()
+
+# brightness of the standard world by direction, 1 = straight behind the item (see _darken_behind_item)
+BEHIND_ITEM_RAMP = {"From Min": 0.2, "From Max": 0.7, "To Min": 1.0, "To Max": 0.0}
 
 # the icon scene of the running export (icon_batch), None = one scene per icon
 _batch_scene: "_IconScene | None" = None
@@ -171,6 +186,10 @@ class _IconScene:
         render.resolution_y      = 256
         render.resolution_percentage = 100
         render.use_border        = False
+        # copied from the user's scene, but would render something else than the camera was aimed at
+        render.pixel_aspect_x    = render.pixel_aspect_y = 1
+        render.use_simplify      = False   # different subdivision levels for viewport and render
+        render.use_compositing   = False
         render.film_transparent  = tm_props.CB_icon_transparentBG
         scene.eevee.taa_render_samples = 16
         scene.eevee.shadow_pool_size = "64"   # allocated for every render, plenty for one item (default 512 MB)
@@ -192,20 +211,52 @@ class _IconScene:
             for obj in copies:
                 scene.collection.objects.link(obj)
             scene.view_layers[0].update()
-            points = _world_vertices(scene, copies)
+            points = _world_vertices(scene)
             if not len(points):
                 return False
             _aim_camera(self.camera, points)
             if tm_props.LI_icon_world == "HDRI" and tm_props.LI_icon_background == "WORLD":
                 backdrop = _add_hdri_backdrop(self.camera, scene)
-            scene.render.filepath = filepath
+            transparent = scene.render.film_transparent
+            scene.render.filepath = os.path.join(bpy.app.tempdir, "blendermania_icon.exr") if transparent else filepath
+            scene.render.image_settings.file_format = "OPEN_EXR" if transparent else "TARGA"
+            scene.render.image_settings.color_mode  = "RGBA"
             with RENDER_LOCK:
                 bpy.ops.render.render(write_still=True, scene=scene.name)
+            if transparent:
+                _save_transparent_icon(scene, scene.render.filepath, filepath)
         finally:
             _remove_hdri_backdrop(backdrop)
             for obj in copies:
                 bpy.data.objects.remove(obj, do_unlink=True)
         return True
+
+
+def _save_transparent_icon(scene: bpy.types.Scene, render_path: str, filepath: str) -> None:
+    """
+    Materials that add light without covering anything (glowing triggers, special fx) have no alpha: they would be
+    invisible in the icon, and white around everything they overlap. Their light gets an alpha that looks as bright over
+    a dark background as the render.
+    """
+    image = bpy.data.images.load(render_path)
+    try:
+        pixels = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(pixels)      # linear, premultiplied
+        rgba = pixels.reshape(-1, 4)
+        alpha = np.clip(rgba[:, 3], 0, 1)
+        light = np.clip(rgba[:, :3].max(axis=1), 0, 1)
+        glows = light > alpha
+        a, l  = alpha[glows], light[glows]
+        new   = a + (1 - a) * ((l - a) / (1 - a)) ** (1 / 2.2)   # icons are blended in display space, not linear
+        rgba[glows, :3] *= (new / l)[:, None]
+        rgba[glows, 3]   = new
+        image.pixels.foreach_set(pixels)
+        scene.render.image_settings.file_format = "TARGA"
+        scene.render.image_settings.color_mode  = "RGBA"
+        image.save_render(filepath, scene=scene)      # with the scene's view transform
+    finally:
+        bpy.data.images.remove(image)
+        os.remove(render_path)
 
 
 @contextmanager
@@ -350,7 +401,10 @@ def generate_world_node() -> bpy.types.World:
     tm_world.use_nodes = True
 
     if tm_props.LI_icon_world == "STANDARD":
+        tm_world.node_tree.nodes.clear()
         _generate_standartd_world_node(tm_world)
+        if tm_props.CB_icon_transparentBG:
+            _darken_behind_item(tm_world)
         tm_world.node_tree.nodes["TM_BACKGROUND"].inputs[0].default_value = tm_props.NU_icon_bgColor
     elif tm_props.LI_icon_world == "HDRI":
         _generate_hdri_world_node(tm_world, tm_props.ST_icon_hdri, tm_props.NU_icon_hdriRotation, tm_props.NU_icon_hdriStrength)
@@ -359,6 +413,25 @@ def generate_world_node() -> bpy.types.World:
     if tm_props.LI_icon_world != "STANDARD" and tm_props.LI_icon_background == "COLOR":
         _add_camera_color_background(tm_world, tm_props.NU_icon_bgColor)
     return tm_world
+
+
+def _darken_behind_item(world: bpy.types.World) -> None:
+    """
+    The outline of an item reflects what is behind it. The white standard world is meant for a white background,
+    without background it shows as a white outline: the world gets dark in the direction the camera looks.
+    """
+    nodes, links = world.node_tree.nodes, world.node_tree.links
+    coords = _get_or_create_node(nodes, "TM_TEXCOORD", "ShaderNodeTexCoord", (-4, 0))
+    dot    = _get_or_create_node(nodes, "TM_BEHIND_DOT", "ShaderNodeVectorMath", (-3, 0))
+    ramp   = _get_or_create_node(nodes, "TM_BEHIND_RAMP", "ShaderNodeMapRange", (-2, 0))
+    dot.operation = "DOT_PRODUCT"
+    dot.inputs[1].default_value = Euler(_get_cam_position()).to_matrix() @ Vector((0, 0, -1))
+    ramp.interpolation_type = "SMOOTHSTEP"
+    for name, value in BEHIND_ITEM_RAMP.items():
+        ramp.inputs[name].default_value = value
+    links.new(coords.outputs["Generated"], dot.inputs[0])
+    links.new(dot.outputs["Value"], ramp.inputs["Value"])
+    links.new(ramp.outputs["Result"], nodes["TM_MIX_SHADER"].inputs[1])
 
 
 def _add_camera_color_background(world: bpy.types.World, color) -> None:

@@ -19,10 +19,12 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import Constants
-from .Attachments import get_attachment_configs, get_patch_configs
+from .Attachments import get_attachment_configs, get_attachment_helpers, get_patch_configs
 from .AssetLibraryFunctions import asset_image, blend_dir, dds_is_block_compressed, gbx_rel_path, resolve_image_file
+from .Evaluated import offscreen_evaluation
 from .Folders import FX_EMITTERS, gbx_assets_sub, write_readme
 from .FunctionsV2 import *
+from .IconBadges import CUSTOM_BADGE, clean_badge_name, get_badge_folder
 from .ItemsExportV2Models import *
 from .MovingTexturePreview import grid as flipbook_grid
 from .Variants import VariantResolver, get_variant_configs
@@ -36,6 +38,14 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
     DROPPED_ASSETS.clear()
     CONFIG_WARNINGS.clear()
     TREE_UV_WARNINGS.clear()
+    with offscreen_evaluation(lambda: get_attachment_helpers(item.collection, item.objects)) as problems:
+        cfg = _generate_item_config(item)
+    for name, reason in problems:
+        _warn(name, reason)
+    return cfg
+
+
+def _generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg = ItemConfig()
     tm_props = get_global_props()
 
@@ -111,10 +121,20 @@ def _get_icon_badge_config(tm_props, collection: bpy.types.Collection) -> IconBa
         return None
     fixed_physics = None   # None = Auto, [] = Fixed without badges
     if getattr(collection, CollectionProp.ICON_PHYSICS_MODE, "AUTO") == "FIXED":
-        slots = (CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_BADGE_2,
-                 CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_BADGE_4)
-        fixed_physics = [badge for badge in (getattr(collection, slot, "NONE") for slot in slots) if badge and badge != "NONE"]
+        slots = ((CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_CUSTOM_1),
+                 (CollectionProp.ICON_PHYSICS_BADGE_2, CollectionProp.ICON_PHYSICS_CUSTOM_2),
+                 (CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_CUSTOM_3),
+                 (CollectionProp.ICON_PHYSICS_BADGE_4, CollectionProp.ICON_PHYSICS_CUSTOM_4))
+        fixed_physics = []
+        for slot, custom in slots:
+            badge = getattr(collection, slot, "NONE")
+            if badge == CUSTOM_BADGE:
+                badge = clean_badge_name(getattr(collection, custom, ""))
+            if badge and badge != "NONE":
+                fixed_physics.append(badge)
     return IconBadgeConfig(
+        Directory  = get_badge_folder(),
+        BadgeSize  = tm_props.NU_icon_badgeSize,
         Waypoint   = tm_props.CB_icon_badgeWaypoint,
         Variant    = tm_props.CB_icon_badgeVariant,
         Moving     = tm_props.CB_icon_badgeMoving,
@@ -374,11 +394,10 @@ def _add_magnets_to_placement(placement: PlacementConfig, objs: list[bpy.types.O
     while len(placement.MagnetRotations) < len(placement.MagnetPositions):
         placement.MagnetRotations.append(Vec3())
 
-    for obj, world, is_instanced in magnets:
+    for _obj, world, _ in magnets:
         loc = world.translation
         placement.MagnetPositions.append(Vec3(loc.x - offset[0], loc.y - offset[1], loc.z - offset[2]))
-        rot = world.to_euler('XYZ') if is_instanced else obj.rotation_euler
-        placement.MagnetRotations.append(Vec3.from_seq([math.degrees(v) for v in rot]))
+        placement.MagnetRotations.append(Vec3.from_seq([math.degrees(v) for v in world.to_euler('XYZ')]))
 
 
 # -----------------------------

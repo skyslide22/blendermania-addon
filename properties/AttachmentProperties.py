@@ -112,6 +112,7 @@ SOURCE_COLLECTION = "COLLECTION"
 SOURCE_EMPTY = "EMPTY"
 SOURCE_PARTICLES = "PARTICLES"
 SOURCE_CURVE = "CURVE"
+SOURCE_GENERATED = "GENERATED"
 
 ORIENT_PATCH = "PATCH"
 ORIENT_ALWAYS_UP = "ALWAYS_UP"
@@ -124,7 +125,7 @@ ORIENTATION_ITEMS = [
     (ORIENT_WORLD_DIR, "World Direction", "Up is world up, the front of the attached item faces a fixed world direction"),
 ]
 
-# orientation of point sources (collection / empty / particles); curve sources use ORIENTATION_ITEMS
+# orientation of point sources (collection / empty / particles / generated points); curve sources use ORIENTATION_ITEMS
 ORIENT_OWN = "OWN"
 POINT_ORIENTATION_ITEMS = [
     (ORIENT_OWN, "Own Rotation", "Every point keeps its own rotation (empty / particle)"),
@@ -138,7 +139,9 @@ SOURCE_KIND_ITEMS = [
     (SOURCE_EMPTY, "Single Empty", "One empty: its position and rotation", 'EMPTY_AXIS', 1),
     (SOURCE_PARTICLES, "Particles", "Every particle of an object's particle systems", 'PARTICLES', 2),
     (SOURCE_CURVE, "Curve", "Points generated along a curve by a fill rule (like a patch layout), oriented by the "
-     "curve, an optional reference curve or a world direction", 'CURVE_DATA', 3),
+     "curve, an optional reference curve or a world direction. Modifiers of the curve are included", 'CURVE_DATA', 3),
+    (SOURCE_GENERATED, "Generated Points", "What an object's geometry nodes make: every instance is a point, without "
+     "instances every point (turned by the point attribute 'rotation')", 'GEOMETRY_NODES', 4),
 ]
 
 
@@ -163,6 +166,9 @@ def _poll_empty(self, obj):
 
 def _poll_emitter(self, obj):
     return len(obj.particle_systems) > 0 and _in_storage(self, obj)
+
+def _poll_generator(self, obj):
+    return any(m.type == 'NODES' for m in obj.modifiers) and _in_storage(self, obj)
 
 def _poll_curve(self, obj):
     return obj.type == 'CURVE' and _in_storage(self, obj)
@@ -202,6 +208,10 @@ class AttachmentSlotSourceProperties(bpy.types.PropertyGroup):
     ignore_rotation: BoolProperty(
         name="Ignore Rotation", default=False,
         description="Use only the particle positions, points keep the emitter's rotation")
+    # generated points
+    generator: PointerProperty(
+        name="Object", type=bpy.types.Object, poll=_poll_generator,
+        description="Object with a geometry nodes modifier that makes instances or points")
     # curve
     curve: PointerProperty(
         name="Curve", type=bpy.types.Object, poll=_poll_curve,

@@ -350,6 +350,7 @@ def used_document_assets(settings) -> list:
 
 # fx settings pointer -> (document json with asset tokens, asset materials in first-use order); None = no export running
 _EXPORT_CACHE: dict | None = None
+_EXPORT_CACHE_SIZE = 64      # an item needs its own few again (validation, config), others often the shared ones
 
 
 def _asset_token(i: int) -> str:
@@ -370,6 +371,8 @@ def _cached_document(settings) -> tuple[str, list]:
 
         with curves.node_index():
             doc = codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, token))
+        if len(_EXPORT_CACHE) >= _EXPORT_CACHE_SIZE:      # thousands of items with their own fx: drop the oldest
+            del _EXPORT_CACHE[next(iter(_EXPORT_CACHE))]
         hit = _EXPORT_CACHE[key] = (json.dumps(doc), mats)
     return hit
 

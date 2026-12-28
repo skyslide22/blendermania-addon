@@ -12,15 +12,17 @@ from ...properties.AttachmentProperties import (
     ItemPatchProperties,
     ATTACHMENT_INT_KEYS,
     ATTACHMENT_KNOWN_KEYS,
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
     get_podium_slots,
 )
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...utils import UiCache
 from ...utils.Constants import *
 from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
     get_patches, get_patch_edges, get_patch_warnings, patch_frame,
+    get_evaluation_hints, get_slot_hints, patch_objects,
 )
 from ...utils.FunctionsV2 import (
     get_item_root, is_attachments_collection, is_collection_ignored, is_inside_attachments_collection,
@@ -187,21 +189,14 @@ def _get_placeholder_batch(mesh):
         _batch_cache[key] = batch
     return batch
 
-_slot_cols = [None, 0.0, ()]
+_slot_owners = UiCache.Kept(float("inf"))     # only collection changes matter (the slots are collection settings)
 
 
 def _slot_owner_collections(scene) -> tuple:
-    """collections of the scene that have attachment slots, found again every half second: the draw runs on every
-    viewport redraw (each preview frame) and children_recursive over all collections is slow in big maps"""
-    import time
-    now = time.monotonic()
-    if _slot_cols[0] != scene.as_pointer() or now - _slot_cols[1] > 0.5:
-        from ...utils import UiCache
-        with UiCache.drawing():     # kept until collections change
-            found = UiCache.memo(("slot owners", scene.as_pointer()), lambda: tuple(
-                c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c)))
-        _slot_cols[:] = [scene.as_pointer(), now, found]
-    return _slot_cols[2]
+    """collections of the scene that have attachment slots, kept until collections change: the draw runs on every
+    viewport redraw (each preview frame) and children_recursive over all collections is slow in big files"""
+    return _slot_owners.get(scene.as_pointer(), lambda: tuple(
+        c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c)))
 
 
 _curve_slots: list = []
@@ -291,11 +286,11 @@ _AXIS_COLORS = ((1.0, 0.25, 0.25, 1.0), (0.3, 1.0, 0.3, 1.0), (0.35, 0.55, 1.0, 
 
 
 def _draw_curve_points():
-    """small axes (X red / Y green / Z blue) at the generated points of curve sources: they have no object of their own"""
+    """small axes (X red / Y green / Z blue) at the points of curve / generated sources: they have no object of their own"""
     pos, col = [], []
     for slot in _curve_slots:
         try:
-            sources = [s for s in slot.sources if s.kind == SOURCE_CURVE]
+            sources = [s for s in slot.sources if s.kind in (SOURCE_CURVE, SOURCE_GENERATED)]
         except ReferenceError:
             continue
         for source in sources:
@@ -336,7 +331,7 @@ def _draw_attachment_placeholders():
         for slot in get_slots(c) or ():
             if not slot.show_placeholder:
                 continue
-            if any(s.kind == SOURCE_CURVE for s in slot.sources):
+            if any(s.kind in (SOURCE_CURVE, SOURCE_GENERATED) for s in slot.sources):
                 _curve_slots.append(slot)
             kind = get_attachment_placeholder_kind(slot)
             if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholders"
@@ -433,7 +428,7 @@ def draw_slot_source(layout, source, index):
     kind.ui_units_x = 6
     kind.prop(source, "kind", text="")
     target = {SOURCE_COLLECTION: "collection", SOURCE_EMPTY: "empty", SOURCE_PARTICLES: "object",
-              SOURCE_CURVE: "curve"}[source.kind]
+              SOURCE_CURVE: "curve", SOURCE_GENERATED: "generator"}[source.kind]
     row.prop(source, target, text="")
     if getattr(source, target) is None:
         _create_button(row, source)
@@ -473,6 +468,11 @@ def draw_slot_source(layout, source, index):
             _draw_world_dir(col, source)
 
 
+def _draw_hints(layout, hints):
+    for hint in hints:
+        layout.label(text=hint, icon='INFO')
+
+
 def _draw_slot_detail(layout, slot, index):
     box = layout.column()     # no box: the sources / options inside have theirs
     row = box.row(align=True)
@@ -485,6 +485,7 @@ def _draw_slot_detail(layout, slot, index):
     points = len(get_slot_matrices_cached(slot))
     box.label(text=f"Points: {points}", icon='EMPTY_AXIS')
     _draw_warnings(box, get_slot_warnings(slot))
+    _draw_hints(box, get_slot_hints(slot))
 
     header, body = box.panel("TM_PT_attachment_slot_sources", default_closed=False)
     header.label(text=f"Sources ({len(slot.sources)})", icon='OUTLINER_COLLECTION')
@@ -586,6 +587,7 @@ def _draw_patch_detail(layout, patch, index):
         if patch.show_preview:
             box.label(text="Arrows: white run, blue item up (red: down), yellow front", icon='ORIENTATION_GIMBAL')
     _draw_warnings(box, get_patch_warnings(patch))
+    _draw_hints(box, get_evaluation_hints(patch_objects(patch)))
     adv = box.column(align=True)
     adv.prop(patch, "point_spacing")
     adv.prop(patch, "frame_yaw")
