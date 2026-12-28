@@ -395,7 +395,7 @@ def _clear_modified(image) -> None:
 
 
 def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, int]:
-    """show the textures of a mod on Blender images whose name (or file name) matches a mod texture.
+    """show the textures of a mod (zip or folder, also the Custom and ModWork folder) on Blender images whose name (or file name) matches a mod texture.
     An earlier mod is undone first. Returns (mod textures, images swapped, of those linked from a library =
     only until the file is reopened)."""
     files = mod_texture_files(path)
@@ -415,11 +415,10 @@ def update_textures_from_mod(path: str, prefer: str = "DDS") -> tuple[int, int, 
             if not image.users or not _replace_linked_pixels(image, new):
                 continue
         else:
-            if _same_file(image, image.filepath, new):
-                continue
-            _remember_original(image)
-            image.filepath = new
-            image.reload()
+            if not _same_file(image, image.filepath, new):
+                _remember_original(image)
+                image.filepath = new
+            image.reload()                  # same file too: it may have been edited since (ModWork)
         swapped += 1
         linked += image.library is not None
     return len(files), swapped, linked
