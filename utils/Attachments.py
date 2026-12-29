@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.AttachmentProperties import (
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_VERTEX_GROUP, SOURCE_GENERATED, LINE_SOURCES,
     ORIENT_PATCH, ORIENT_ALWAYS_UP, ORIENT_TOWARD_REFERENCE, ORIENT_WORLD_DIR, ORIENT_OWN,
     ATTACHMENT_KEY_TYPE,
     ATTACHMENT_KEY_SLOT,
@@ -156,8 +156,7 @@ def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
     mode = source.point_orientation
     if mode == ORIENT_OWN and not source.yaw_offset:
         return matrices
-    refs = [Polyline(l) for l in curve_polylines(source.reference)] \
-        if mode == ORIENT_TOWARD_REFERENCE and source.reference is not None else []
+    refs = [Polyline(l) for l in _reference_lines(source)] if mode == ORIENT_TOWARD_REFERENCE else []
     yaw = Matrix.Rotation(source.yaw_offset, 4, 'Z') if source.yaw_offset else None
     out = []
     for m in matrices:
@@ -187,32 +186,124 @@ def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
         out.append(Matrix.Translation(loc) @ rot)
     return out
 
-def _curve_points(source) -> list[Matrix]:
-    if source.curve is None:
+def _fill_line(source) -> LineSource | None:
+    """the curve or vertex group a LINE_SOURCES source is filled along"""
+    if source.kind == SOURCE_VERTEX_GROUP:
+        return _line_source(source.mesh, source.vertex_group)
+    return _line_source(source.curve, "") if source.kind == SOURCE_CURVE else None
+
+def _reference_line(source) -> LineSource | None:
+    return _line_source(source.reference, source.reference_vertex_group)
+
+def _reference_lines(source) -> list[list[Vector]]:
+    reference = _reference_line(source)
+    return [line.points for line in _source_lines(reference)] if reference is not None else []
+
+def _is_closed(points: list[Vector]) -> bool:
+    return len(points) > 2 and (points[0] - points[-1]).length < 1e-5
+
+def _surface_ups(line: Evaluated.GroupLine) -> list[Vector]:
+    """up per segment of Polyline(line.points): the normal of the surface the line runs on. At the border of a solid
+    (top and side face) that is the most horizontal face, followed along the line so that it does not jump to the side
+    in a steep banking. World up without faces"""
+    faces, last = [], None
+    for i, p in enumerate(line.points):
+        if last is None or (p - last).length > 1e-9:    # the points Polyline keeps
+            if last is not None:
+                faces.append(line.faces[i - 1])
+            last = p
+    clearest = max(((round(abs(n.z), 3), n.z, -i) for i, normals in enumerate(faces) for n in normals), default=None)
+    if clearest is None:
+        return [_UP.copy() for _ in faces]
+    start = -clearest[2]
+    first = max(faces[start], key=lambda n: (round(abs(n.z), 3), n.z))
+    ups: list[Vector] = [first] * len(faces)
+    for order in (range(start, len(faces)), range(start - 1, -1, -1)):
+        previous = ups[start]
+        for i in order:
+            if faces[i]:
+                nearest = max(faces[i], key=previous.dot)
+                # both sides of a line on a bent surface, not the side of a solid
+                previous = sum((n for n in faces[i] if n.dot(nearest) > 0.7), Vector()).normalized()
+            ups[i] = previous
+    return ups
+
+def _paired_reference(points: list[Vector], refs: list[list[Vector]]) -> list[Vector] | None:
+    """the reference line nearest to a line, run alongside it (vertex groups have no order: neither of their lines nor
+    of the points in one); a closed one starts next to the start of the line"""
+    line = Polyline(points)
+    fractions = [i / 7 for i in range(8)]
+    targets = [line.point_at(line.length * f) for f in fractions]
+    best, best_distance = None, 0.0
+    for ref in refs:
+        if _is_closed(ref):
+            start = min(range(len(ref) - 1), key=lambda i: (ref[i] - points[0]).length)
+            ref = ref[start:-1] + ref[:start + 1]
+        for candidate in (ref, ref[::-1]):
+            other = Polyline(candidate)
+            distance = sum((other.point_at(other.length * f) - t).length for f, t in zip(fractions, targets))
+            if best is None or distance < best_distance - 1e-6:
+                best, best_distance = candidate, distance
+    return best
+
+def _directed(lines: list[Evaluated.GroupLine], refs: list[list[Vector]], reverse: bool) -> list[Evaluated.GroupLine]:
+    """gives lines of a vertex group a direction: reference on the right (seen from up), else closed ones
+    counterclockwise and open ones like the first"""
+    out: list[Evaluated.GroupLine] = []
+    along = None
+    for line in lines:
+        polyline = Polyline(line.points)
+        if polyline.length <= 0.0:
+            continue
+        points, ups = polyline.points, _surface_ups(line)
+        segments = list(zip(points, points[1:], ups))
+        ref = _paired_reference(points, refs)
+        if ref is not None:
+            opposite = Polyline(ref)
+            side = 0.0
+            for i, (p, q, up) in enumerate(segments):
+                middle = (polyline.cumulative[i] + polyline.cumulative[i + 1]) / 2
+                across = opposite.point_at(middle / polyline.length * opposite.length) - (p + q) / 2
+                side += across.cross(q - p).dot(up)
+        elif _is_closed(points):
+            side = sum((p - points[0]).cross(q - points[0]).dot(up) for p, q, up in segments)
+        else:
+            direction = points[-1] - points[0]
+            along = along or direction
+            side = direction.dot(along)
+        out.append(_turned(line) if (side < 0.0) != reverse else line)
+    return out
+
+def _filled_lines(source) -> list[tuple[list[Vector], list[Vector] | None, list[Vector] | None]]:
+    """(line, its reference line, up per segment) for every line a LINE_SOURCES source fills; no ups for curves"""
+    own = _fill_line(source)
+    if own is None:
         return []
-    lines = curve_polylines(source.curve)
-    refs = curve_polylines(source.reference) if source.reference is not None else []
-    ref_lines = [Polyline(l) for l in refs] if source.orientation == ORIENT_TOWARD_REFERENCE else []
-    matrices: list[Matrix] = []
-    for i, line in enumerate(lines):
-        ref = refs[i] if i < len(refs) else (refs[0] if refs else None)
-        matrices += [_orient(m, source, ref_lines)
-                     for m in sample_patch_fill(source.fill, line, ref, tolerance=OWN_TOLERANCE)]
-    return matrices
+    lines, refs = _source_lines(own), _reference_lines(source)
+    is_group = own[0].type == 'MESH'
+    if is_group:
+        lines = _directed(lines, refs, source.reverse)
+    if is_group or (source.reference is not None and source.reference.type == 'MESH'):
+        paired = [_paired_reference(line.points, refs) for line in lines]
+    else:       # two curves: by the order of their splines
+        paired = [refs[i] if i < len(refs) else (refs[0] if refs else None) for i in range(len(lines))]
+    return [(line.points, ref, _surface_ups(line) if is_group else None) for line, ref in zip(lines, paired)]
+
+def _line_points(source) -> list[Matrix]:
+    ref_lines = [Polyline(l) for l in _reference_lines(source)] if source.orientation == ORIENT_TOWARD_REFERENCE else []
+    return [_orient(m, source, ref_lines) for line, ref, ups in _filled_lines(source)
+            for m in sample_patch_fill(source.fill, line, ref, tolerance=OWN_TOLERANCE, ups=ups)]
 
 def source_used_spacings(source) -> list[float | None]:
-    """curve source: the spacing each curve line really gets (fitted spacing modes), for the ui label"""
-    if source.kind != SOURCE_CURVE or source.curve is None:
-        return []
-    refs = curve_polylines(source.reference) if source.reference is not None else []
-    return [fill_spacing(source.fill, length, OWN_TOLERANCE)
-            for length in fill_axis_lengths(source.fill, curve_polylines(source.curve), refs)]
+    """LINE_SOURCES: the spacing each line really gets (fitted spacing modes), for the ui label"""
+    return [fill_spacing(source.fill, length, OWN_TOLERANCE) for line, ref, _ups in _filled_lines(source)
+            for length in fill_axis_lengths(source.fill, [line], [ref] if ref is not None else [])]
 
 def get_source_matrices(source, depsgraph=None) -> list[Matrix]:
     """world matrices of the points of one source"""
     kind = source.kind
-    if kind == SOURCE_CURVE:
-        return _curve_points(source)
+    if kind in LINE_SOURCES:
+        return _line_points(source)
     if kind == SOURCE_COLLECTION:
         points = _collection_points(source.collection) if source.collection is not None else []
     elif kind == SOURCE_EMPTY:
@@ -238,26 +329,29 @@ def get_slot_matrices(slot, depsgraph=None) -> list[Matrix]:
 # the slot's settings so ui edits that don't trigger a depsgraph update are seen too
 _matrix_cache: dict = {}
 
-def _slot_signature(slot) -> tuple:
-    sig = []
-    for s in slot.sources:
-        target = source_target(s)
-        f = s.fill
-        sig.append((s.kind, target.name if target else None, s.particle_system, s.ignore_rotation,
-                    s.reference.name if s.reference else None, s.orientation, s.point_orientation,
-                    tuple(s.world_dir), s.yaw_offset, s.tilt_to_reference,
-                    f.autoItemCount, f.itemCount, f.itemSpacing, f.fillAlignment, f.fillDirection, f.normedPos,
-                    f.altitude, f.fillOffsetU, f.fillOffsetV, f.spacingBoundary, f.spacingEndpoints))
-    return tuple(sig)
+def _source_signature(s) -> tuple:
+    target = source_target(s)
+    f = s.fill
+    return (s.kind, target.name if target else None, s.particle_system, s.ignore_rotation, s.vertex_group, s.reverse,
+            s.reference.name if s.reference else None, s.reference_vertex_group, s.orientation, s.point_orientation,
+            tuple(s.world_dir), s.yaw_offset, s.tilt_to_reference,
+            f.autoItemCount, f.itemCount, f.itemSpacing, f.fillAlignment, f.fillDirection, f.normedPos,
+            f.altitude, f.fillOffsetU, f.fillOffsetV, f.spacingBoundary, f.spacingEndpoints)
 
-def get_slot_matrices_cached(slot) -> list[Matrix]:
-    key = (slot.as_pointer(), _slot_signature(slot))
+def _cached_matrices(key: tuple, read) -> list[Matrix]:
     matrices = _matrix_cache.get(key)
     if matrices is None:
         if len(_matrix_cache) > 512:
             _matrix_cache.clear()
-        matrices = _matrix_cache[key] = get_slot_matrices(slot)
+        matrices = _matrix_cache[key] = read()
     return matrices
+
+def get_slot_matrices_cached(slot) -> list[Matrix]:
+    key = ("SLOT", slot.as_pointer(), tuple(_source_signature(s) for s in slot.sources))
+    return _cached_matrices(key, lambda: get_slot_matrices(slot))
+
+def get_source_matrices_cached(source) -> list[Matrix]:
+    return _cached_matrices(("SOURCE", source.as_pointer(), _source_signature(source)), lambda: get_source_matrices(source))
 
 def clear_matrix_cache(depsgraph=None) -> None:
     _matrix_cache.clear()
@@ -267,7 +361,7 @@ def source_target(source):
     """the referenced object / collection of a source (None: not set)"""
     return {SOURCE_COLLECTION: source.collection, SOURCE_EMPTY: source.empty,
             SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve,
-            SOURCE_GENERATED: source.generator}.get(source.kind)
+            SOURCE_VERTEX_GROUP: source.mesh, SOURCE_GENERATED: source.generator}.get(source.kind)
 
 def is_slot_particle_source(obj: bpy.types.Object) -> bool:
     """the object is the emitter of a Particles source of any slot: a helper, never exported"""
@@ -296,9 +390,14 @@ def get_slot_warnings(slot) -> list[str]:
     for i, source in enumerate(slot.sources):
         if source_target(source) is None:
             warnings.append(f"Source {i + 1}: nothing selected")
-        elif (source.kind != SOURCE_CURVE and source.point_orientation == ORIENT_TOWARD_REFERENCE
-              and source.reference is None):
-            warnings.append(f"Source {i + 1}: Toward Reference needs a reference curve")
+            continue
+        if (source.kind not in LINE_SOURCES and source.point_orientation == ORIENT_TOWARD_REFERENCE
+                and source.reference is None):
+            warnings.append(f"Source {i + 1}: Toward Reference needs a reference")
+        if (line := _fill_line(source)) is not None:
+            warnings += _line_warnings(f"Source {i + 1}", line, several=True)
+        if _uses_reference(source) and (line := _reference_line(source)) is not None:
+            warnings += _line_warnings(f"Source {i + 1} Reference", line, several=True)
     return warnings
 
 def get_evaluation_hints(objs, generators=()) -> list[str]:
@@ -319,7 +418,8 @@ def _particle_hint(source) -> str | None:
 def get_slot_hints(slot) -> list[str]:
     hints = get_evaluation_hints([o for s in slot.sources for o in source_objects(s)],
                                  [s.generator for s in slot.sources if s.kind == SOURCE_GENERATED])
-    return hints + [h for s in slot.sources if (h := _particle_hint(s))]
+    lines = [l for s in slot.sources for l in (_fill_line(s), _reference_line(s) if _uses_reference(s) else None)]
+    return hints + _group_hints(l[0] for l in lines if l is not None) + [h for s in slot.sources if (h := _particle_hint(s))]
 
 def get_item_attachment_warnings(item_collection: bpy.types.Collection) -> list[str]:
     """a podium consists of separate slots (Type=Podium + PilotSlot/Slot); the item needs at least PilotSlot and Slot 01, 02, 03"""
@@ -492,16 +592,18 @@ def _source_lines(source: LineSource) -> list[Evaluated.GroupLine]:
     """world space lines of a curve object (normals zero) or a vertex group"""
     obj, group = source
     if obj.type != 'MESH':
-        return [Evaluated.GroupLine(points, [Vector()] * len(points)) for points in curve_polylines(obj)]
+        return [Evaluated.GroupLine(points, [Vector()] * len(points), [[]] * (len(points) - 1))
+                for points in curve_polylines(obj)]
     if not group:
         return []
     world = fresh_world_matrix(obj)
     turn = world.to_3x3().inverted_safe().transposed()
-    return [Evaluated.GroupLine([world @ p for p in line.points], [(turn @ n).normalized() for n in line.normals])
+    return [Evaluated.GroupLine([world @ p for p in line.points], [(turn @ n).normalized() for n in line.normals],
+                                [[(turn @ n).normalized() for n in normals] for normals in line.faces])
             for line in Evaluated.vertex_group_lines(obj, group).lines]
 
-def _line_warnings(label: str, source: LineSource) -> list[str]:
-    """what is wrong with a vertex group as a line"""
+def _line_warnings(label: str, source: LineSource, several: bool = False) -> list[str]:
+    """what is wrong with a vertex group as a line; several: as lines to fill, which may be closed"""
     obj, group = source
     if obj.type != 'MESH':
         return []
@@ -512,9 +614,11 @@ def _line_warnings(label: str, source: LineSource) -> list[str]:
         if obj.vertex_groups.get(group) is None:
             return [f"{label}: {obj.name} has no vertex group '{group}'"]
         return [f"{label}: no vertices joined by an edge in vertex group '{group}'"]
+    if branched and several:
+        return [f"{label}: vertex group '{group}' branches, its lines must not meet"]
     if branched:
         return [f"{label}: vertex group '{group}' branches, it must be a single line of vertices"]
-    if any(len(line.points) > 2 and line.points[0] == line.points[-1] for line in lines):
+    if not several and any(len(line.points) > 2 and line.points[0] == line.points[-1] for line in lines):
         return [f"{label}: vertex group '{group}' is a closed loop without a start, leave out a vertex"]
     return []
 
@@ -545,11 +649,14 @@ def get_patch_warnings(patch) -> list[str]:
 
 def get_patch_hints(patch) -> list[str]:
     objs = patch_objects(patch)
-    return get_evaluation_hints(objs) + [f"{o.name}: {hint}" for o in dict.fromkeys(objs)
-                                         if o.type == 'MESH' and (hint := Evaluated.group_lines_hint(o))]
+    return get_evaluation_hints(objs) + _group_hints(objs)
+
+def _group_hints(objs) -> list[str]:
+    return [f"{o.name}: {hint}" for o in dict.fromkeys(objs)
+            if o.type == 'MESH' and (hint := Evaluated.group_lines_hint(o))]
 
 def _turned(line: Evaluated.GroupLine) -> Evaluated.GroupLine:
-    return Evaluated.GroupLine(line.points[::-1], line.normals[::-1])
+    return Evaluated.GroupLine(line.points[::-1], line.normals[::-1], line.faces[::-1])
 
 def _is_up(line_a: Evaluated.GroupLine, line_b: Evaluated.GroupLine) -> bool:
     """item up (run direction x across, see patch_frame) points out of the faces along the edges; world up decides
@@ -648,7 +755,7 @@ def patch_objects(patch) -> list[bpy.types.Object]:
     return [o for o in (patch.edge_a, patch.edge_b, *(p.curve for p in patch.profile_curves)) if o is not None]
 
 def source_objects(source) -> list[bpy.types.Object]:
-    """the objects a slot source uses (points, emitter, curve, reference)"""
+    """the objects a slot source uses (points, emitter, curve, mesh, reference)"""
     objs: list[bpy.types.Object] = []
     if source.kind == SOURCE_COLLECTION and source.collection is not None:
         objs = sorted((o for o in source.collection.all_objects if _is_point_empty(o)), key=lambda o: o.name)
@@ -658,12 +765,16 @@ def source_objects(source) -> list[bpy.types.Object]:
         objs = [source.object]
     elif source.kind == SOURCE_CURVE and source.curve is not None:
         objs = [source.curve]
+    elif source.kind == SOURCE_VERTEX_GROUP and source.mesh is not None:
+        objs = [source.mesh]
     elif source.kind == SOURCE_GENERATED and source.generator is not None:
         objs = [source.generator]
-    uses_reference = source.kind == SOURCE_CURVE or source.point_orientation == ORIENT_TOWARD_REFERENCE
-    if uses_reference and source.reference is not None:
+    if _uses_reference(source) and source.reference is not None:
         objs.append(source.reference)
     return objs
+
+def _uses_reference(source) -> bool:
+    return source.kind in LINE_SOURCES or source.point_orientation == ORIENT_TOWARD_REFERENCE
 
 def get_patch_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[PatchAttachmentConfig]:
     """one PatchAttachmentConfig per patch of the item, its variants and the collections it instances (once per

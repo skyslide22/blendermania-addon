@@ -112,7 +112,10 @@ SOURCE_COLLECTION = "COLLECTION"
 SOURCE_EMPTY = "EMPTY"
 SOURCE_PARTICLES = "PARTICLES"
 SOURCE_CURVE = "CURVE"
+SOURCE_VERTEX_GROUP = "VERTEX_GROUP"
 SOURCE_GENERATED = "GENERATED"
+# points are filled along lines: fill, orientation and reference settings are shared
+LINE_SOURCES = (SOURCE_CURVE, SOURCE_VERTEX_GROUP)
 
 ORIENT_PATCH = "PATCH"
 ORIENT_ALWAYS_UP = "ALWAYS_UP"
@@ -125,7 +128,7 @@ ORIENTATION_ITEMS = [
     (ORIENT_WORLD_DIR, "World Direction", "Up is world up, the front of the attached item faces a fixed world direction"),
 ]
 
-# orientation of point sources (collection / empty / particles / generated points); curve sources use ORIENTATION_ITEMS
+# orientation of point sources (collection / empty / particles / generated points); LINE_SOURCES use ORIENTATION_ITEMS
 ORIENT_OWN = "OWN"
 POINT_ORIENTATION_ITEMS = [
     (ORIENT_OWN, "Own Rotation", "Every point keeps its own rotation (empty / particle)"),
@@ -140,6 +143,8 @@ SOURCE_KIND_ITEMS = [
     (SOURCE_PARTICLES, "Particles", "Every particle of an object's particle systems", 'PARTICLES', 2),
     (SOURCE_CURVE, "Curve", "Points generated along a curve by a fill rule (like a patch layout), oriented by the "
      "curve, an optional reference curve or a world direction. Modifiers of the curve are included", 'CURVE_DATA', 3),
+    (SOURCE_VERTEX_GROUP, "Vertex Group", "Like Curve, along the edges between the vertices of a vertex group. Up comes "
+     "from the faces of the mesh, modifiers are included", 'GROUP_VERTEX', 5),
     (SOURCE_GENERATED, "Generated Points", "What an object's geometry nodes make: every instance is a point, without "
      "instances every point (turned by the point attribute 'rotation')", 'GEOMETRY_NODES', 4),
 ]
@@ -180,21 +185,24 @@ def _poll_patch_line(self, obj):
     owner = self.id_data
     return _in_storage(self, obj) or (isinstance(owner, bpy.types.Collection) and owner.all_objects.get(obj.name) is obj)
 
+def _poll_group_mesh(self, obj):
+    return obj.type == 'MESH' and _poll_patch_line(self, obj)
+
 def _redraw_patch_preview(self, context):
     """the patch outline / arrows are drawn by a viewport handler: redraw after a change"""
     for area in getattr(context.screen, "areas", ()) if context and context.screen else ():
         if area.type == 'VIEW_3D':
             area.tag_redraw()
 
-def _vertex_group_property(name: str):
+def _vertex_group_property(name: str, lines: str = "one line"):
     return StringProperty(
         name=name, update=_redraw_patch_preview,
-        description="Vertex group of the mesh: one line of vertices joined by edges. The order of the vertices doesn't "
+        description=f"Vertex group of the mesh: {lines} of vertices joined by edges. The order of the vertices doesn't "
                     "matter; modifiers are included")
 
 def _on_kind_changed(self, context):
-    # a new curve source: fill along the curve, on the curve, every 4 m (a PatchFill defaults to across/centre)
-    if self.kind == SOURCE_CURVE and not self.get("fill_initialised"):
+    # a new line source: fill along the line, on the line, every 4 m (a PatchFill defaults to across/centre)
+    if self.kind in LINE_SOURCES and not self.get("fill_initialised"):
         self["fill_initialised"] = True
         self.fill.fillDirection = 'FRONT/BACK'
         self.fill.normedPos = 0.0
@@ -235,11 +243,23 @@ class AttachmentSlotSourceProperties(bpy.types.PropertyGroup):
     curve: PointerProperty(
         name="Curve", type=bpy.types.Object, poll=_poll_curve,
         description="Curve the points are generated along (inner edge of the patch), every spline is filled")
+    # vertex group
+    mesh: PointerProperty(
+        name="Mesh", type=bpy.types.Object, poll=_poll_group_mesh, update=_redraw_patch_preview,
+        description="Mesh of the item or of its _attachments_ collection with a vertex group, the points are generated "
+                    "along every line of vertices in it")
+    vertex_group: _vertex_group_property("Vertex Group", "one or more lines")
+    reverse: BoolProperty(
+        name="Reverse", default=False, update=_redraw_patch_preview,
+        description="Run the lines the other way: the points turn around (up stays) and the fill begins at the other end. "
+                    "Vertices have no order; by default a reference is on the right, without one all lines run alike")
     reference: PointerProperty(
-        name="Reference", type=bpy.types.Object, poll=_poll_curve,
-        description="Curve sources: optional second curve (outer edge), across direction, Pos (norm) moves the points "
-                    "toward it; spline i pairs with its spline i (or its first spline). "
-                    "Point sources: the curve Toward Reference turns the points to")
+        name="Reference", type=bpy.types.Object, poll=_poll_patch_line, update=_redraw_patch_preview,
+        description="Curve or mesh with a vertex group. Curve / vertex group sources: optional second line (outer edge), "
+                    "across direction, Pos (norm) moves the points toward it; between two curves spline i pairs with "
+                    "spline i (or the first one), with a vertex group the nearest lines pair. "
+                    "Point sources: the line Toward Reference turns the points to")
+    reference_vertex_group: _vertex_group_property("Reference Vertex Group", "one or more lines")
     fill: PointerProperty(name="Fill", type=PatchFillProperties)
     orientation: EnumProperty(name="Orientation", items=ORIENTATION_ITEMS, default=ORIENT_PATCH)
     point_orientation: EnumProperty(

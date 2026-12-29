@@ -12,7 +12,7 @@ from ...properties.AttachmentProperties import (
     ItemPatchProperties,
     ATTACHMENT_INT_KEYS,
     ATTACHMENT_KNOWN_KEYS,
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_VERTEX_GROUP, SOURCE_GENERATED, LINE_SOURCES, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
     get_podium_slots, _redraw_patch_preview,
 )
 from ...properties.PropertyIdentifiers import CollectionProp
@@ -20,7 +20,7 @@ from ...utils import UiCache
 from ...utils.Animations import selected_item
 from ...utils.Constants import *
 from ...utils.Attachments import (
-    get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
+    get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices_cached, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
     get_patches, get_patch_edges, get_patch_profiles, get_patch_warnings, patch_frame,
     get_patch_hints, get_slot_hints, is_outer_first,
@@ -296,15 +296,15 @@ _AXIS_COLORS = ((1.0, 0.25, 0.25, 1.0), (0.3, 1.0, 0.3, 1.0), (0.35, 0.55, 1.0, 
 
 
 def _draw_curve_points():
-    """small axes (X red / Y green / Z blue) at the points of curve / generated sources: they have no object of their own"""
+    """small axes (X red / Y green / Z blue) at the points of curve / vertex group / generated sources: they have no object of their own"""
     pos, col = [], []
     for slot in _curve_slots:
         try:
-            sources = [s for s in slot.sources if s.kind in (SOURCE_CURVE, SOURCE_GENERATED)]
+            sources = [s for s in slot.sources if s.kind in (*LINE_SOURCES, SOURCE_GENERATED)]
         except ReferenceError:
             continue
         for source in sources:
-            for m in get_source_matrices(source):
+            for m in get_source_matrices_cached(source):
                 o = m.to_translation()
                 for axis in range(3):
                     tip = o + m.col[axis].xyz.normalized() * _AXIS_LEN
@@ -345,7 +345,7 @@ def _draw_attachment_placeholders():
         for slot in get_slots(c) or ():
             if not slot.show_placeholder:
                 continue
-            if any(s.kind in (SOURCE_CURVE, SOURCE_GENERATED) for s in slot.sources):
+            if any(s.kind in (*LINE_SOURCES, SOURCE_GENERATED) for s in slot.sources):
                 _curve_slots.append(slot)
             kind = get_attachment_placeholder_kind(slot)
             if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholders"
@@ -419,12 +419,14 @@ def _create_button(layout, source, target="TARGET"):
     sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
 
 
-def _pointer_row(layout, source, prop, text="", target="TARGET"):
+def _reference_row(layout, source):
     row = layout.row(align=True)
-    row.prop(source, prop, text=text)
-    if getattr(source, prop) is None:
-        _create_button(row, source, target)
-    return row
+    obj = source.reference
+    row.prop(source, "reference", text="Reference", icon=_line_icon(obj))
+    if obj is None:
+        _create_button(row, source, "REFERENCE")
+    elif obj.type == 'MESH':
+        row.prop_search(source, "reference_vertex_group", obj, "vertex_groups", text="")
 
 
 def _draw_world_dir(layout, source):
@@ -442,9 +444,9 @@ def draw_slot_source(layout, source, index):
     kind.ui_units_x = 6
     kind.prop(source, "kind", text="")
     target = {SOURCE_COLLECTION: "collection", SOURCE_EMPTY: "empty", SOURCE_PARTICLES: "object",
-              SOURCE_CURVE: "curve", SOURCE_GENERATED: "generator"}[source.kind]
+              SOURCE_CURVE: "curve", SOURCE_VERTEX_GROUP: "mesh", SOURCE_GENERATED: "generator"}[source.kind]
     row.prop(source, target, text="")
-    if getattr(source, target) is None:
+    if getattr(source, target) is None and source.kind != SOURCE_VERTEX_GROUP:
         _create_button(row, source)
 
     if source.kind == SOURCE_PARTICLES:
@@ -456,8 +458,13 @@ def draw_slot_source(layout, source, index):
                                                              for c in obj.users_collection):
             col.label(text="Emitter outside the _attachments_ collection (not exported)", icon='INFO')
 
-    if source.kind == SOURCE_CURVE:
-        _pointer_row(col, source, "reference", text="Reference", target="REFERENCE")
+    if source.kind == SOURCE_VERTEX_GROUP and source.mesh is not None:
+        sub = col.row(align=True)
+        sub.prop_search(source, "vertex_group", source.mesh, "vertex_groups", text="")
+        sub.prop(source, "reverse", text="", icon='ARROW_LEFTRIGHT', toggle=True)
+
+    if source.kind in LINE_SOURCES:
+        _reference_row(col, source)
         sub = col.row(align=True)
         sub.prop(source, "orientation", text="")
         if source.orientation == ORIENT_TOWARD_REFERENCE:
@@ -477,7 +484,7 @@ def draw_slot_source(layout, source, index):
         if not (source.kind == SOURCE_EMPTY and source.point_orientation == ORIENT_OWN) or source.yaw_offset:
             sub.prop(source, "yaw_offset", text="Yaw")
         if source.point_orientation == ORIENT_TOWARD_REFERENCE:
-            _pointer_row(col, source, "reference", text="Reference", target="REFERENCE")
+            _reference_row(col, source)
         elif source.point_orientation == ORIENT_WORLD_DIR:
             _draw_world_dir(col, source)
 
