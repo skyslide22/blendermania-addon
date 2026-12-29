@@ -457,15 +457,19 @@ def run_sync_map(payload: dict) -> DotnetExecResult:
     """mirror placements into a map (map export), payload = blendermania-dotnet SyncMapPayload; stdout = json report"""
     return _run_dotnet_with_payload_file(SYNC_MAP, payload)
 
-def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "") -> DotnetExecResult:
+def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "",
+                 source: dict | None = None) -> DotnetExecResult:
     """map content as json on stdout (items, manifest, embedded files, clips; blocks on request).
-    extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)"""
+    extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)
+    source: maps/export.py export_source, its placements are marked "Own" in the manifest"""
     from .Folders import map_manifests_dir
     manifests = map_manifests_dir()
     from .Functions import get_game_doc_path_items
     payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to,
                "ItemsDir": get_game_doc_path_items() or "",     # embedded items the user has are not extracted
                "ManifestDir": str(manifests) if manifests else ""}
+    if source:
+        payload["Source"] = source
     if not blocks:
         return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
     import tempfile

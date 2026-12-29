@@ -53,62 +53,54 @@ public class MapPlacementIn
     public string? Replaces { get; set; }
 }
 
-/// <summary>Placements Blendermania wrote into the map. Map items matching an entry exactly (model + position + rotation +
-/// pivot bits) are owned by Blendermania.
-/// Stored as a sidecar file &lt;ManifestDir&gt;/&lt;id&gt;.json; the map only holds the id (trait Blendermania_ManifestId).
+/// <summary>Who exports: a map collection of a .blend. Several .blends (also on different computers) can export into one
+/// map, each only replaces its own items.</summary>
+public class MapExportSource
+{
+    /// <summary>Id of the map collection, stored in its .blend (letters and digits).</summary>
+    public string Id { get; set; } = "";
+    /// <summary>blend (file name), file (hash of its full path), collection. Finds the previous export when the .blend was
+    /// not saved after it (id lost) and exports of older versions (without id).</summary>
+    public Dictionary<string, string> Info { get; set; } = new();
+    /// <summary>Uids taken over from other exports by a map import.</summary>
+    public List<string> TakenUids { get; set; } = [];
+
+    public bool Wrote(MapManifest m)
+    {
+        string Of(Dictionary<string, string> info, string name) => info.GetValueOrDefault(name) ?? "";
+        if (Of(Info, "blend") == "" || Of(Info, "blend") != Of(m.Info, "blend") || Of(Info, "collection") != Of(m.Info, "collection"))
+            return false;
+        return m.Source == "" || Of(Info, "file") == Of(m.Info, "file");
+    }
+}
+
+/// <summary>Placements one .blend wrote into the map. Map items matching an entry exactly (model + position + rotation +
+/// pivot bits) are owned by it.
+/// Stored as a sidecar file &lt;ManifestDir&gt;/&lt;id&gt;.json; the map only holds the id, one trait per source
+/// (Blendermania_Manifest_&lt;source&gt;): exports of other .blends stay valid, also those whose file is on another computer.
 /// A big manifest in the map metadata hits the ManiaScript storage limit ("Persistent storage limit reached" in
 /// editor plugins reading map metadata). Every write gets a new id, so copies of a map keep their own manifest.
-/// Older exports stored the whole manifest in the trait Blendermania_Manifest: still read, removed on the next write.</summary>
+/// Older exports had one manifest per map, still read: its id in Blendermania_ManifestId, before that the whole json in
+/// Blendermania_Manifest.</summary>
 public class MapManifest
 {
     public const string TraitName = "Blendermania_Manifest";        // old: full json in the map
-    public const string IdTraitName = "Blendermania_ManifestId";
+    public const string IdTraitName = "Blendermania_ManifestId";    // old: one id per map
+    public const string SourceTraitPrefix = "Blendermania_Manifest_";
 
     public int Format { get; set; } = 1;
     public Dictionary<string, string> Info { get; set; } = new();
     public List<MapManifestEntry> Placements { get; set; } = [];
     public List<string> Embedded { get; set; } = [];
 
-    /// <summary>where the manifest came from: "file", "metadata" (old export), "missing" (id in the map, file not
-    /// found: exported on another computer or deleted), "none"</summary>
-    public static MapManifest? Read(CGameCtnChallenge map, string manifestDir, out string status)
-    {
-        var id = map.ScriptMetadata?.GetText(IdTraitName);
-        if (!string.IsNullOrEmpty(id))
-        {
-            var path = FilePath(manifestDir, id);
-            if (path != null && File.Exists(path))
-            {
-                try
-                {
-                    var stored = JsonSerializer.Deserialize<StoredManifest>(File.ReadAllText(path), Constants.CommonJsonSerializerOptions);
-                    if (stored != null)
-                    {
-                        status = "file";
-                        return stored.Expand();
-                    }
-                }
-                catch (Exception ex) when (ex is JsonException or FormatException or IOException or IndexOutOfRangeException) { }
-            }
-            status = "missing";
-            return null;
-        }
-        var text = map.ScriptMetadata?.GetText(TraitName);
-        if (!string.IsNullOrEmpty(text))
-        {
-            try
-            {
-                var old = JsonSerializer.Deserialize<MapManifest>(text, Constants.CommonJsonSerializerOptions);
-                status = old != null ? "metadata" : "none";
-                return old;
-            }
-            catch (JsonException) { }
-        }
-        status = "none";
-        return null;
-    }
+    /// <summary>source id, empty for the one manifest per map of older versions</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Source { get; set; } = "";
+    /// <summary>trait of the map it was read from</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Trait { get; set; } = "";
 
-    /// <summary>manifest -> new sidecar file, the map gets its id (the old in-map manifest is removed)</summary>
+    /// <summary>manifest -> new sidecar file, the map gets its id</summary>
     public void Write(CGameCtnChallenge map, string manifestDir)
     {
         if (string.IsNullOrEmpty(manifestDir))
@@ -121,15 +113,120 @@ public class MapManifest
         File.Move(tmp, path, true);
 
         map.ScriptMetadata ??= new GBX.NET.Engines.Script.CScriptTraitsMetadata();
-        map.ScriptMetadata.Remove(TraitName);
-        map.ScriptMetadata.Declare(IdTraitName, id);
+        Remove(map);
+        Trait = Source == "" ? IdTraitName : SourceTraitPrefix + Source;
+        map.ScriptMetadata.Remove(Trait);
+        map.ScriptMetadata.Declare(Trait, id);
     }
 
-    static string? FilePath(string dir, string id)
+    /// <summary>the map forgets this manifest (the file stays, a copy of the map may use it)</summary>
+    public void Remove(CGameCtnChallenge map)
+    {
+        if (Trait != "")
+            map.ScriptMetadata?.Remove(Trait);
+        Trait = "";
+    }
+
+    public static string? FilePath(string dir, string id)
     {
         if (string.IsNullOrEmpty(dir) || id.Length > 64 || id.Any(c => !char.IsAsciiLetterOrDigit(c)))
             return null;
         return Path.Combine(dir, id + ".json");
+    }
+}
+
+/// <summary>All manifests of a map</summary>
+public class MapManifests
+{
+    public List<MapManifest> Found { get; } = [];
+    /// <summary>Sources whose manifest file is not here (exported on another computer or deleted), "" = older version.</summary>
+    public List<string> Missing { get; } = [];
+
+    public static MapManifests Read(CGameCtnChallenge map, string manifestDir)
+    {
+        var all = new MapManifests();
+        if (map.ScriptMetadata is not { } metadata)
+            return all;
+        var traits = metadata.Traits.Keys.Where(k => k.StartsWith(MapManifest.SourceTraitPrefix, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal).ToList();
+        foreach (var trait in traits.Append(MapManifest.IdTraitName))
+        {
+            var id = metadata.GetText(trait);
+            if (string.IsNullOrEmpty(id))
+                continue;
+            var source = trait == MapManifest.IdTraitName ? "" : trait[MapManifest.SourceTraitPrefix.Length..];
+            if (ReadFile(MapManifest.FilePath(manifestDir, id)) is { } m)
+            {
+                (m.Source, m.Trait) = (source, trait);
+                all.Found.Add(m);
+            }
+            else
+                all.Missing.Add(source);
+        }
+        var text = metadata.GetText(MapManifest.TraitName);
+        if (!string.IsNullOrEmpty(text) && string.IsNullOrEmpty(metadata.GetText(MapManifest.IdTraitName)))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<MapManifest>(text, Constants.CommonJsonSerializerOptions) is { } old)
+                {
+                    old.Trait = MapManifest.TraitName;
+                    all.Found.Add(old);
+                }
+            }
+            catch (JsonException) { }
+        }
+        return all;
+    }
+
+    static MapManifest? ReadFile(string? path)
+    {
+        if (path == null || !File.Exists(path))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<StoredManifest>(File.ReadAllText(path), Constants.CommonJsonSerializerOptions)?.Expand();
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or IOException or IndexOutOfRangeException or ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>the previous export of `source`, null without. By id, else written by the same .blend and collection
+    /// (not when the id's own manifest is only missing here).</summary>
+    public MapManifest? Of(MapExportSource source)
+    {
+        if (source.Id != "" && Found.Find(m => m.Source == source.Id) is { } own)
+            return own;
+        return source.Id != "" && Missing.Contains(source.Id) ? null : Found.Find(source.Wrote);
+    }
+
+    /// <summary>the previous export of `source` can't be found, but may be in a file that is not here</summary>
+    public bool IsMissing(MapExportSource source)
+        => Of(source) == null && (Missing.Contains("") || source.Id != "" && Missing.Contains(source.Id));
+
+    /// <summary>every placement once: a uid in several manifests (merged maps) counts where the map still has its item</summary>
+    public MapManifest Merged(CGameCtnChallenge map, MapExportSource source)
+    {
+        var inMap = (map.AnchoredObjects ?? []).Select(MapPlacementKey.Of).ToHashSet();
+        var own = Of(source);
+        var taken = source.TakenUids.ToHashSet();
+        var merged = new MapManifest { Info = (own ?? Found.FirstOrDefault())?.Info ?? new() };
+        var byUid = new Dictionary<string, int>();
+        foreach (var m in Found.OrderByDescending(m => m == own))
+        {
+            foreach (var e in m.Placements)
+            {
+                e.Own = m == own || taken.Contains(e.Uid);
+                if (e.Uid == "" || byUid.TryAdd(e.Uid, merged.Placements.Count))
+                    merged.Placements.Add(e);
+                else if (!inMap.Contains(merged.Placements[byUid[e.Uid]].Key) && inMap.Contains(e.Key))
+                    merged.Placements[byUid[e.Uid]] = e;
+            }
+            merged.Embedded.AddRange(m.Embedded.Except(merged.Embedded, StringComparer.OrdinalIgnoreCase));
+        }
+        return merged;
     }
 }
 
@@ -193,6 +290,8 @@ public class MapManifestEntry
     public float[] Position { get; set; } = [0, 0, 0];
     public float[] YawPitchRoll { get; set; } = [0, 0, 0];
     public float[] Pivot { get; set; } = [0, 0, 0];
+    /// <summary>read-map: placed (or taken over) by the asking map collection, not by another .blend</summary>
+    public bool Own { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string Key => MapPlacementKey.Of(Model, Position, YawPitchRoll, Pivot);

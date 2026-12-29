@@ -12,6 +12,7 @@ Then the map items are compared with those keys:
 - key gone, nothing to pair    removed in the game: the placement is removed (or kept, option)
 - new map item, nothing paired  placed in the game: added like the import does (Own / Reference / Skip)
 - items of the manifest whose placement was deleted in Blender stay ignored (the next export removes them)
+- items other .blends exported into the map stay theirs: only shown when new game items come in as Reference
 Placements never exported (made in Blender) have no key and are never touched.
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..Functions import fix_slash, get_game_doc_path_items
 from .importer import (
     GAME_ITEMS_OWN, GAME_ITEMS_REFERENCE, GAME_ITEMS_SKIP, PLACEMENT_YIELD_EVERY, ModelResolver, manifest_keys,
-    map_item_matrix, place_map_item, placement_key, read_map, reference_collection, set_placement_source,
+    map_item_matrix, other_blend_uids, place_map_item, placement_key, read_map, reference_collection, set_placement_source,
 )
 from .phase import item_of
 from .sources import ensure_item_info, map_embed_cache
@@ -48,6 +49,7 @@ class MapUpdateResult:
     added: int = 0
     skipped: int = 0
     deleted_in_blender: int = 0
+    other_blends: int = 0
     blocks: int = 0
     clip_cells: int = 0
 
@@ -61,6 +63,8 @@ class MapUpdateResult:
             parts.append(f"{self.kept_removed} removed in game, kept")
         if self.skipped:
             parts.append(f"{self.skipped} game items skipped")
+        if self.other_blends:
+            parts.append(f"{self.other_blends} of other .blends")
         if self.blocks:
             parts.append(f"{self.blocks} blocks")
         return " · ".join(parts)
@@ -95,7 +99,8 @@ def _model_of_key(key: str) -> str:
     return key.split("|", 1)[0]
 
 
-def _owners(map_col: bpy.types.Collection, uid_keys: dict[str, str], result: MapUpdateResult) -> list[_Owner]:
+def _owners(map_col: bpy.types.Collection, uid_keys: dict[str, str], other_uids: set[str],
+            result: MapUpdateResult) -> list[_Owner]:
     owners = []
     content = collect_map(map_col)          # also gives new placements their uid (as the export does)
     fallback = []
@@ -121,7 +126,7 @@ def _owners(map_col: bpy.types.Collection, uid_keys: dict[str, str], result: Map
             if key and obj.instance_type == "COLLECTION":
                 owners.append(_Owner(key, _model_of_key(key), obj, obj.name, st, reference=True))
     known = {o.settings.uid for o in owners}
-    result.deleted_in_blender = sum(1 for uid in uid_keys if uid not in known)
+    result.deleted_in_blender = sum(1 for uid in uid_keys if uid not in known and uid not in other_uids)
     return owners
 
 
@@ -157,7 +162,10 @@ def update_map_steps(map_col: bpy.types.Collection, game_items: str = GAME_ITEMS
         return result
     extract_rel = map_embed_cache(map_path) or ""
     yield 0.0, "Reading the map file"
-    data, err = read_map(map_path, blocks, get_game_doc_path_items() + extract_rel if extract_rel else "")
+    from .export import export_source, separate_copied_map
+    separate_copied_map(map_col)
+    data, err = read_map(map_path, blocks, get_game_doc_path_items() + extract_rel if extract_rel else "",
+                         export_source(map_col))
     if data is None:
         result.errors.append(f"Reading the map failed: {err}")
         return result
@@ -165,15 +173,21 @@ def update_map_steps(map_col: bpy.types.Collection, game_items: str = GAME_ITEMS
     if data.get("ManifestStatus") == "missing":
         result.warnings.append("The map's Blendermania manifest file is not in Maps/_Blendermania/MapManifests: "
                                "placements are matched by their imported position only")
+    elif data.get("ManifestStatus") == "partial" and game_items == GAME_ITEMS_OWN:
+        result.warnings.append("The map also has items exported from .blends on other computers. They can't be told "
+                               "from items placed in the game: use Reference or Skip to not take them over")
 
     # 1. who shows which map key
     uid_keys = manifest_keys(data.get("Manifest"))
-    owners = _owners(map_col, uid_keys, result)
+    other_uids = other_blend_uids(data.get("Manifest"))
+    owners = _owners(map_col, uid_keys, other_uids, result)
     deleted_keys: dict[str, int] = {}             # manifest items whose placement was deleted in Blender
+    other_keys: dict[str, int] = {}               # items other .blends exported
     known_uids = {o.settings.uid for o in owners}
     for uid, key in uid_keys.items():
         if uid not in known_uids:
-            deleted_keys[key] = deleted_keys.get(key, 0) + 1
+            keys = other_keys if uid in other_uids else deleted_keys
+            keys[key] = keys.get(key, 0) + 1
 
     # 2. map items: claimed by an owner (unchanged), ignored (deleted in Blender) or new
     yield 0.1, "Comparing the placements"
@@ -192,15 +206,23 @@ def update_map_steps(map_col: bpy.types.Collection, game_items: str = GAME_ITEMS
         else:
             missing.append(o)
     new_items: list[tuple[str, dict]] = []
+    from_others: set[int] = set()                 # indices in new_items
     for key, rest in available.items():
-        new_items += [(key, it) for it in rest[deleted_keys.get(key, 0):]]
+        rest = rest[deleted_keys.get(key, 0):]
+        others = min(other_keys.get(key, 0), len(rest))
+        result.other_blends += others
+        if game_items == GAME_ITEMS_REFERENCE:
+            from_others.update(range(len(new_items), len(new_items) + others))
+        else:
+            rest = rest[others:]
+        new_items += [(key, it) for it in rest]
 
     # 3. moved in the game: a missing placement and a new item of the same model, nearest first
     pairs = []
     for i, o in enumerate(missing):
         here = _key_position(o.key)
         for j, (key, it) in enumerate(new_items):
-            if _model_of_key(key) == o.model:
+            if _model_of_key(key) == o.model and (o.reference or j not in from_others):
                 pairs.append((_distance2(here, it["Position"]), i, j))
     pairs.sort()
     used_owner, used_item, moves = set(), set(), []
