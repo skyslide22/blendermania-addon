@@ -8,20 +8,27 @@ from ..properties.ObjectProperties import sync_object_properties_with_names
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp
 from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
-from ..utils.Functions import strip_ignore_prefix
-from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, name_without_scale, get_instanced_template_objects, get_object_moving_group
+from .Evaluated import has_active_constraints, parent_matrix, world_matrix
+from .ExportNames import export_name_of, find_path_conflicts
+from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
+from .ObjectLookups import collections_of, object_lookups
 from .Materials import is_material_exportable, save_mat_props_json
 from .Variants import get_variant_issues
 from .TreeModels import get_tree_model_issues
-from .ParticleFx import get_particle_fx_issues
+from .ParticleFx import get_item_emitter_warning, get_particle_fx_issues
 from .ObjectAnimation import get_animated_objects, muted_transform_animation, show_animated_objects_popup
-from .ItemsIconV2 import generate_collection_icon, get_icon_path_from_fbx_path, generate_objects_icon
+from .ItemsIconV2 import generate_collection_icon, get_icon_path_from_fbx_path, icon_batch
 from .ItemsUVs import generate_base_material_cube_projection, generate_lightmap
 from ..utils.CustomImporter import is_collection_exportable, start_batch_convert, get_convert_items_failed_props
 from . import SharedParts
 import queue
 import json
+from typing import Callable
+
+from mathutils import Matrix, Vector
+from contextlib import contextmanager
 import math
+import time
 
 
 
@@ -52,8 +59,9 @@ import math
 
 
 
-def export_and_convert(only_failed_ones: bool=False, which: str | None = None, collections: list[bpy.types.Collection] | None = None, plan_only: bool=False):
-    """plan_only: export fbx (+ json config) only, no icon, no gbx convert; returns the list of ExportedItem"""
+def export_and_convert(only_failed_ones: bool=False, which: str | None = None, collections: list[bpy.types.Collection] | None = None, plan_only: bool=False, file_saved: bool=False):
+    """plan_only: export fbx (+ json config) only, no icon, no gbx convert; returns the list of ExportedItem
+    file_saved: the caller has just saved the .blend, a bigger export may run in background processes that read it"""
     tm_props = get_global_props()
     failed = get_convert_items_failed_props()
 
@@ -67,8 +75,10 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
             if is_group_collection(col) and (root := get_item_root(col, scene)) is not None:
                 EXPLICIT_EXPORT_COLLECTIONS.add(root.name)
         try:
-            if colls := get_item_collections_from_collections(collections):
-                return export_collections(colls, plan_only=plan_only)
+            with parent_cache():
+                colls = get_item_collections_from_collections(collections)
+            if colls:
+                return export_collections(colls, plan_only=plan_only, file_saved=file_saved)
         finally:
             EXPLICIT_EXPORT_COLLECTIONS.clear()
         show_report_popup("Error", ("No exportable item collections found in the selected collections!",))
@@ -88,21 +98,28 @@ def export_and_convert(only_failed_ones: bool=False, which: str | None = None, c
     #     return export_objects(single_objs)
     
     # export normal way
-    if colls := get_exportable_collections(objs):
-        return export_collections(colls, plan_only=plan_only)
+    with parent_cache():
+        colls = get_exportable_collections(objs)
+    if colls:
+        return export_collections(colls, plan_only=plan_only, file_saved=file_saved)
     
     show_report_popup("Error", ("No objects/collections found to export!",))
 
     
     
-def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
-    from .FunctionsV2 import parent_cache
+def export_collections(colls: list[bpy.types.Collection], plan_only: bool=False, on_exported=None, file_saved: bool=False) -> list[ExportedItem] | None:
+    """on_exported(collection, items, seconds): called after each collection (no items: it was skipped) instead of
+    converting the items at the end (background export worker)"""
+    if file_saved and not plan_only and on_exported is None:
+        from . import BackgroundExport
+        if BackgroundExport.should_run_in_background(colls):
+            return BackgroundExport.start(colls)
     from ..FX.bridge import export_cache
-    with parent_cache(), SharedParts.instancing_batch(colls), export_cache():
-        return _export_collections(colls, plan_only)
+    with parent_cache(), object_lookups(), SharedParts.instancing_batch(colls), export_cache(), icon_batch(), _fbx_scene_batch():
+        return _export_collections(colls, plan_only, on_exported)
 
 
-def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False) -> list[ExportedItem] | None:
+def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False, on_exported=None) -> list[ExportedItem] | None:
     current_selection       = bpy.context.selected_objects.copy()
     tm_props                = get_global_props()
     
@@ -133,13 +150,37 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
     deselect_all_objects()
 
+    path_conflicts = find_path_conflicts(colls)
     shared_parts = SharedParts.ExportSession()
+    exported_count, started = 0, time.perf_counter()
+    previous = None
+
+    def finish_previous() -> None:
+        """the loop skips collections in many places: the one before is reported when the next one starts"""
+        nonlocal exported_count, started
+        if previous is not None:
+            seconds = time.perf_counter() - started
+            EXPORT_SECONDS[previous.name_full] = seconds
+            if on_exported is not None:
+                on_exported(previous, items_to_export[exported_count:], seconds)
+        exported_count, started = len(items_to_export), time.perf_counter()
 
     for coll in colls:
+        finish_previous()
+        previous = coll
         if not is_collection_exportable(coll):
             continue
 
         debug(f"Preparing collection <{coll.name}> for export")
+
+        if coll.name in path_conflicts:
+            show_report_popup("Same export path", (
+                f"<{coll.name}> skipped: it would be written to the same file as",
+                *(f"  - {n}" for n in path_conflicts[coll.name][:12]),
+                f"{get_coll_relative_path(coll)}.Item.Gbx",
+                "Change the export name of one of them or move it to another folder.",
+            ), icon="ERROR")
+            continue
 
         if is_inside_group_collection(coll):
             show_report_popup("Invalid item collection", (
@@ -185,6 +226,9 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                 *(f"  - {msg}" for msg in fx_errors),
             ))
             continue
+
+        if emitter_warning := get_item_emitter_warning(objs):
+            show_report_popup("FX warnings", (f"<{coll.name}>: {emitter_warning}",))
 
         # the converter puts every light into the static part (AssignLightsToGroups); a light in a moving group's mesh
         # isn't rendered at all (tested in game), so the light stays at its start position
@@ -247,7 +291,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         # fill metadata
         item_to_export = ExportedItem()
-        item_to_export.name = safe_name(strip_ignore_prefix(coll.name))
+        item_to_export.name = export_name_of(coll)
         item_to_export.name_raw = coll.name
         item_to_export.objects = objs
         item_to_export.collection = coll
@@ -287,7 +331,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         with muted_transform_animation(animated):
             # move collection to 0,0,0
-            offset = _move_collection_to(objs)
+            offset, move_back = _move_collection_to(objs)
             item_to_export.origin = tuple(offset)
 
             scaled_items: list[ExportedItem] = []
@@ -303,9 +347,9 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                     generate_collection_icon(coll, item_to_export.icon_path)
             except (PermissionError, OSError, RuntimeError) as e:
                 if isinstance(e, RuntimeError) and "Permission denied" not in str(e) and "Errno 13" not in str(e):
-                    _move_collection_by(objs, offset)
+                    move_back()
                     raise
-                _move_collection_by(objs, offset)
+                move_back()
                 deselect_all_objects()
                 show_report_popup("Export failed", (
                     f"<{coll.name}> skipped: permission denied (file may be in use).",
@@ -314,7 +358,7 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
                 continue
 
             # move collection back to original position
-            _move_collection_by(objs, offset)
+            move_back()
 
         try:
             scaled_items = _duplicate_scaled(item_to_export)
@@ -344,6 +388,8 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
 
         items_to_export += scaled_items
 
+    finish_previous()
+
     if shared_warnings := shared_parts.finish():
         show_report_popup("Shared parts", tuple(f"  - {w}" for w in shared_warnings))
 
@@ -351,19 +397,20 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
         try: select_obj(obj)
         except: pass
 
-    if plan_only:
+    if plan_only or on_exported is not None:
         return items_to_export
 
-    clean_failed_converts()
-
-    _clean_up_addon_export_settings(len(items_to_export))
     start_batch_convert(items_to_export)
+
+
+# seconds the last export of a collection took on the main thread (fbx, uvs, icon), by full name
+EXPORT_SECONDS: dict[str, float] = {}
 
 
 def _only_in_attachments(obj: bpy.types.Object) -> bool:
     """object that only lives in _attachments_ collections (attachment helpers, not exported)"""
     from .FunctionsV2 import is_helper_collection
-    cols = obj.users_collection
+    cols = collections_of(obj)
     return bool(cols) and all(is_helper_collection(c) for c in cols)
 
 
@@ -449,25 +496,118 @@ def sync_name_and_properties():
     sync_object_properties_with_names()
     sync_collection_properties_with_names()
 
-def _move_collection_to(objects: list[bpy.types.Object]) -> list[float]:
+def _is_moved_by_parent(obj: bpy.types.Object, moved: set[int]) -> bool:
+    """an object above it is moved with the item (constraints of anything in between hold it in place)"""
+    parent = obj.parent
+    while parent is not None:
+        if parent.as_pointer() in moved:
+            return True
+        if has_active_constraints(parent):
+            return False
+        parent = parent.parent
+    return False
+
+_PLACEMENT_PROPS = ("location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale")
+
+def _move_collection_to(objects: list[bpy.types.Object]) -> tuple[list[float], Callable[[], None]]:
+    """moves the item origin to 0,0,0: (offset, function that puts everything back). Constraints would hold objects in
+    place: those get the transform their constraints give them, with the constraints muted meanwhile"""
     offset = get_offset_from_item_origin(objects)
-    
-    for obj in objects:
-        if obj.parent is not None:
-            continue
-        obj.location[0] -= offset[0]
-        obj.location[1] -= offset[1]
-        obj.location[2] -= offset[2]
+    move = Matrix.Translation(-Vector(offset))
+    moved = {o.as_pointer() for o in objects}
 
-    return offset
-
-def _move_collection_by(objects: list[bpy.types.Object], offset: list[float] = [0,0,0]):
+    # everything is read before anything changes
+    locations: list[tuple[bpy.types.Object, Vector]] = []
+    constrained: list[tuple[bpy.types.Object, Matrix]] = []
     for obj in objects:
-        if obj.parent is not None:
-            continue
-        obj.location[0] += offset[0]
-        obj.location[1] += offset[1]
-        obj.location[2] += offset[2]
+        carried = _is_moved_by_parent(obj, moved)
+        if has_active_constraints(obj):
+            parent = parent_matrix(obj)
+            if carried:
+                parent = move @ parent
+            constrained.append((obj, parent.inverted_safe() @ move @ world_matrix(obj)))
+        elif obj.parent is None:
+            locations.append((obj, obj.location - Vector(offset)))
+        elif not carried:      # the parent is not part of the export (a plain empty, a bone)
+            locations.append((obj, obj.location - parent_matrix(obj).to_3x3().inverted_safe() @ Vector(offset)))
+
+    before = [(obj, {p: tuple(getattr(obj, p)) for p in _PLACEMENT_PROPS}) for obj, _ in locations + constrained]
+    muted = [c for obj, _ in constrained for c in obj.constraints if not c.mute]
+
+    for obj, location in locations:
+        obj.location = location
+    for constraint in muted:
+        constraint.mute = True
+    for obj, matrix in constrained:
+        obj.matrix_basis = matrix
+
+    def move_back() -> None:
+        for obj, values in before:
+            for prop, value in values.items():
+                setattr(obj, prop, value)
+        for constraint in muted:
+            constraint.mute = False
+
+    return offset, move_back
+
+class _FbxScene:
+    """
+    Temporary scene holding only the objects of the item being exported. The fbx exporter evaluates its whole scene and
+    walks all instances in it, several times per item: in the user's scene each item costs as much as the file is big.
+    """
+
+    def __init__(self):
+        self.scene = None
+
+    def _create(self) -> None:
+        self.scene = scene = bpy.context.scene.copy()    # a copy keeps unit, frame and render settings
+        scene.name = "FBX_SCENE"
+        for child in list(scene.collection.children):
+            scene.collection.children.unlink(child)
+        for obj in list(scene.collection.objects):
+            scene.collection.objects.unlink(obj)
+        layer = scene.view_layers.new("FBX")             # default settings (no material override, nothing excluded)
+        for other in list(scene.view_layers):
+            if other != layer:
+                scene.view_layers.remove(other)
+
+    def export(self, objects: list[bpy.types.Object], args: dict) -> None:
+        if self.scene is None:
+            self._create()
+        scene, linked = self.scene, self.scene.collection.objects
+        objects = [o for o in objects if not o.hide_get() and o.visible_get()]     # as in the user's view layer
+        try:
+            for obj in objects:
+                linked.link(obj)
+            with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0], selected_objects=objects):
+                bpy.ops.export_scene.fbx(**args)
+        finally:
+            for obj in objects:
+                if linked.get(obj.name) == obj:
+                    linked.unlink(obj)
+
+    def remove(self) -> None:
+        if self.scene is not None:
+            bpy.data.scenes.remove(self.scene)
+
+
+# only in a background export worker (its file is never saved or shown), else the item is exported from the user's scene
+_fbx_scene: _FbxScene | None = None
+
+
+@contextmanager
+def _fbx_scene_batch():
+    """item fbx files written inside share one temporary scene"""
+    from .BackgroundExport import is_worker
+    global _fbx_scene
+    outer, _fbx_scene = _fbx_scene, _FbxScene() if is_worker() else None
+    try:
+        yield
+    finally:
+        if _fbx_scene is not None:
+            _fbx_scene.remove()
+        _fbx_scene = outer
+
 
 def _export_item_FBX(item: ExportedItem) -> None:
     """exports fbx, creates filepath if it does not exist"""
@@ -490,17 +630,18 @@ def _export_item_FBX(item: ExportedItem) -> None:
 
     # use_selection: everything selected ends up in the fbx. bpy.ops.object.select_all skips hidden objects,
     # selected hidden objects of other items would be exported into this one -> deselect explicitly
-    for obj in bpy.context.view_layer.objects:
-        obj.select_set(False)
+    if _fbx_scene is None:
+        for obj in list(bpy.context.view_layer.objects.selected):    # hidden ones included
+            obj.select_set(False)
 
-    unsupported_lights = []
+    unsupported_lights, to_export = [], []
     for obj in item.objects:
         if obj.type == EXPORTABLE_OBJECT_LIGHT and obj.data.type not in (LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT):
             unsupported_lights.append(obj.name)   # no config is written for them, the converter would fail
             continue
         if not getattr(obj, ObjectProp.IGNORE, False) and not getattr(obj, ObjectProp.ICON_ONLY, False) and \
         not obj.name.lower().startswith("delete"):
-            select_obj(obj)
+            to_export.append(obj)
 
     if unsupported_lights:
         show_report_popup("Unsupported lights", (
@@ -508,6 +649,11 @@ def _export_item_FBX(item: ExportedItem) -> None:
             *(f"  - {n}" for n in unsupported_lights[:12]),
         ))
 
+    if _fbx_scene is not None:
+        _fbx_scene.export(to_export, exportArgs)
+        return
+    for obj in to_export:
+        select_obj(obj)
     bpy.ops.export_scene.fbx(**exportArgs) #one argument is optional, so give a modified dict and **unpack
 
     deselect_all_objects()
@@ -521,6 +667,11 @@ _SANITIZED_SCALE_RE = re.compile(
 def _name_without_scale_sanitized(name):
     """Removes the scale token from an already sanitized collection name."""
     return _SANITIZED_SCALE_RE.sub("", name)
+
+def _replace_file_name(path: str, old: str, new: str) -> str:
+    """a folder can have the same name as the item (export names): only the last one is the file"""
+    head, found, tail = path.rpartition(old)
+    return f"{head}{new}{tail}" if found else path
 
 def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
 
@@ -579,10 +730,10 @@ def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
         new_item = copy(item)
         new_item.scale = scale
         new_item.name = f"{name_without_scale_str}_#{index}"
-        new_item.r_path = str.replace(item.r_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.fbx_path = str.replace(item.fbx_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.icon_path = str.replace(item.icon_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
-        new_item.item_path = str.replace(item.item_path, name_with_scale_str, f"{name_without_scale_str}_#{index}")
+        new_item.r_path = _replace_file_name(item.r_path, name_with_scale_str, new_item.name)
+        new_item.fbx_path = _replace_file_name(item.fbx_path, name_with_scale_str, new_item.name)
+        new_item.icon_path = _replace_file_name(item.icon_path, name_with_scale_str, new_item.name)
+        new_item.item_path = _replace_file_name(item.item_path, name_with_scale_str, new_item.name)
 
         debug(f"create new file: {new_item.fbx_path}")
         copyfile(item.fbx_path, new_item.fbx_path)
@@ -597,22 +748,3 @@ def _duplicate_scaled(item: ExportedItem) -> list[ExportedItem]:
     os.remove(item.fbx_path) # rm original
 
     return items
-
-def clean_failed_converts() -> None:
-    failes = get_convert_items_failed_props()
-    failes.objects.clear()
-    # failes.collections.clear()
-
-def _clean_up_addon_export_settings(total: int):
-    tm_props = get_global_props()
-    tm_props.NU_convertCount        = total
-    tm_props.NU_converted           = 0
-    tm_props.NU_convertedRaw        = 0
-    tm_props.NU_convertedError      = 0
-    tm_props.NU_convertedSuccess    = 0
-    tm_props.ST_convertedErrorList  = ""
-    tm_props.CB_converting          = True
-
-    tm_props.NU_convertDurationSinceStart = 0
-    tm_props.NU_convertStartedAt          = 0
-    tm_props.NU_currentConvertDuration    = 0

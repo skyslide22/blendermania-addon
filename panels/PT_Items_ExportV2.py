@@ -8,6 +8,7 @@ from ..ui.drawers.placement import draw_item_placement_editor, draw_item_placeme
 from ..utils.diagnostics import timed, performance
 
 from ..operators.OT_Items_ExportV2 import TM_OT_Items_ExportV2
+from ..utils.CustomImporter import get_convert_batch, get_convert_overview, is_batch_running
 
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 
@@ -305,16 +306,9 @@ def draw_convert_panel(self:Panel) -> None:
     box = layout.box()
     box.use_property_split = True
 
-    items_space = 0.0
-    shared_refs: dict[str, float] = {}  # files used by several items are embedded once per map
-    for item in get_convert_items_props():
-        items_space += item.embed_size
-        for line in item.embed_refs.splitlines():
-            kb, _, path = line.partition("|")
-            try:
-                shared_refs[path.lower()] = float(kb)
-            except ValueError:
-                pass
+    overview = get_convert_overview()
+    items_space = overview.items_kb
+    shared_refs = overview.shared_refs
     refs_space = sum(shared_refs.values())
 
     MAX_EMBED_SIZE = MAX_EMBED_SIZE_TRACKMANIA2020 if is_game_trackmania2020() else MAX_EMBED_SIZE_MANIAPLANET
@@ -362,7 +356,10 @@ def draw_convert_panel(self:Panel) -> None:
     row = col.row(align=True)
     # row.alert   = atlest_1_convert_failed
     row.prop(tm_props, "NU_converted", text=f"{converted} of {convert_count}")
-    row.prop(tm_props, "CB_stopAllNextConverts", icon_only=True, text="", icon=ICON_CANCEL)
+    if is_batch_running():
+        row.operator("view3d.tm_cancel_export", text="", icon=ICON_CANCEL)
+    if (batch := get_convert_batch()) is not None and batch.messages:
+        layout.operator("view3d.tm_show_export_messages", text=f"Show {len(batch.messages)} export message(s)", icon=ICON_INFO)
 
     row = col.row(align=True)
     # row.alert   = atlest_1_convert_failed
@@ -414,8 +411,11 @@ def draw_convert_panel(self:Panel) -> None:
     # col.alignment = "RIGHT"
     # col.label(text=f"""%""")
 
-    for item in get_convert_items_props():
-        
+    items = get_convert_items_props()
+    for index in overview.rows:
+        if index >= len(items):
+            break
+        item = items[index]
         duration = str(int(item.convert_duration))+"s" if item.converted and not item.failed else ".."
         name = item.name 
         embed_size = f"{int(item.embed_size)}" if item.embed_size > 0 else ".."
@@ -455,27 +455,31 @@ def draw_convert_panel(self:Panel) -> None:
         # col.alignment = "RIGHT"
         # col.label(text=f"""{embed_size_percent}""")
 
-    draw_far_reference_notes(layout)
+    if (more := overview.count - len(overview.rows)) > 0:
+        layout.label(text=f"... and {more} more items")
+
+    draw_far_reference_notes(layout, overview)
 
 
-def draw_far_reference_notes(layout) -> None:
-    """asset files too far above an item (the game places it only with at most 4 folders): links made / warnings"""
-    items = [i for i in get_convert_items_props() if i.ref_warnings or i.ref_notes]
-    if not items:
+def draw_far_reference_notes(layout, overview) -> None:
+    """asset files too far above an item (AssetFolderLinks: max 4 up, depth + up <= 10): links made / warnings"""
+    if not overview.warnings and not overview.notes:
         return
     box = layout.box()
     col = box.column(align=True)
-    if any(i.ref_warnings for i in items):
-        col.label(text="Far asset files: these items can't be placed in the editor", icon="ERROR")
+    if overview.warnings:
+        col.label(text="Far asset files: these items won't work in the editor", icon="ERROR")
     else:
         col.label(text="Far asset files: reached through folder links", icon="LINKED")
-    for item in items:
-        for line in item.ref_warnings.splitlines():
+    for found, alert in ((overview.warnings, True), (overview.notes, False)):
+        for number, (line, names) in enumerate(found.items()):
             row = col.row()
-            row.alert = True
-            row.label(text=f"{item.name}: {line}")
-        for line in item.ref_notes.splitlines():
-            col.label(text=f"{item.name}: {line}")
+            row.alert = alert
+            if number >= 20:
+                row.label(text=f"... and {len(found) - number} more")
+                break
+            others = f" and {len(names) - 1} more" if len(names) > 1 else ""
+            row.label(text=f"{names[0]}{others}: {line}")
 
 
 class TM_PT_ExportV2_Options(Panel):
@@ -495,8 +499,12 @@ class TM_PT_ExportV2_Options(Panel):
         col = self.layout.column()
         col.prop(tm_props, "CB_errorOnMeshesWithoutMaterial")
         col.prop(tm_props, "CB_assetFolderLinks")
-        col.label(text="Moving group without collision")
-        col.prop(tm_props, "LI_movingMissingCollision", text="")
+        col.prop(tm_props, "CB_shareFxEmitters")
+        col.prop(tm_props, "CB_discardAttachedCollision")
+        col.prop(tm_props, "CB_exportInBackground")
+        row = col.split(factor=0.65, align=True)
+        row.label(text="Moving w/o collision")
+        row.prop(tm_props, "LI_movingMissingCollision", text="")
 
 
 class TM_PT_ExportV2_Placement(Panel):

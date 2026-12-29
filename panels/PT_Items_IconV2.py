@@ -8,6 +8,7 @@ from bpy.types import (
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..utils.Functions import *
 from ..utils.Constants import * 
+from ..utils.IconBadges import get_badge_folder
 from ..properties.Functions import *
    
         
@@ -167,6 +168,9 @@ class TM_PT_Items_IconBadgesV2(Panel):
             "-> Top row: waypoint, moving, placement, lights, ...",
             "-> Bottom: physics, scale, gameplay effects",
             "-> Physics badge per collection: Auto or Fixed (collection > Icon)",
+            "-> Badge Folder: your own PNGs (as big as Badge Size), a file named like a built-in badge replaces it:",
+            "     moving.png, variant.png, lights.png, waypoint_Start.png, physics_Ice.png, ...",
+            "-> physics_<name>.png with a new name: pick it as Custom in the collection's Fixed badges",
         )
 
     def draw(self, context):
@@ -190,6 +194,17 @@ class TM_PT_Items_IconBadgesV2(Panel):
         row = col.row(align=True)
         row.enabled = tm_props.CB_icon_badgePhysics
         row.prop(tm_props, "NU_icon_badgePhysicsMax", text="Max physics badges (Auto)")
+
+        col = layout.column(align=True)
+        col.prop(tm_props, "NU_icon_badgeSize")
+
+        col = layout.column(align=True)
+        col.label(text="Own Badges")
+        col.prop(tm_props, "ST_icon_badgeFolder", text="", placeholder="Folder with PNGs")
+        if tm_props.ST_icon_badgeFolder.strip() and get_badge_folder() is None:
+            row = col.row()
+            row.alert = True
+            row.label(text="Folder not found, using the built-in badges", icon="ERROR")
 
         row = layout.row()
         row.scale_y = 0.8

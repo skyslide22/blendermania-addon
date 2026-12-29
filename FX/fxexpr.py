@@ -10,11 +10,16 @@ Used by the viewport preview only (not exported, not the game): unknown context 
 UISequence, ...) evaluate to 0, which matched the game for items (DecorationColorHSL.x gave hue 0 = red).
 Stateful functions (val_follow, angle_follow) return their target.
 
-compile_expr(text) -> Expr with .const (True when it uses no Time/variables/rand) and .eval(env, rnd).
+compile_expr(text) -> Expr with .const (True when it uses no Time/variables/rand) and .eval(env, rnd). ``env`` values may
+be numpy arrays (one value per particle), the result then is one too. ``rnd(n)`` gives the value(s) of the n-th rand call
+of the text (0 .. Expr.randoms - 1).
 check_expr(text, variables) -> (errors, warnings) for the exporter.
 """
 import math
+import operator
 import re
+
+import numpy as np
 
 _TOKEN = re.compile(r"\s*(?:(?P<num>\d+\.\d*(?:[eE][-+]?\d+)?f?|\.\d+(?:[eE][-+]?\d+)?f?|\d+(?:[eE][-+]?\d+)?f?)"
                     r"|(?P<str>'[^']*'|\"[^\"]*\")|(?P<id>[A-Za-z_]\w*)"
@@ -39,8 +44,14 @@ def _tokens(text):
 
 
 # ------------------------------------------------------------------ value helpers
+# Every number may be a float or a numpy array with one value per particle: the preview evaluates an expression once for
+# all particles born in a time span. Vectors stay tuples (of floats / arrays), conditions are bools or bool arrays.
 def _vec(v):
     return isinstance(v, tuple)
+
+
+def _arr(v):
+    return isinstance(v, np.ndarray)
 
 
 def _map2(f, a, b):
@@ -56,6 +67,15 @@ def _map1(f, a):
     return tuple(f(x) for x in a) if _vec(a) else f(a)
 
 
+def _f1(one, many):
+    """function of one number: ``one`` for floats, ``many`` for arrays"""
+    return lambda x: many(x) if isinstance(x, np.ndarray) else one(x)
+
+
+def _f2(one, many):
+    return lambda x, y: many(x, y) if isinstance(x, np.ndarray) or isinstance(y, np.ndarray) else one(x, y)
+
+
 def _num(v):
     if isinstance(v, str):
         raise ExprError("string used as number")
@@ -64,25 +84,66 @@ def _num(v):
 
 def _truth(v):
     if _vec(v):
-        return any(x != 0 for x in v)
+        out = False
+        for x in v:
+            out = out | (x != 0)
+        return out
     if isinstance(v, str):
         return bool(v)
     return v != 0
 
 
-def _div(a, b):
-    return a / b if b != 0 else 0.0
+def _flag(cond):
+    """condition -> 1.0 / 0.0"""
+    return cond.astype(np.float64) if _arr(cond) else 1.0 if cond else 0.0
 
 
-def _mod(a, b):
-    return math.fmod(a, b) if b != 0 else 0.0
+def where(cond, a, b):
+    """``a`` where the condition holds, else ``b``"""
+    if not _arr(cond):
+        return a if cond else b
+    return _map2(lambda x, y: np.where(cond, x, y), a, b)
 
 
-def _frac(x):
-    return x - math.floor(x)
+def _compare(f):
+    def run(a, b):
+        a, b = _num(a), _num(b)
+        if _vec(a) and _vec(b) and not any(_arr(x) for x in a + b):
+            return _flag(f(a, b))
+        return _flag(f(a[0] if _vec(a) else a, b[0] if _vec(b) else b))
+    return run
 
 
-def _pow(x, y):
+def _equal(a, b):
+    if _vec(a) or _vec(b):
+        if not (_vec(a) and _vec(b) and len(a) == len(b)):
+            return False
+        out = True
+        for x, y in zip(a, b):
+            out = out & (x == y)
+        return out
+    texts = [isinstance(v, str) or _arr(v) and v.dtype.kind == "U" for v in (a, b)]
+    return a == b if texts[0] == texts[1] else False
+
+
+def _divide_arrays(f):
+    def run(a, b):
+        a, b = np.broadcast_arrays(np.asarray(a, np.float64), np.asarray(b, np.float64))
+        return f(a, b, out=np.zeros(a.shape), where=b != 0)
+    return run
+
+
+_div = _f2(lambda a, b: a / b if b != 0 else 0.0, _divide_arrays(np.divide))
+_mod = _f2(lambda a, b: math.fmod(a, b) if b != 0 else 0.0, _divide_arrays(np.fmod))
+_frac = _f1(lambda x: x - math.floor(x), lambda x: x - np.floor(x))
+_min, _max = _f2(min, np.minimum), _f2(max, np.maximum)
+_atan2 = _f2(math.atan2, np.arctan2)
+_sqrt = _f1(lambda x: math.sqrt(max(0.0, x)), lambda x: np.sqrt(np.maximum(0.0, x)))
+_trunc = _f1(lambda x: float(int(x)), np.trunc)
+_sin, _cos = _f1(math.sin, np.sin), _f1(math.cos, np.cos)
+
+
+def _pow_one(x, y):
     if x < 0:
         if float(y).is_integer():
             return -(abs(x) ** y) if int(y) % 2 else abs(x) ** y
@@ -90,8 +151,16 @@ def _pow(x, y):
     return x ** y
 
 
+def _pow_many(x, y):
+    p = np.abs(x) ** y
+    return np.where(np.less(x, 0), np.where(np.floor(y) == y, np.where(np.mod(y, 2) == 1, -p, p), 0.0), p)
+
+
+_pow = _f2(_pow_one, _pow_many)
+
+
 def _sat(x):
-    return min(1.0, max(0.0, x))
+    return _min(1.0, _max(0.0, x))
 
 
 def _cross(a, b):
@@ -99,12 +168,12 @@ def _cross(a, b):
 
 
 def _len(a):
-    return math.sqrt(sum(x * x for x in a)) if _vec(a) else abs(a)
+    return _sqrt(sum(x * x for x in a)) if _vec(a) else abs(a)
 
 
 def _normalize(a):
     n = _len(a)
-    return _map1(lambda x: x / n, a) if n > 1e-12 else a
+    return where(n > 1e-12, _map1(lambda x: _div(x, n), a), a)
 
 
 def _float_n(n):
@@ -116,7 +185,7 @@ def _float_n(n):
             flat = flat * n
         if len(flat) != n:
             raise ExprError(f"float{n} needs {n} values")
-        return tuple(float(x) for x in flat)
+        return tuple(x if _arr(x) else float(x) for x in flat)
     return f
 
 
@@ -129,68 +198,82 @@ def _member(v, name):
     return tuple(v[idx[c]] if idx.get(c, 99) < len(v) else 0.0 for c in name)
 
 
+def _index(v, k):
+    """component ``k`` of a vector, 0 outside"""
+    if not _vec(v):
+        return 0.0
+    if not _arr(k):
+        return v[int(k)] if 0 <= int(k) < len(v) else 0.0
+    out = np.zeros(k.shape)
+    for i, x in enumerate(v):
+        out = np.where(np.trunc(k) == i, x, out)
+    return out
+
+
 # name -> (min args, max args, function(*args, rnd)); rnd() gives a value in [0, 1)
 FUNCTIONS = {
-    "min": (2, 2, lambda a, b, r: _map2(min, a, b)),
-    "max": (2, 2, lambda a, b, r: _map2(max, a, b)),
-    "clamp": (3, 3, lambda a, lo, hi, r: _map2(min, _map2(max, a, lo), hi)),
+    "min": (2, 2, lambda a, b, r: _map2(_min, a, b)),
+    "max": (2, 2, lambda a, b, r: _map2(_max, a, b)),
+    "clamp": (3, 3, lambda a, lo, hi, r: _map2(_min, _map2(_max, a, lo), hi)),
     "sat": (1, 1, lambda a, r: _map1(_sat, a)),
     "lerp": (3, 3, lambda a, b, f, r: _map2(lambda x, d: x + d, a,
                                             _map2(lambda d, ff: d * ff, _map2(lambda x, y: y - x, a, b), f))),
     "pow": (2, 2, lambda a, b, r: _map2(_pow, a, b)),
-    "sqrt": (1, 1, lambda a, r: _map1(lambda x: math.sqrt(max(0.0, x)), a)),
+    "sqrt": (1, 1, lambda a, r: _map1(_sqrt, a)),
     "sqr": (1, 1, lambda a, r: _map1(lambda x: x * x, a)),
-    "sin": (1, 1, lambda a, r: _map1(math.sin, a)),
-    "cos": (1, 1, lambda a, r: _map1(math.cos, a)),
-    "tan": (1, 1, lambda a, r: _map1(math.tan, a)),
-    "asin": (1, 1, lambda a, r: _map1(lambda x: math.asin(max(-1.0, min(1.0, x))), a)),
-    "acos": (1, 1, lambda a, r: _map1(lambda x: math.acos(max(-1.0, min(1.0, x))), a)),
-    "atan": (1, 1, lambda a, r: _map1(math.atan, a)),
-    "atan2": (2, 2, lambda y, x, r: _map2(math.atan2, y, x)),
+    "sin": (1, 1, lambda a, r: _map1(_sin, a)),
+    "cos": (1, 1, lambda a, r: _map1(_cos, a)),
+    "tan": (1, 1, lambda a, r: _map1(_f1(math.tan, np.tan), a)),
+    "asin": (1, 1, lambda a, r: _map1(lambda x: _f1(math.asin, np.arcsin)(_max(-1.0, _min(1.0, x))), a)),
+    "acos": (1, 1, lambda a, r: _map1(lambda x: _f1(math.acos, np.arccos)(_max(-1.0, _min(1.0, x))), a)),
+    "atan": (1, 1, lambda a, r: _map1(_f1(math.atan, np.arctan), a)),
+    "atan2": (2, 2, lambda y, x, r: _map2(_atan2, y, x)),
     "frac": (1, 1, lambda a, r: _map1(_frac, a)),
-    "floor": (1, 1, lambda a, r: _map1(math.floor, a)),
+    "floor": (1, 1, lambda a, r: _map1(_f1(math.floor, np.floor), a)),
     "abs": (1, 1, lambda a, r: _map1(abs, a)),
-    "sign": (1, 1, lambda a, r: _map1(lambda x: 1.0 if x > 0 else -1.0, a)),
+    "sign": (1, 1, lambda a, r: _map1(lambda x: where(x > 0, 1.0, -1.0), a)),
     "dot": (2, 2, lambda a, b, r: sum(x * y for x, y in zip(a, b))),
     "cross": (2, 2, lambda a, b, r: _cross(a, b)),
     "len": (1, 1, lambda a, r: _len(a)),
     "normalize": (1, 1, lambda a, r: _normalize(a)),
-    "yaw": (1, 2, lambda a, *rest: math.atan2(a[0], a[2]) if _vec(a) else 0.0),
-    "comp": (2, 2, lambda a, n, r: a[int(n)] if _vec(a) and 0 <= int(n) < len(a) else 0.0),
-    "rad2deg": (1, 1, lambda a, r: _map1(math.degrees, a)),
-    "deg2rad": (1, 1, lambda a, r: _map1(math.radians, a)),
+    "yaw": (1, 2, lambda a, *rest: _atan2(a[0], a[2]) if _vec(a) else 0.0),
+    "comp": (2, 2, lambda a, n, r: _index(a, n)),
+    "rad2deg": (1, 1, lambda a, r: _map1(_f1(math.degrees, np.degrees), a)),
+    "deg2rad": (1, 1, lambda a, r: _map1(_f1(math.radians, np.radians), a)),
     "rand": (2, 2, lambda lo, hi, r: lo + (hi - lo) * r()),
     "rand01": (0, 0, lambda r: r()),
     "smoothstep": (1, 1, lambda a, r: _map1(lambda x: _sat(x) * _sat(x) * (3.0 - 2.0 * _sat(x)), a)),
-    "select": (3, 3, lambda c, a, b, r: a if _truth(c) else b),
-    "cond": (3, 3, lambda c, a, b, r: a if _truth(c) else b),
+    "select": (3, 3, lambda c, a, b, r: where(_truth(c), a, b)),
+    "cond": (3, 3, lambda c, a, b, r: where(_truth(c), a, b)),
     "mod": (2, 2, lambda a, b, r: _map2(_mod, a, b)),
     "div": (2, 2, lambda a, b, r: _map2(_div, a, b)),
-    "not": (1, 1, lambda a, r: 0.0 if _truth(a) else 1.0),
-    "and": (2, 2, lambda a, b, r: 1.0 if _truth(a) and _truth(b) else 0.0),
+    "not": (1, 1, lambda a, r: 1.0 - _flag(_truth(a))),
+    "and": (2, 2, lambda a, b, r: _flag(_truth(a) & _truth(b))),
     "float2": (1, 2, lambda *a: _float_n(2)(*a[:-1])),
     "float3": (1, 3, lambda *a: _float_n(3)(*a[:-1])),
     "float4": (1, 4, lambda *a: _float_n(4)(*a[:-1])),
-    "int3": (1, 3, lambda *a: tuple(float(int(x)) for x in _float_n(3)(*a[:-1]))),
+    "int3": (1, 3, lambda *a: tuple(_trunc(x) for x in _float_n(3)(*a[:-1]))),
     "val_follow": (2, 4, lambda cur, target, *rest: target),
     "angle_follow": (2, 4, lambda cur, target, *rest: target),
-    "normalize_angle": (1, 1, lambda a, r: math.atan2(math.sin(a), math.cos(a))),
+    "normalize_angle": (1, 1, lambda a, r: _atan2(_sin(a), _cos(a))),
     # item fx have no events: IsEvent('...') is always true in items (tested: Checkpoint, Waypoint, Trigger, Finish)
     "IsEvent": (1, 1, lambda a, r: 1.0),
 }
 _RANDOM = {"rand", "rand01"}
 _BINARY = {
-    "+": lambda a, b: _map2(lambda x, y: x + y, _num(a), _num(b)),
-    "-": lambda a, b: _map2(lambda x, y: x - y, _num(a), _num(b)),
-    "*": lambda a, b: _map2(lambda x, y: x * y, _num(a), _num(b)),
+    "+": lambda a, b: _map2(operator.add, _num(a), _num(b)),
+    "-": lambda a, b: _map2(operator.sub, _num(a), _num(b)),
+    "*": lambda a, b: _map2(operator.mul, _num(a), _num(b)),
     "/": lambda a, b: _map2(_div, _num(a), _num(b)),
     "%": lambda a, b: _map2(_mod, _num(a), _num(b)),
-    "<": lambda a, b: 1.0 if _num(a) < _num(b) else 0.0,
-    "<=": lambda a, b: 1.0 if _num(a) <= _num(b) else 0.0,
-    ">": lambda a, b: 1.0 if _num(a) > _num(b) else 0.0,
-    ">=": lambda a, b: 1.0 if _num(a) >= _num(b) else 0.0,
-    "==": lambda a, b: 1.0 if a == b else 0.0,
-    "!=": lambda a, b: 1.0 if a != b else 0.0,
+    "<": _compare(operator.lt),
+    "<=": _compare(operator.le),
+    ">": _compare(operator.gt),
+    ">=": _compare(operator.ge),
+    "==": lambda a, b: _flag(_equal(a, b)),
+    "!=": lambda a, b: 1.0 - _flag(_equal(a, b)),
+    "&&": lambda a, b: _flag(_truth(a) & _truth(b)),
+    "||": lambda a, b: _flag(_truth(a) | _truth(b)),
 }
 
 
@@ -239,6 +322,7 @@ class _Parser:
         self.i = 0
         self.names = set()        # identifiers read (inputs / variables)
         self.functions = set()    # functions called
+        self.randoms = 0          # rand calls
         self.problems = []        # syntax the game does not accept (parsed anyway for the preview)
 
     def peek(self, value=None):
@@ -276,10 +360,6 @@ class _Parser:
         return left, dyn, st
 
     def _bin(self, op, l, r):
-        if op == "&&":
-            return lambda e, rnd: 1.0 if _truth(l(e, rnd)) and _truth(r(e, rnd)) else 0.0
-        if op == "||":
-            return lambda e, rnd: 1.0 if _truth(l(e, rnd)) or _truth(r(e, rnd)) else 0.0
         f = _BINARY[op]
         return lambda e, rnd: f(l(e, rnd), r(e, rnd))
 
@@ -289,10 +369,10 @@ class _Parser:
             self.take()
             fn, dyn, st = self.unary()
             if t[1] == "-":
-                return (lambda e, rnd: _map1(lambda x: -x, _num(fn(e, rnd)))), dyn, st
+                return (lambda e, rnd: _map1(operator.neg, _num(fn(e, rnd)))), dyn, st
             if t[1] == "!":
                 self.problems.append("'!' does not work in the game (the expression is ignored): use not(a)")
-                return (lambda e, rnd: 0.0 if _truth(fn(e, rnd)) else 1.0), dyn, st
+                return (lambda e, rnd: 1.0 - _flag(_truth(fn(e, rnd)))), dyn, st
             return fn, dyn, st
         return self.postfix()
 
@@ -307,7 +387,7 @@ class _Parser:
                 self.take("[")
                 idx, d2, st2 = self.binary(0)
                 self.take("]")
-                fn = (lambda f, ix: lambda e, rnd: (lambda v, k: v[int(k)] if _vec(v) and 0 <= int(k) < len(v) else 0.0)(f(e, rnd), ix(e, rnd)))(fn, idx)
+                fn = (lambda f, ix: lambda e, rnd: _index(f(e, rnd), ix(e, rnd)))(fn, idx)
                 dyn, st = dyn or d2, max(st, 1 + st2)
             else:
                 return fn, dyn, st
@@ -356,6 +436,10 @@ class _Parser:
         lo, hi, f = spec
         if not lo <= len(args) <= hi:
             raise ExprError(f"{name}() takes {lo}..{hi} arguments, got {len(args)}")
+        if name in _RANDOM:
+            nth = self.randoms
+            self.randoms += 1
+            return (lambda e, rnd: f(*[a(e, rnd) for a in args], lambda: rnd(nth))), dyn, st
         return (lambda e, rnd: f(*[a(e, rnd) for a in args], rnd)), dyn, st
 
 
@@ -364,15 +448,15 @@ class Expr:
         self.text = text
         p = _Parser(text)
         fn, self.dynamic, self.stack = p.parse()
-        self.names, self.functions, self.problems = p.names, p.functions, p.problems
+        self.names, self.functions, self.problems, self.randoms = p.names, p.functions, p.problems, p.randoms
         self._fn = fn
         self.const = not self.dynamic
-        self._value = fn({}, lambda: 0.5) if self.const else None
+        self._value = fn({}, lambda n: 0.5) if self.const else None
 
     def eval(self, env=None, rnd=None):
         if self.const:
             return self._value
-        return self._fn(env or {}, rnd or (lambda: 0.5))
+        return self._fn(env or {}, rnd or (lambda n: 0.5))
 
 
 _cache: dict = {}
@@ -422,5 +506,15 @@ def check_expr(text, variables=(), context=False) -> tuple[list, list]:
     return errors, warnings
 
 
-def truthy(v) -> bool:
+def truthy(v):
+    """bool, or a bool array for a value per particle"""
     return _truth(v)
+
+
+def as_type(v, var_type: int):
+    """value as a variable of the type keeps it: 0 bool (6 reads back as 1, tested), 1 int"""
+    if var_type == 0:
+        return _flag(_truth(v))
+    if var_type == 1 and not isinstance(v, (tuple, str)):
+        return _trunc(v)
+    return v

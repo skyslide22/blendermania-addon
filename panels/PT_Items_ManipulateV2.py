@@ -17,6 +17,10 @@ from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..properties.Functions import ERROR_ENUM_ID
 from ..utils.FunctionsV2 import *
 from ..utils.Constants import * 
+from ..utils.InstanceSource import draw_back_button, opened as opened_instance_source
+from ..utils import UiCache
+from ..utils.MovingMeshSharing import MeshSharing, get_mesh_sharing
+from ..utils.IconBadges import CUSTOM_BADGE, clean_badge_name, get_custom_badge_problem
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp, LightProp
 from ..ui.widgets.lists import *
 from ..ui.widgets.foldouts import *
@@ -25,6 +29,7 @@ from ..ui.drawers.attachments import draw_attachments_collection, draw_attachmen
 from ..utils.Attachments import get_slot_owner
 from ..ui.drawers.collection_types import draw_collection_type_toggle, draw_collection_type_toggles
 from ..utils.CollectionTypes import get_type_def
+from ..ui.drawers.export_name import draw_export_name
 from ..ui.drawers.variants import draw_item_mode, draw_variant_collection
 from ..ui.drawers.tree_model import draw_tree_model_collection
 
@@ -518,6 +523,7 @@ class TM_PT_Items_DefaultCollectionManipulationV2(Panel):
 
 
         if is_default:
+            draw_export_name(col, current_collection)
 
             row = col.row(align=True)
 
@@ -642,6 +648,52 @@ class TM_PT_ItemCollection_LOD(Panel):
         row.label(text=f"LOD {last_index + 1}")          # clicking here selects the row
         last_distance = last_item.distance if last_item is not None else 0.0
         row.label(text=f"{last_distance:g} → ∞")     # clicking here edits the value
+
+
+class TM_PT_ItemCollection_MovingMeshes(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Share Moving Meshes"
+    bl_idname = "TM_PT_Items_CollectionManipulation_MovingMeshes"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    # endregion
+
+    _sharing = UiCache.Kept(1.0)
+
+    @classmethod
+    def get_sharing(cls, col) -> MeshSharing:
+        return cls._sharing.get(col.as_pointer(), lambda: get_mesh_sharing(col))
+
+    @classmethod
+    def poll(cls, context):
+        current_collection      = get_active_item_collection()
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
+
+    def draw_header_preset(self, context):
+        """yellow warning: moving groups store copies of the same mesh, one of the other modes would share it"""
+        current_collection = get_active_item_collection()
+        if current_collection is None or getattr(current_collection, CollectionProp.IGNORE) \
+                or getattr(current_collection, CollectionProp.MOVING_MESH_SHARING) != "Auto":
+            return
+        count = self.get_sharing(current_collection).copied_groups
+        if not count:
+            return
+        op = self.layout.operator("view3d.tm_open_messagebox", text="", icon_value=get_addon_icon("WARNING_YELLOW"), emboss=False)
+        op.link = ""
+        op.title = "Moving meshes are not shared"
+        op.infos = TM_OT_Settings_OpenMessageBox.get_text(
+            f"{count} moving groups use the same mesh as another one, but with a different anchor.",
+            "The item stores a copy of the mesh for each different anchor.",
+            "",
+            "Keep Collision or No Collision in this panel stores it once.")
+
+    def draw(self, context):
+        layout = self.layout
+        current_collection = get_active_item_collection()
+        if current_collection is None:
+            return
+        layout.enabled = not getattr(current_collection, CollectionProp.IGNORE) and self.get_sharing(current_collection).is_possible
+        layout.row(align=True).prop(current_collection, CollectionProp.MOVING_MESH_SHARING, text="")
 
 
 class TM_PT_ItemCollection_Advanced(Panel):
@@ -807,14 +859,18 @@ class TM_PT_ItemCollection_Lightmap(Panel):
 
     @classmethod
     def poll(cls, context):
+        if opened_instance_source() is not None:
+            return True     # the way back, whatever type the source collection has
         current_collection      = get_active_item_collection()
         return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
     
     def draw(self, context):
         layout = self.layout
         current_collection      = get_active_item_collection()
-        layout.enabled = current_collection is not None
-        plan = getattr(current_collection, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if current_collection else None
+        draw_back_button(layout)
+        if current_collection is None or getattr(current_collection, CollectionProp.COLLECTION_TYPE) != COLLECTION_TYPE_DEFAULT:
+            return
+        plan = getattr(current_collection, CollectionProp.ANALYZED_FBXGBX_PLAN, None)
         layout.operator("view3d.analyze_groups", text="Analyze Lightmap Groups", icon='FILE_REFRESH')
         draw_task_status(layout, "view3d.analyze_groups", show_bar=True)
 
@@ -948,8 +1004,8 @@ class TM_PT_ItemCollection_Lightmap(Panel):
                     row.alert = True
                     row.label(text=f"UV x{n.uv_shared_count}" if n.uv_shared_count > 1 else "UV", icon='ERROR')
                     sub = row.row(align=True)
-                    # uvs are edited on the object itself: only possible while it is in the view layer
-                    sub.enabled = bool(n.obj and n.obj.name in bpy.context.view_layer.objects and n.obj.visible_get())
+                    # hidden in the source collection of an instance: the operator asks to open it
+                    sub.enabled = n.obj is not None
                     op = sub.operator("tm.select_all_uvs", text="", icon=ICON_EDIT)
                     op.node_name = n.obj.name if n.obj else ""
                     op.keep_visible= ",".join([n.obj.name for n in g.nodes if n.obj])
@@ -1139,9 +1195,18 @@ class TM_PT_ItemCollection_Icon(Panel):
         col.row().prop(current_collection, CollectionProp.ICON_PHYSICS_MODE, expand=True)
         if getattr(current_collection, CollectionProp.ICON_PHYSICS_MODE) == 'FIXED':
             slots = col.column(align=True)
-            for prop in (CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_BADGE_2,
-                         CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_BADGE_4):
+            for prop, custom in ((CollectionProp.ICON_PHYSICS_BADGE_1, CollectionProp.ICON_PHYSICS_CUSTOM_1),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_2, CollectionProp.ICON_PHYSICS_CUSTOM_2),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_3, CollectionProp.ICON_PHYSICS_CUSTOM_3),
+                                 (CollectionProp.ICON_PHYSICS_BADGE_4, CollectionProp.ICON_PHYSICS_CUSTOM_4)):
                 slots.prop(current_collection, prop)
+                if getattr(current_collection, prop) != CUSTOM_BADGE:
+                    continue
+                slots.prop(current_collection, custom, text="Name")
+                if problem := get_custom_badge_problem(clean_badge_name(getattr(current_collection, custom))):
+                    row = slots.row()
+                    row.alert = True
+                    row.label(text=problem, icon="ERROR")
         elif not tm_props.CB_icon_badgePhysics:
             col.label(text="Physics badges are off in the icon settings", icon=ICON_INFO)
         else:
@@ -1221,6 +1286,9 @@ class TM_PT_Items_SpecialCollectionManipulationV2(Panel):
             return
     
         draw_collection_type_toggles(toggle_area, current_collection, enabled=col.enabled)
+
+        if is_container:
+            draw_export_name(col, current_collection)
 
         if is_variant_collection(current_collection):
             draw_variant_collection(col, current_collection)

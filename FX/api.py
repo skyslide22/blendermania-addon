@@ -10,7 +10,10 @@ variable defaults (``tm_fx.overrides``), so many items share one definition with
     fx_api.set_fx_source(item_fx, master_fx, {"Height": 120.0, "Hue": 0.3})
     fx_api.export_fx(item_fx)    # the master's document with these variable defaults
 """
+import copy
+import json
 import struct
+import time
 
 import bpy
 
@@ -113,7 +116,7 @@ _VARS = {}              # fx node pointer -> (fx_cache_key, fx_variables), the p
 def fx_variables(obj) -> list[tuple[str, int, float | None]]:
     """(name, type, default) of the variables ``obj`` exports, without the overrides of ``obj`` itself (= what the
     master gives it). Cached until the fx data changes."""
-    key = fx_cache_key(obj)
+    key = (fx_cache_key(obj), _source_state(obj)[0])
     hit = _VARS.get(obj.as_pointer())
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -125,10 +128,10 @@ def fx_variables(obj) -> list[tuple[str, int, float | None]]:
 
 
 def _fx_variables(obj) -> list:
-    try:
-        doc = bridge.export_document(_settings(fx_source(obj)))
-    except Exception:
+    info = _source_info(obj)
+    if info["error"]:
         return []
+    doc = {"vfx": {"props": {"Variables": copy.deepcopy(info["variables"])}}}
     chain = fx_chain(obj)
     inherited = {}
     for ob in reversed(chain[1:-1]):
@@ -253,23 +256,29 @@ def get_fx_issues(obj) -> list:
     s = _settings(fx_source(obj))
     try:
         doc = export_fx(obj)
+        assets = bridge.used_document_assets(s)
     except Exception as e:   # never let validation break the export dialog
         return [f"<{obj.name}>: fx data can not be read ({e})"]
-    root = doc["vfx"]["props"].get("Root") or {}
+    issues += _document_issues(obj, doc["vfx"], assets, expression_problems(doc["vfx"])[0])
+    return list(dict.fromkeys(issues))
+
+
+def _document_issues(obj, vfx, assets, expression_errors) -> list:
+    issues = []
+    root = vfx["props"].get("Root") or {}
     if root.get("props", {}).get("Type", -1) < 0:
         issues.append(f"<{obj.name}>: root effect node has no type")
     from .schema import ASSET_REFS
-    for mat in bridge.used_document_assets(s):
-        props = mat.tm_asset_properties
-        if props.asset_type not in ASSET_REFS.values():
+    for mat in assets:
+        if mat.tm_asset_properties.asset_type not in ASSET_REFS.values():
             issues.append(f"<{obj.name}>: asset <{mat.name}> is no bitmap or sound asset")
-    issues += [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[0]]
-    return list(dict.fromkeys(issues))
+    return issues + [f"<{obj.name}>: {m}" for m in expression_errors]
 
 
 # ---- change tracking: the panel and the preview cache per fx node until its data changes
 _EPOCH = [0]            # bumped on file load / undo / redo: every cache is stale
 _GEN = {}               # fx node pointer -> edit generation (depsgraph updates that are not transform only)
+_TOUCHED = {}           # fx node pointer -> time of its last edit
 _REPORTS = {}           # fx node pointer -> (key, (issues, warnings))
 
 
@@ -285,6 +294,7 @@ def touch(obj=None) -> None:
     else:
         key = obj.as_pointer()
         _GEN[key] = _GEN.get(key, 0) + 1
+        _TOUCHED[key] = time.monotonic()
 
 
 def on_depsgraph_update(scene, depsgraph) -> None:
@@ -301,20 +311,119 @@ def on_reload(*_args) -> None:
     touch()
     _REPORTS.clear()
     _VARS.clear()
+    _EMITTERS.clear()
+    _SOURCES.clear()
+    _TOUCHED.clear()
+
+
+# ---- what the panel shows of an fx system: read once per change of the system, shared by all nodes using it
+_SOURCES = {}           # fx node pointer (master resolved) -> (key, info)
+_SETTLE_S = 0.4         # an edit going on (slider drag) keeps the last info, read again when it stops
+_REFRESH = [False]
+
+
+def _read_source(src) -> dict:
+    mats = []
+    try:
+        doc = bridge.export_document(_settings(src), lambda mat: mats.append(mat) or mat.name)
+    except Exception as e:
+        return {"error": str(e) or type(e).__name__}
+    vfx = doc["vfx"]
+    props = vfx.get("props") or {}
+    info = {"error": "", "assets": mats, "emitters": count_emitters(vfx), "variables": props.get("Variables") or []}
+    info["empty_sounds"] = _drop_empty_sounds(props.get("Root"))
+    info["problems"] = expression_problems(vfx)
+    info["vfx"] = {"props": {"Root": {"props": {"Type": ((props.get("Root") or {}).get("props") or {}).get("Type", -1)}}}}
+    return info
+
+
+def _source_state(obj) -> tuple:
+    """(key, info) of the system ``obj`` uses. Reading takes ~0.1 s for a big one: while it is being edited the info
+    of the last read stays, a timer redraws the panel after the last edit"""
+    src = fx_source(obj)
+    ptr, key = src.as_pointer(), fx_cache_key(src)
+    hit = _SOURCES.get(ptr)
+    if hit is not None and hit[0] != key and time.monotonic() - _TOUCHED.get(ptr, 0.0) < _SETTLE_S:
+        if not _REFRESH[0]:
+            _REFRESH[0] = True
+            bpy.app.timers.register(_refresh_panels, first_interval=_SETTLE_S)
+        return hit
+    if hit is None or hit[0] != key:
+        if len(_SOURCES) > 64:
+            _SOURCES.clear()
+        hit = _SOURCES[ptr] = (key, _read_source(src))
+    return hit
+
+
+def _source_info(obj) -> dict:
+    return _source_state(obj)[1]
+
+
+def _refresh_panels():
+    _REFRESH[0] = False
+    wm = bpy.context.window_manager
+    for win in wm.windows if wm else ():
+        for area in win.screen.areas:
+            if area.type == "VIEW_3D":
+                for region in area.regions:
+                    if region.type == "UI":
+                        region.tag_redraw()
+    return None
+
+
+# ---- emitter limits of the game (tested in the map editor 2026-12-21/22, FxResearch/findings.md round 39 + FxLimit2)
+MAP_EMITTER_BUDGET = 990    # emitters of all different items of a map: with more (about 1024) some effects keep glowing
+MAP_EMITTER_LIMIT = 2048    # the game logs an overrun above it (its own effects included, 29 on the test maps)
+ITEM_EMITTER_LIMIT = 1000   # emitters of one item: 1000 load, 1024 crash the game on map load
+_EMITTERS = {}              # fx node pointer (master resolved) -> (key, emitter keys)
+
+
+def count_emitters(vfx: dict) -> int:
+    """particle emitter nodes of an fx system wire tree"""
+    return sum(1 for p in _effect_nodes((vfx.get("props") or {}).get("Root")) if p.get("Type") == 4)
+
+
+def fx_emitters(obj) -> tuple:
+    """key of every particle emitter of the system ``obj`` uses (its master's), cached until the fx data changes.
+    Equal keys = equal emitter settings = one file when the export shares emitters"""
+    src = fx_source(obj)
+    key = fx_cache_key(src)
+    hit = _EMITTERS.get(src.as_pointer())
+    if hit is None or hit[0] != key:
+        try:
+            vfx = bridge.export_document(_settings(src))["vfx"]
+            emitters = tuple(hash(json.dumps(p.get("Emitter"), sort_keys=True))
+                             for p in _effect_nodes((vfx.get("props") or {}).get("Root")) if p.get("Type") == 4)
+        except Exception:       # unreadable fx data is reported by get_fx_issues
+            return ()
+        hit = _EMITTERS[src.as_pointer()] = (key, emitters)
+    return hit[1]
 
 
 def fx_report(obj) -> tuple[list, list]:
     """(get_fx_issues, get_fx_warnings) of ``obj``, cached until its fx data changes (the panel draws every frame
     while the preview plays: a full export per redraw made selected fx nodes unusable)"""
-    key = fx_cache_key(obj)
+    key = (fx_cache_key(obj), _source_state(obj)[0])
     hit = _REPORTS.get(obj.as_pointer())
     if hit is not None and hit[0] == key:
         return hit[1]
     if len(_REPORTS) > 256:
         _REPORTS.clear()
-    rep = (get_fx_issues(obj), get_fx_warnings(obj))
+    rep = _report(obj, _source_info(obj))
     _REPORTS[obj.as_pointer()] = (key, rep)
     return rep
+
+
+def _report(obj, info) -> tuple[list, list]:
+    """(issues, warnings) from the info of the system (get_fx_issues / get_fx_warnings read it from Blender)"""
+    problem = fx_source_problem(obj)
+    issues = [f"<{obj.name}>: {problem}"] if problem else []
+    if info["error"]:
+        return issues + [f"<{obj.name}>: fx data can not be read ({info['error']})"], []
+    issues += _document_issues(obj, info["vfx"], info["assets"], info["problems"][0])
+    unknown = apply_overrides({"props": {"Variables": copy.deepcopy(info["variables"])}}, fx_overrides(obj))
+    return (list(dict.fromkeys(issues)),
+            _document_warnings(obj, info["problems"][1], unknown, info["emitters"], info["empty_sounds"]))
 
 
 def get_fx_warnings(obj) -> list:
@@ -323,13 +432,20 @@ def get_fx_warnings(obj) -> list:
         doc = bridge.export_document(_settings(fx_source(obj)))
         unknown = apply_overrides(doc["vfx"], fx_overrides(obj))
         empty = _drop_empty_sounds(doc["vfx"].get("props", {}).get("Root"))
-        out = [f"<{obj.name}>: {m}" for m in expression_problems(doc["vfx"])[1]]
-        out += [f"<{obj.name}>: override '{n}' is no number variable of the master: ignored" for n in unknown]
-        if empty:
-            out.append(f"<{obj.name}>: {empty} sound node(s) without a sound: left out on export (pick a Sound asset)")
-        return out
+        return _document_warnings(obj, expression_problems(doc["vfx"])[1], unknown, count_emitters(doc["vfx"]), empty)
     except Exception:
         return []
+
+
+def _document_warnings(obj, expression_warnings, unknown, emitters, empty) -> list:
+    out = [f"<{obj.name}>: {m}" for m in expression_warnings]
+    out += [f"<{obj.name}>: override '{n}' is no number variable of the master: ignored" for n in unknown]
+    if emitters > ITEM_EMITTER_LIMIT:
+        out.append(f"<{obj.name}>: {emitters} particle emitters, more than about {ITEM_EMITTER_LIMIT} in one item "
+                   "crash the game when the map loads")
+    if empty:
+        out.append(f"<{obj.name}>: {empty} sound node(s) without a sound: left out on export (pick a Sound asset)")
+    return out
 
 
 # effect node fields holding expressions, by node type (names from the game)

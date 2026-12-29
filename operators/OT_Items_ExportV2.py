@@ -4,6 +4,7 @@ from bpy.types import (Operator)
 from ..utils.FunctionsV2 import *
 from ..utils.ItemsExportV2 import *
 from ..utils.Animations import disable_animation_preview
+from ..utils.CustomImporter import cancel_batch, get_convert_batch, is_batch_running, show_export_messages
 
 class TM_OT_Items_ExportV2(Operator):
     """export and or convert an item"""
@@ -38,6 +39,9 @@ class TM_OT_Items_ExportV2(Operator):
         if not is_editor_object_mode():
             cls.poll_message_set("Only available in Object Mode")  # Blender 3.0+
             return False
+        if is_batch_running():
+            cls.poll_message_set("An export is running")
+            return False
         return True
     
     def execute(self, context):
@@ -58,6 +62,7 @@ class TM_OT_Items_ExportV2(Operator):
         export_and_convert(
             which=None if self.scope in ("PANEL", "COLLECTIONS") else self.scope,
             collections=collections,
+            file_saved=True,
         )
         return {"FINISHED"}
 
@@ -70,6 +75,10 @@ class TM_OT_Items_Export_ExportAndOrConverFailedOnesV2(Operator):
     bl_label = "Export or/and Convert the collection which failed in the last approach"
     bl_options = {"REGISTER", "UNDO"} #without, ctrl+Z == crash
 
+    @classmethod
+    def poll(cls, context):
+        return is_editor_object_mode() and not is_batch_running()
+
     def execute(self, context):
         tm_props = get_global_props()
         disable_animation_preview()
@@ -78,21 +87,33 @@ class TM_OT_Items_Export_ExportAndOrConverFailedOnesV2(Operator):
             show_report_popup("FILE NOT SAVED!", ["Save your blend file!"], "ERROR")
             return {"CANCELLED"}
         
-        export_and_convert(only_failed_ones=True)
+        export_and_convert(only_failed_ones=True, file_saved=True)
 
         return {"FINISHED"}
 
 
+class TM_OT_Items_CancelExport(Operator):
+    """Stop the running export. Items that are not finished yet count as failed and can be exported again"""
+    bl_idname = "view3d.tm_cancel_export"
+    bl_label = "Cancel Export"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return is_batch_running()
+
+    def execute(self, context):
+        cancel_batch()
+        return {"FINISHED"}
 
 
-# def close_convert_panel():
-#     tm_props                              = get_global_props()
-#     tm_props.CB_converting                = False
-#     tm_props.CB_showConvertPanel          = False
-#     tm_props.CB_stopAllNextConverts       = False
-#     tm_props.CB_uv_genBaseMaterialCubeMap = False # for stupid mistakes ... :)
-#     debug("CB_showConvertPanel = " + str(tm_props.CB_showConvertPanel))
+class TM_OT_Items_ShowExportMessages(Operator):
+    """Show the warnings and skipped items of the last export"""
+    bl_idname = "view3d.tm_show_export_messages"
+    bl_label = "Show Export Messages"
+    bl_options = {"INTERNAL"}
 
-
-
-
+    def execute(self, context):
+        if (batch := get_convert_batch()) is not None and batch.messages:
+            show_export_messages(batch)
+        return {"FINISHED"}

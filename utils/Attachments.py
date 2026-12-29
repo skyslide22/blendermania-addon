@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..properties.AttachmentProperties import (
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED,
     ORIENT_PATCH, ORIENT_ALWAYS_UP, ORIENT_TOWARD_REFERENCE, ORIENT_WORLD_DIR, ORIENT_OWN,
     ATTACHMENT_KEY_TYPE,
     ATTACHMENT_KEY_SLOT,
@@ -28,6 +28,7 @@ from .FunctionsV2 import (
     is_particle_fx_node,
     is_variant_collection,
 )
+from . import Evaluated
 from .ItemsExportV2Models import VariantAttachmentConfig, PatchAttachmentConfig, Vec3
 from .Variants import VariantResolver
 from .PatchFill import OWN_TOLERANCE, Polyline, curve_polylines, fill_axis_lengths, fill_spacing, sample_patch_fill
@@ -80,13 +81,16 @@ def _particle_points(source, depsgraph) -> list[Matrix]:
     obj = source.object
     if obj is None or not obj.particle_systems:
         return []
-    obj_eval = obj.evaluated_get(depsgraph)
     wanted = source.particle_system.strip()
-    matrices: list[Matrix] = []
-    for psys in obj_eval.particle_systems:
-        if wanted and psys.name != wanted:
-            continue
-        matrices += _particle_matrices(obj_eval, psys, depsgraph)
+
+    def read(obj_eval, graph) -> list[Matrix]:
+        return [m for psys in obj_eval.particle_systems if not wanted or psys.name == wanted
+                for m in _particle_matrices(obj_eval, psys, graph)]
+
+    obj_eval = obj.evaluated_get(depsgraph)
+    matrices = read(obj_eval, depsgraph) if obj_eval.is_evaluated else []
+    if not matrices and not obj.visible_get():      # particles of a helper that is not in the view layer
+        matrices = Evaluated.read_evaluated(obj, read, geometry=True) or []
     if source.ignore_rotation:
         rot = fresh_world_matrix(obj).to_quaternion().to_matrix().to_4x4()
         matrices = [Matrix.Translation(m.to_translation()) @ rot for m in matrices]
@@ -147,7 +151,7 @@ def _orient(m: Matrix, source, refs: list | None = None) -> Matrix:
     return Matrix.Translation(m.to_translation()) @ rot
 
 def _orient_points(matrices: list[Matrix], source) -> list[Matrix]:
-    """orientation of point sources (collection / empty / particles): own rotation, levelled, toward the nearest point
+    """orientation of point sources (collection / empty / particles / generated): own rotation, levelled, toward the nearest point
     of the reference curve or a world direction; then the yaw offset"""
     mode = source.point_orientation
     if mode == ORIENT_OWN and not source.yaw_offset:
@@ -216,13 +220,14 @@ def get_source_matrices(source, depsgraph=None) -> list[Matrix]:
         points = [fresh_world_matrix(e)] if e is not None and not getattr(e, ObjectProp.IGNORE, False) else []
     elif kind == SOURCE_PARTICLES:
         points = _particle_points(source, depsgraph or bpy.context.evaluated_depsgraph_get())
+    elif kind == SOURCE_GENERATED:
+        points = Evaluated.generated_points(source.generator) if source.generator is not None else []
     else:
         return []
     return _orient_points(points, source)
 
 def get_slot_matrices(slot, depsgraph=None) -> list[Matrix]:
-    """world matrices of all points of a slot, in source order"""
-    depsgraph = depsgraph or bpy.context.evaluated_depsgraph_get()
+    """world matrices of all points of a slot, in source order (only particles need the depsgraph: it evaluates the scene)"""
     matrices: list[Matrix] = []
     for source in slot.sources:
         matrices += get_source_matrices(source, depsgraph)
@@ -254,13 +259,15 @@ def get_slot_matrices_cached(slot) -> list[Matrix]:
         matrices = _matrix_cache[key] = get_slot_matrices(slot)
     return matrices
 
-def clear_matrix_cache(*_args) -> None:
+def clear_matrix_cache(depsgraph=None) -> None:
     _matrix_cache.clear()
+    Evaluated.clear_cache(depsgraph)
 
 def source_target(source):
     """the referenced object / collection of a source (None: not set)"""
     return {SOURCE_COLLECTION: source.collection, SOURCE_EMPTY: source.empty,
-            SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve}.get(source.kind)
+            SOURCE_PARTICLES: source.object, SOURCE_CURVE: source.curve,
+            SOURCE_GENERATED: source.generator}.get(source.kind)
 
 def is_slot_particle_source(obj: bpy.types.Object) -> bool:
     """the object is the emitter of a Particles source of any slot: a helper, never exported"""
@@ -293,6 +300,26 @@ def get_slot_warnings(slot) -> list[str]:
               and source.reference is None):
             warnings.append(f"Source {i + 1}: Toward Reference needs a reference curve")
     return warnings
+
+def get_evaluation_hints(objs, generators=()) -> list[str]:
+    """ui: helpers whose modifiers / constraints are not (all) used"""
+    hints = []
+    for obj in dict.fromkeys(objs):
+        if hint := Evaluated.evaluation_hint(obj, points=obj in generators):
+            hints.append(f"{obj.name}: {hint}")
+    return hints
+
+def _particle_hint(source) -> str | None:
+    """ui: the emitter has particles, but Blender makes none for the preview"""
+    obj = source.object if source.kind == SOURCE_PARTICLES else None
+    if obj is None or not obj.particle_systems or obj.visible_get() or get_source_matrices(source):
+        return None
+    return f"{obj.name}: {Evaluated.PARTICLES_DISABLED if obj.hide_viewport else Evaluated.NO_PARTICLES}"
+
+def get_slot_hints(slot) -> list[str]:
+    hints = get_evaluation_hints([o for s in slot.sources for o in source_objects(s)],
+                                 [s.generator for s in slot.sources if s.kind == SOURCE_GENERATED])
+    return hints + [h for s in slot.sources if (h := _particle_hint(s))]
 
 def get_item_attachment_warnings(item_collection: bpy.types.Collection) -> list[str]:
     """a podium consists of separate slots (Type=Podium + PilotSlot/Slot); the item needs at least PilotSlot and Slot 01, 02, 03"""
@@ -337,6 +364,20 @@ def _walk_instance(inst: bpy.types.Object, inst_world: Matrix, stack: tuple):
         if is_collection_instance(o):
             yield from _walk_instance(o, to_world @ fresh_world_matrix(o), stack + (col.name,))
 
+def get_attachment_helpers(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    """every object the slots and patches of the item (its variants and the collections it instances) are made from"""
+    cols, pending = [item_collection], list(item_objects)
+    while pending:
+        obj = pending.pop()
+        if is_collection_instance(obj) and obj.instance_collection not in cols:
+            cols.append(obj.instance_collection)
+            pending += obj.instance_collection.all_objects
+    helpers = []
+    for owner in (o for col in cols for o in get_slot_owners(col)):
+        helpers += [o for slot in get_slots(owner) or () for s in slot.sources for o in source_objects(s)]
+        helpers += [o for patch in get_patches(owner) or () for o in patch_objects(patch)]
+    return list(dict.fromkeys(helpers))
+
 def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: list[bpy.types.Object], variants: VariantResolver | None = None) -> list[VariantAttachmentConfig]:
     """
     one VariantAttachmentConfig per attachment slot (of the item, its variants and the collections it instances), holding all
@@ -346,13 +387,12 @@ def get_attachment_configs(item_collection: bpy.types.Collection, item_objects: 
     """
     offset = get_offset_from_item_origin(item_objects) or [0.0, 0.0, 0.0]
     variants = variants or VariantResolver(item_collection)
-    depsgraph = bpy.context.evaluated_depsgraph_get()
 
     configs: dict[tuple[str, int, str | None], VariantAttachmentConfig] = {}
 
     def add(owner: bpy.types.Collection, to_world: Matrix, variant: str | None) -> None:
         for index, slot in enumerate(get_slots(owner) or ()):
-            matrices = get_slot_matrices(slot, depsgraph)
+            matrices = get_slot_matrices(slot)
             if not matrices:
                 continue
             key = (owner.name, index, variant)
@@ -399,11 +439,14 @@ def patch_frame(patch, edges=None):
     if edges is None:
         return None
     a, b = edges
-    i = len(a) // 2
-    j = min(i + 1, len(a) - 1)
-    k = max(j - 1, 0)
-    v = a[j] - a[k]
-    across = b[i] - a[i]
+    # everything from both edges and around the middle, so running the other way gives the same place
+    lo, hi = (len(a) - 1) // 2, len(a) // 2
+    profiles = get_patch_profiles(patch, edges)
+    mid = sum((surface_point([a[i], *(p[i] for p in profiles), b[i]], 0.5) for i in (lo, hi)), Vector()) / 2
+    across = b[lo] + b[hi] - a[lo] - a[hi]
+    if lo == hi:
+        lo, hi = lo - 1, hi + 1
+    v = a[hi] + b[hi] - a[lo] - b[lo]
     if v.length < 1e-6 or across.length < 1e-6:
         return None
     v.normalize()
@@ -412,33 +455,145 @@ def patch_frame(patch, edges=None):
     if up.length < 1e-6:
         return None
     up.normalize()
-    mid = (a[i] + b[i]) / 2
-    front = Matrix.Rotation(math.radians(patch.frame_yaw), 3, up) @ v
+    front = Matrix.Rotation(math.radians(patch_yaw(patch)), 3, up) @ v
     return mid, v, across, up, front
+
+def patch_yaw(patch) -> float:
+    """frame yaw as exported: Reverse Direction and Flip Up turn it along, so the items keep their front; Swap Edges
+    turns only the front (at 90 it points from the inner to the outer edge)"""
+    yaw = patch.frame_yaw
+    if patch.turn_around != patch.edges_swapped:
+        yaw += 180.0
+    if patch.flip_up:
+        yaw = -yaw
+    return yaw if yaw == patch.frame_yaw else wrap_degrees(yaw)
+
+def is_outer_first(patch) -> bool:
+    """get_patch_edges gives the outer edge first (the side positions across the patch are measured from)"""
+    return (patch.turn_around != patch.flip_up) != patch.edges_swapped
+
+def wrap_degrees(angle: float) -> float:
+    """-180 (excluded) to 180"""
+    return 180.0 - (180.0 - angle) % 360.0
+
+# an edge or profile curve comes from a curve object or from a vertex group of a mesh: (object, group, "" for a curve)
+LineSource = tuple[bpy.types.Object, str]
+
+def _line_source(obj: bpy.types.Object | None, vertex_group: str) -> LineSource | None:
+    return (obj, vertex_group if obj.type == 'MESH' else "") if obj is not None else None
+
+def _edge_sources(patch) -> tuple[LineSource | None, LineSource | None]:
+    return _line_source(patch.edge_a, patch.edge_a_vertex_group), _line_source(patch.edge_b, patch.edge_b_vertex_group)
+
+def _profile_sources(patch) -> list[LineSource]:
+    return [s for p in patch.profile_curves if (s := _line_source(p.curve, p.vertex_group)) is not None]
+
+def _source_lines(source: LineSource) -> list[Evaluated.GroupLine]:
+    """world space lines of a curve object (normals zero) or a vertex group"""
+    obj, group = source
+    if obj.type != 'MESH':
+        return [Evaluated.GroupLine(points, [Vector()] * len(points)) for points in curve_polylines(obj)]
+    if not group:
+        return []
+    world = fresh_world_matrix(obj)
+    turn = world.to_3x3().inverted_safe().transposed()
+    return [Evaluated.GroupLine([world @ p for p in line.points], [(turn @ n).normalized() for n in line.normals])
+            for line in Evaluated.vertex_group_lines(obj, group).lines]
+
+def _line_warnings(label: str, source: LineSource) -> list[str]:
+    """what is wrong with a vertex group as a line"""
+    obj, group = source
+    if obj.type != 'MESH':
+        return []
+    if not group:
+        return [f"{label}: choose a vertex group of {obj.name}"]
+    lines, branched = Evaluated.vertex_group_lines(obj, group)
+    if not lines:
+        if obj.vertex_groups.get(group) is None:
+            return [f"{label}: {obj.name} has no vertex group '{group}'"]
+        return [f"{label}: no vertices joined by an edge in vertex group '{group}'"]
+    if branched:
+        return [f"{label}: vertex group '{group}' branches, it must be a single line of vertices"]
+    if any(len(line.points) > 2 and line.points[0] == line.points[-1] for line in lines):
+        return [f"{label}: vertex group '{group}' is a closed loop without a start, leave out a vertex"]
+    return []
 
 def get_patch_warnings(patch) -> list[str]:
     warnings = []
-    if patch.edge_a is None or patch.edge_b is None:
-        warnings.append("Needs a curve for edge A and edge B")
-    elif patch.edge_a == patch.edge_b:
-        warnings.append("Edge A and edge B are the same curve")
+    edges, profiles = _edge_sources(patch), _profile_sources(patch)
+    if None in edges:
+        warnings.append("Needs a curve or vertex group for the inner and the outer edge")
+    elif edges[0] == edges[1] and (edges[0][0].type != 'MESH' or edges[0][1]):
+        warnings.append("The inner and the outer edge are the same " + ("vertex group" if edges[0][1] else "curve"))
     else:
-        for label, obj in (("A", patch.edge_a), ("B", patch.edge_b)):
-            if len(curve_polylines(obj)) > 1:
-                warnings.append(f"Edge {label} has several splines, only the first is used")
+        for label, source in zip(("Inner", "Outer"), edges):
+            if found := _line_warnings(f"Edge {label}", source):
+                warnings += found
+            elif len(_source_lines(source)) > 1:
+                warnings.append(f"Edge {label} has several lines, only the longest is used" if source[0].type == 'MESH'
+                                else f"Edge {label} has several splines, only the first is used")
+    if len(profiles) < len(patch.profile_curves):
+        warnings.append("Profile curve without a curve selected")
+    if any(s in edges for s in profiles if s[0].type != 'MESH' or s[1]):
+        warnings.append("An edge is also used as profile curve")
+    for i, entry in enumerate(patch.profile_curves):
+        if (source := _line_source(entry.curve, entry.vertex_group)) is not None and source not in edges:
+            warnings += _line_warnings(f"Profile {i + 1}", source)
     if not patch.group.strip():
         warnings.append("No group: nothing can snap onto this patch attachment")
     return warnings
 
+def get_patch_hints(patch) -> list[str]:
+    objs = patch_objects(patch)
+    return get_evaluation_hints(objs) + [f"{o.name}: {hint}" for o in dict.fromkeys(objs)
+                                         if o.type == 'MESH' and (hint := Evaluated.group_lines_hint(o))]
+
+def _turned(line: Evaluated.GroupLine) -> Evaluated.GroupLine:
+    return Evaluated.GroupLine(line.points[::-1], line.normals[::-1])
+
+def _is_up(line_a: Evaluated.GroupLine, line_b: Evaluated.GroupLine) -> bool:
+    """item up (run direction x across, see patch_frame) points out of the faces along the edges; world up decides
+    without faces. Summed along the patch, a loop has no single up"""
+    faces = world = 0.0
+    for line, other, sign in ((line_a, line_b, 1.0), (line_b, line_a, -1.0)):
+        opposite = Polyline(other.points)
+        cumulative = [0.0]
+        for p, q in zip(line.points, line.points[1:]):
+            cumulative.append(cumulative[-1] + (q - p).length)
+        scale = opposite.length / max(cumulative[-1], 1e-9)
+        for i, (p, q) in enumerate(zip(line.points, line.points[1:])):
+            across = opposite.point_at((cumulative[i] + cumulative[i + 1]) / 2 * scale) - (p + q) / 2
+            up = (q - p).cross(across) * sign
+            faces += up.dot(line.normals[i] + line.normals[i + 1])
+            world += up.z
+    return (faces if abs(faces) > 1e-6 else world) >= 0.0
+
+def _direct_edges(line_a, line_b, a_is_free: bool, b_is_free: bool):
+    """gives edges from vertex groups (free: no direction of their own) one: side by side with the other edge, two of
+    them so that items stand on the faces"""
+    a, b = line_a.points, line_b.points
+    opposed = ((a[0] - b[0]).length + (a[-1] - b[-1]).length > (a[0] - b[-1]).length + (a[-1] - b[0]).length)
+    if opposed and b_is_free:
+        line_b = _turned(line_b)
+    elif opposed and a_is_free:
+        line_a = _turned(line_a)
+    if a_is_free and b_is_free and not _is_up(line_a, line_b):
+        line_a, line_b = _turned(line_a), _turned(line_b)
+    return line_a, line_b
+
 def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
-    """world space points of edge A and edge B (first spline of each), resampled to the same count by arc length
-    fraction, about point_spacing apart; None if an edge is missing or empty"""
-    if patch.edge_a is None or patch.edge_b is None:
+    """world space points of edge A and edge B (first spline / longest line of each), resampled to the same count by arc
+    length fraction, about point_spacing apart; None if an edge is missing or empty"""
+    source_a, source_b = _edge_sources(patch)
+    if patch.edges_swapped:
+        source_a, source_b = source_b, source_a
+    if source_a is None or source_b is None:
         return None
-    lines_a, lines_b = curve_polylines(patch.edge_a), curve_polylines(patch.edge_b)
+    lines_a, lines_b = _source_lines(source_a), _source_lines(source_b)
     if not lines_a or not lines_b:
         return None
-    a, b = Polyline(lines_a[0]), Polyline(lines_b[0])
+    line_a, line_b = _direct_edges(lines_a[0], lines_b[0], source_a[0].type == 'MESH', source_b[0].type == 'MESH')
+    a, b = Polyline(line_a.points), Polyline(line_b.points)
     if len(a.points) < 2 or len(b.points) < 2:
         return None
     spacing = max(patch.point_spacing, 0.05)
@@ -448,10 +603,49 @@ def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
     if patch.reverse:
         edge_a.reverse()
         edge_b.reverse()
+    # item up is run x across (A -> B): to change the run or up alone the sides change too
+    if patch.turn_around:
+        edge_a, edge_b = edge_b[::-1], edge_a[::-1]
+    if patch.flip_up:
+        edge_a, edge_b = edge_b, edge_a
     return edge_a, edge_b
 
+def get_patch_profiles(patch, edges=None) -> list[list[Vector]]:
+    """world space points of the profile curves (every spline of a curve, every line of a vertex group): on the surface between the edges, with
+    the point count and run direction of the edges, sorted from edge A to edge B"""
+    sources = [s for s in _profile_sources(patch) if s not in _edge_sources(patch)]
+    edges = (edges or get_patch_edges(patch)) if sources else None
+    if edges is None:
+        return []
+    a, b = edges
+    n = len(a)
+
+    def fraction(p: Vector, i: int) -> float:
+        across = b[i] - a[i]
+        return (p - a[i]).dot(across) / max(across.length_squared, 1e-9)
+
+    def distance(p: Vector, i: int) -> float:
+        return (p - a[i].lerp(b[i], min(max(fraction(p, i), 0.0), 1.0))).length
+
+    found = []
+    for source in dict.fromkeys(sources):
+        for line in (Polyline(l.points) for l in _source_lines(source)):
+            if len(line.points) < 2:
+                continue
+            points = [line.point_at(line.length * i / (n - 1)) for i in range(n)]
+            if distance(points[-1], 0) + distance(points[0], n - 1) < distance(points[0], 0) + distance(points[-1], n - 1):
+                points.reverse()
+            found.append((sum(fraction(p, i) for i, p in enumerate(points)) / n, points))
+    return [points for _f, points in sorted(found, key=lambda e: e[0])]
+
+def surface_point(section: list[Vector], fraction: float) -> Vector:
+    """point of a cross section (edge A, profile curves, edge B) at a fraction of its length along the surface, as the
+    game measures it (Items/Claude/PatchCurves1)"""
+    line = Polyline(section)
+    return line.point_at(line.length * fraction)
+
 def patch_objects(patch) -> list[bpy.types.Object]:
-    return [o for o in (patch.edge_a, patch.edge_b) if o is not None]
+    return [o for o in (patch.edge_a, patch.edge_b, *(p.curve for p in patch.profile_curves)) if o is not None]
 
 def source_objects(source) -> list[bpy.types.Object]:
     """the objects a slot source uses (points, emitter, curve, reference)"""
@@ -464,6 +658,8 @@ def source_objects(source) -> list[bpy.types.Object]:
         objs = [source.object]
     elif source.kind == SOURCE_CURVE and source.curve is not None:
         objs = [source.curve]
+    elif source.kind == SOURCE_GENERATED and source.generator is not None:
+        objs = [source.generator]
     uses_reference = source.kind == SOURCE_CURVE or source.point_orientation == ORIENT_TOWARD_REFERENCE
     if uses_reference and source.reference is not None:
         objs.append(source.reference)
@@ -485,7 +681,8 @@ def get_patch_configs(item_collection: bpy.types.Collection, item_objects: list[
                 return [Vec3.from_seq(to_world @ p - offset) for p in points]
             configs.append(PatchAttachmentConfig(
                 Name=patch.name or None, Variant=variant, Group=patch.group.strip() or "Border",
-                EdgeA=local(edges[0]), EdgeB=local(edges[1]), Yaw=round(patch.frame_yaw, 4)))
+                EdgeA=local(edges[0]), EdgeB=local(edges[1]),
+                ProfileCurves=[local(p) for p in get_patch_profiles(patch, edges)], Yaw=round(patch_yaw(patch), 4)))
 
     identity = Matrix.Identity(4)
     for owner in get_slot_owners(item_collection):

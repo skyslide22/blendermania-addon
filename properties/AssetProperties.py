@@ -322,6 +322,12 @@ class AssetSoundProperties(PropertyGroup):
                                    description="Silent beyond a distance (off = no limit, game default)")
     max_distance: FloatProperty(name="Max Distance", default=200.0, min=0.0, unit="LENGTH",
                                 description="Distance where the sound is silent")
+    rolloff: FloatProperty(name="Distance Fade", default=1.0, min=0.0, soft_max=4.0,
+                           description="How fast the sound gets quieter beyond the full volume distance (1 = game "
+                                       "default, higher = faster, 0 = same volume at any distance)")
+    doppler: BoolProperty(name="Doppler", default=False,
+                          description="Shift the pitch while the listener moves relative to the sound, like a passing "
+                                      "car. Sounds distorted on sounds that stay in place (tested in game)")
     fade_in: FloatProperty(name="Fade In", default=0.0, min=0.0, soft_max=5.0, unit="TIME_ABSOLUTE",
                            description="Seconds the sound fades in when it starts (tested in game; the game uses it on "
                                        "loops only)")

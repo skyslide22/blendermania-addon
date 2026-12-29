@@ -13,6 +13,7 @@ import zlib
 import bpy
 
 from ..properties.PropertyIdentifiers import LightProp
+from . import UiCache
 
 REST = "_tm_light_anim_rest"        # [base power, base r, g, b, written power, written r, g, b]
 
@@ -28,6 +29,9 @@ def _restore(light) -> None:
     light.energy = rest[0]
     light.color = rest[1:4]
     del light[REST]
+
+
+_lights = UiCache.Kept(0.25)     # light objects of the preview scope
 
 
 def restore_all() -> None:
@@ -70,15 +74,17 @@ def apply(scene) -> None:
     if not _enabled(scene):
         restore_all()
         return
-    from .Animations import current_time_ms, object_in_scope, scope_collection
+    from .Animations import current_time_ms, scope_collection, scope_objects
     from .LightAnimations import get_ramp
 
     t_s = current_time_ms(scene) / 1000.0
     scope = scope_collection(scene)
     done = set()
-    for obj in scene.objects:
-        if obj.type != "LIGHT":
-            continue
+
+    def lights():
+        objs = scene.objects if scope is None else scope_objects(scope).values()
+        return [o for o in objs if o.type == "LIGHT" and (scope is None or scene in o.users_scene)]
+    for obj in _lights.get((scene.as_pointer(), scope.as_pointer() if scope is not None else 0), lights):
         light = obj.data
         if light.as_pointer() in done or light.library is not None:
             continue
@@ -86,7 +92,7 @@ def apply(scene) -> None:
         if getattr(light, LightProp.LIGHT_CONFIG_TYPE, "") != "ADVANCED":
             anim = None                     # exported only in Advanced: the preview shows what the game gets
         ramp = get_ramp(anim) if anim is not None else None
-        if ramp is None or (scope is not None and not object_in_scope(obj, scope)):
+        if ramp is None:
             continue
         done.add(light.as_pointer())
 

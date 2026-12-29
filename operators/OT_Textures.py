@@ -27,6 +27,20 @@ class TM_OT_Textures_UpdateTextureSource(Operator):
 def get_raw_filename(path: str) -> str:
     return path.replace("/", "\\").split("\\")[-1].split(".")[0]
 
+def _show_textures_of(path: str) -> None:
+    """Custom, ModWork and Mod: the textures of a folder or zip on the matching images, result as popup"""
+    from ..utils.TextureMods import update_textures_from_mod
+    try:
+        found, swapped, linked = update_textures_from_mod(path, get_global_props().LI_TextureSourcePreferKind)
+    except (OSError, RuntimeError, zipfile.BadZipFile) as e:
+        show_report_popup("Update textures failed", [str(e)], "ERROR")
+        return
+    lines = [f"{found} textures in {os.path.basename(fix_slash(path).rstrip('/'))}", f"{swapped} images now use them"]
+    if linked:
+        lines.append(f"{linked} of them belong to linked library materials: shown until the file is reopened")
+    show_report_popup("Update textures", lines, "INFO" if found else "ERROR")
+
+
 def update_texture_folder(tex_src:str = ""):
     tm_props = get_global_props()
     
@@ -42,6 +56,11 @@ def update_texture_folder(tex_src:str = ""):
         if tex_src_new == "": 
             show_report_popup("No path specified", ["Custom path is empty, select a folder with dds files!"])
             return
+        if not os.path.isdir(bpy.path.abspath(tex_src_new)):
+            show_report_popup("Folder not found", [tex_src_new], "ERROR")
+            return
+        _show_textures_of(tex_src_new)
+        return
 
     elif tex_src_type == "MODWORK":
         tex_src_new, _ = get_modwork_paths()
@@ -49,22 +68,15 @@ def update_texture_folder(tex_src:str = ""):
         if not is_folder_existing(tex_src_new):
             show_report_popup("ModWork diabled", ["ModWork folder is disabled, please enable it before you update the texture sources"])
             return
+        _show_textures_of(tex_src_new)
+        return
 
     elif tex_src_type == "MOD":
-        from ..utils.TextureMods import update_textures_from_mod
         mod = tm_props.ST_TextureMod
         if not mod or not os.path.exists(bpy.path.abspath(mod)):
             show_report_popup("No mod selected", ["Select or download a texture mod first"])
             return
-        try:
-            found, swapped, linked = update_textures_from_mod(mod, tm_props.LI_TextureSourcePreferKind)
-        except (OSError, RuntimeError, zipfile.BadZipFile) as e:
-            show_report_popup("Mod textures failed", [str(e)], "ERROR")
-            return
-        lines = [f"{found} textures in {os.path.basename(mod.rstrip('/'))}", f"{swapped} images now use the mod"]
-        if linked:
-            lines.append(f"{linked} of them belong to linked library materials: shown until the file is reopened")
-        show_report_popup("Mod textures", lines, "INFO" if found else "ERROR")
+        _show_textures_of(mod)
         return
 
     elif tex_src_type == "DEFAULT":

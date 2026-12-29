@@ -21,6 +21,8 @@ from typing import Any, Iterable, Sequence
 import bpy
 from mathutils import Matrix, Vector
 
+from .Evaluated import modified_curve_lines, world_matrix
+
 
 # -----------------------------
 # config mapping
@@ -140,20 +142,16 @@ class Polyline:
         return self.point_at(s), self.tangent_at(s)
 
 
-def _world_matrix(obj: bpy.types.Object) -> Matrix:
-    """world matrix from location/rotation/scale + parents (matrix_world can be stale)"""
-    m = obj.matrix_basis.copy()
-    if obj.parent is not None:
-        m = _world_matrix(obj.parent) @ obj.matrix_parent_inverse @ m
-    return m
-
-
-def curve_polylines(obj: bpy.types.Object, depsgraph=None) -> list[list[Vector]]:
+def curve_polylines(obj: bpy.types.Object) -> list[list[Vector]]:
     """world space centre lines of a curve object, one polyline per spline (Bezier splines sampled with the
-    curve's resolution). Read from the splines, so bevel/extrude don't matter; modifiers are not applied."""
+    curve's resolution), after its modifiers and constraints (Evaluated.py). Without modifiers read from the splines, so
+    bevel/extrude don't matter."""
     from mathutils.geometry import interpolate_bezier
 
-    mw = _world_matrix(obj)
+    mw = world_matrix(obj)
+    modified = modified_curve_lines(obj)
+    if modified is not None:
+        return [[mw @ p for p in line] for line in modified]
     lines: list[list[Vector]] = []
     for spline in obj.data.splines:
         pts: list[Vector] = []

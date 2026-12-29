@@ -143,7 +143,8 @@ def collect_referenced_files(roots: list[str]) -> list[str]:
                 continue  # game pack file or missing -> not embedded
             result.append(ref)
             stack.append(ref)
-    return result
+    # one file may be reached through several folder links
+    return list({os.path.normcase(os.path.realpath(p)): p for p in result}.values())
 
 
 def referenced_files_sizes(roots: list[str]) -> dict[str, float]:

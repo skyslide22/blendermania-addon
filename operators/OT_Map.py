@@ -7,6 +7,7 @@ from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..utils.Constants import COLLECTION_GROUP_MAP
+from ..utils.CustomImporter import is_batch_running
 from ..utils.Functions import save_blend_file, show_report_popup
 from ..utils.FunctionsV2 import is_map_collection
 from ..ui.widgets.progress import ProgressTaskMixin
@@ -33,6 +34,13 @@ def _map_collection(name: str = "") -> bpy.types.Collection | None:
 
 def _has_map(context) -> bool:
     return is_map_collection(context.scene.tm_map_collection)
+
+
+def _no_item_export_running(cls) -> bool:
+    if is_batch_running():
+        cls.poll_message_set("Items are being exported, wait until they are done")
+        return False
+    return True
 
 
 def _start_grab(context) -> None:
@@ -544,7 +552,7 @@ class TM_OT_MapExportMissing(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _has_map(context)
+        return _has_map(context) and _no_item_export_running(cls)
 
     def execute(self, context):
         from ..utils.ItemsExportV2 import export_and_convert
@@ -558,7 +566,7 @@ class TM_OT_MapExportMissing(bpy.types.Operator):
         if not save_blend_file():
             show_report_popup("FILE NOT SAVED!", ("Save your blend file first",), "ERROR")
             return {"CANCELLED"}
-        export_and_convert(collections=check.export_here)
+        export_and_convert(collections=check.export_here, file_saved=True)
         return {"FINISHED"}
 
 
@@ -821,7 +829,7 @@ class TM_OT_MapExport(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _has_map(context)
+        return _has_map(context) and _no_item_export_running(cls)
 
     def execute(self, context):
         from ..utils.maps.export import export_map

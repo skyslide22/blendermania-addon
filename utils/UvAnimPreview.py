@@ -20,6 +20,8 @@ import math
 
 import bpy
 
+from . import UiCache
+
 TIME_PROP = "_tm_uv_anim_time"      # "_": hidden in the Custom Properties panel
 OFF_PROP = "_tm_uv_anim_off"        # object prop, 1 = outside the preview scope (time multiplied by 1 - off)
 NODE_PREFIX = "GBX_CM_UVAnim"
@@ -163,13 +165,16 @@ def preview_time_s(scene) -> float:
     return current_time_ms(scene) / 1000.0
 
 
-def _rebuild_changed() -> None:
+_animated = UiCache.Kept(0.5)     # materials with uv animation nodes
+
+
+def _rebuild_changed(materials) -> None:
     """animations added/removed (no update callback for collection changes): rebuild those previews"""
     from ..properties.AssetProperties import UV_ANIM_MODELS
     from .AssetLibraryFunctions import sync_preview
-    for mat in bpy.data.materials:
+    for mat in list(materials):
         nt = mat.node_tree
-        if nt is None or mat.library is not None or MAPPING_NODE not in nt.nodes:
+        if nt is None or mat.library is not None:
             continue
         cm = mat.tm_asset_properties.custom_material
         if cm.model in UV_ANIM_MODELS and (_signatures.get(mat.name) != signature(cm) or OFF_NODE not in nt.nodes):
@@ -200,15 +205,20 @@ def apply_scope(scene, force=False) -> None:
 
 
 def set_time(scene) -> None:
-    """the only per-tick write: the time the Attribute nodes read"""
+    """the only per-tick write: the time the Attribute nodes read. Any write to the scene makes Blender evaluate the
+    whole scene again, so it is left out while no material of the file reads it"""
     if scene is None:
+        return
+    animated = _animated.get(len(bpy.data.materials), lambda: [m for m in bpy.data.materials
+                                            if m.node_tree is not None and MAPPING_NODE in m.node_tree.nodes])
+    if not animated:
         return
     apply_scope(scene)
     t_s = preview_time_s(scene)
     if abs(scene.get(TIME_PROP, -1.0) - t_s) > 1e-7:
         scene[TIME_PROP] = t_s
         scene.update_tag()
-    _rebuild_changed()
+    _rebuild_changed(animated)
 
 
 def on_anim_prop_changed(self, context):

@@ -65,7 +65,7 @@ from .properties.LinkedMaterialsProperties  import *
 from .properties.MapObjectProperties        import *
 from .properties.PannelsPropertyGroup       import *
 from .properties.PlacementProperties        import *
-from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, ItemPatchProperties, AttachmentSlotsProperties
+from .properties.AttachmentProperties       import AttachmentOptionEntryProperties, AttachmentOptionProperties, AttachmentProperties, AttachmentSlotSourceProperties, AttachmentSlotProperties, PatchProfileCurveProperties, ItemPatchProperties, AttachmentSlotsProperties
 from .properties.VariantProperties          import VariantProperties
 from .properties.VegetTreeProperties        import PositionProperties, VegetTreeProperties
 from .properties.CollectionProperties       import *
@@ -101,6 +101,7 @@ from .operators.OT_Items_Placement          import *
 from .operators.OT_Items_ExportV2           import *
 from .operators.OT_Items_IconV2             import *
 from .operators.OT_Items_AnalyzeGroups import *
+from .utils.InstanceSource import TM_OT_CloseInstanceSource
 from .operators.OT_AssetLibrary         import register as register_asset_library_operators, unregister as unregister_asset_library_operators
 from .operators.OT_LightAnimations      import register as register_light_animation_operators, unregister as unregister_light_animation_operators
 
@@ -164,6 +165,7 @@ classes = (
     AttachmentProperties,
     AttachmentSlotSourceProperties,
     AttachmentSlotProperties,
+    PatchProfileCurveProperties,
     ItemPatchProperties,
     AttachmentSlotsProperties,
     VariantProperties,
@@ -238,6 +240,7 @@ classes = (
     TM_PT_ItemCollection_Placement,
     TM_PT_ItemCollection_AttachmentSlots,
     TM_PT_ItemCollection_LOD,
+    TM_PT_ItemCollection_MovingMeshes,
     TM_PT_ItemCollection_Icon,
     TM_PT_ItemCollection_Advanced,
 
@@ -295,6 +298,8 @@ classes = (
     TM_PT_ExportV2_Placement,
     TM_OT_Items_ExportV2,
     TM_OT_Items_Export_ExportAndOrConverFailedOnesV2,
+    TM_OT_Items_CancelExport,
+    TM_OT_Items_ShowExportMessages,
 
 
     # xml,
@@ -324,7 +329,6 @@ classes = (
     TM_OT_Items_Attachment_HidePlaceholder,
     TM_OT_Items_Attachment_SelectSources,
     TM_OT_Items_Patch_SwapEdges,
-    TM_OT_Items_Patch_FlipUp,
     TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2
@@ -366,6 +370,7 @@ classes = (
     OT_ITEMS_info_tip,
     OT_ITEMS_analyze_uv_overlaps,
     TM_OT_select_all_uvs,
+    TM_OT_CloseInstanceSource,
     #anim
     MY_OT_reset_value,
     #TM_PT_Animation_Preview,
@@ -468,6 +473,13 @@ def _add_nice_view_polls():
 def register():
     from .utils import Log
     Log.install(f"Blendermania {AddonUpdate.addon_version_label} | Blender {bpy.app.version_string}")
+
+    from .utils import UiCache
+    from .FX import preview, ui     # noqa: F401  panels not imported yet
+    from .panels import PT_Map      # noqa: F401
+    UiCache.register(__package__)   # before any panel is registered
+    from .utils import InstanceSource
+    InstanceSource.register()
 
     register_panel_widgets()
 
@@ -594,6 +606,8 @@ def register():
     register_keymaps()
     register_outliner_menus()
     register_header_menus()
+    from .utils.CustomImporter import register_convert_batch
+    register_convert_batch()
     from .panels.PT_Animation import register_preview_header
     register_preview_header()
 
@@ -610,6 +624,12 @@ def register():
 
 # delete classes
 def unregister():
+    from .utils import UiCache
+    UiCache.unregister()
+    from .utils import InstanceSource
+    InstanceSource.unregister()
+    from .utils.CustomImporter import unregister_convert_batch
+    unregister_convert_batch()
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.Scene.tm_props
@@ -746,6 +766,10 @@ def on_startup(dummy) -> None:
             debug(f"placement templates: {n} assignment(s) converted to template names")
     except Exception as e:
         debug(f"converting placement template assignments failed: {e}")
+
+    from .utils.BackgroundExport import is_worker
+    if is_worker():     # short-lived export process: no downloads or installs
+        return
 
     @in_new_thread
     def checkUpdate():

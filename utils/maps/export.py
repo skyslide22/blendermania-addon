@@ -19,10 +19,10 @@ from dataclasses import dataclass, field
 import bpy
 
 from ...properties.MapProperties import MAP_ITEMS_REMOVE_ALL, MAP_WRITE_NEW_FILE
-from ...properties.PropertyIdentifiers import CollectionProp
+from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ..Dotnet import run_sync_map
 from ..Functions import (
-    debug, fix_slash, get_abs_path, get_game_doc_path, get_game_doc_path_items, is_game_trackmania2020,
+    debug, fix_slash, get_abs_path, get_game_doc_path, get_game_doc_path_items, get_global_props, is_game_trackmania2020,
 )
 from ..FunctionsV2 import MAP_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, item_gbx_relative_path, store_exported_item_info
 from .params import params_to_payload, skin_outside_game_folder, waypoint_tag
@@ -102,6 +102,8 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     if result.errors:
         return result
 
+    _warn_emitters(content, result.warnings)
+
     # one-time items first: their Item.Gbx path and origin come from this export
     one_time = _export_one_time_items(map_col, content, result)
     if result.errors:
@@ -160,6 +162,35 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     return result
 
 
+def _warn_emitters(content: MapContent, warnings: list[str]) -> None:
+    """too many particle emitters in one item / in all different items of the map (first in the list: they crash the
+    game). Counted from the collections: item files without a model in Blender can't be counted."""
+    from ..Functions import get_coll_relative_path
+    from ..FunctionsV2 import get_item_collection_objects
+    from ..AssetFolderLinks import shared_emitter_folder
+    from ..Folders import items_dir
+    from ..ParticleFx import get_item_emitter_warning, get_item_emitters, get_map_emitter_warning
+    found, emitters, items = [], {}, items_dir()
+    for col in dict.fromkeys(p.collection for p in content.placements):
+        objs = [o for o in get_item_collection_objects(col) if not getattr(o, ObjectProp.IGNORE, False)]
+        keys = get_item_emitters(objs)
+        gbx = getattr(col, CollectionProp.ITEM_GBX_PATH, "")
+        exported = items / gbx if items is not None and gbx else None
+        if not keys:
+            continue
+        if exported is not None and exported.is_file():
+            folder = shared_emitter_folder(str(exported))
+        else:       # not exported yet: as the export would write it
+            shares = get_global_props().CB_shareFxEmitters
+            folder = f"to export: {os.path.dirname(get_coll_relative_path(col))}" if shares else ""
+        emitters[col.name_full] = (keys, folder)
+        if message := get_item_emitter_warning(objs):
+            found.append(f"<{col.name}>: {message}")
+    if message := get_map_emitter_warning(emitters):
+        found.insert(0, message)
+    warnings[:0] = found
+
+
 @dataclass
 class MapCheck:
     """dry run of the map export: what would be placed, what has to be exported first"""
@@ -198,6 +229,7 @@ def check_map(map_col: bpy.types.Collection) -> MapCheck:
     content = collect_map(map_col)
     check.errors += content.errors
     check.warnings += content.warnings
+    _warn_emitters(content, check.warnings)
     check.one_time_items = len(content.one_time_items)
     check.placements = len(content.placements)
     seen = set()

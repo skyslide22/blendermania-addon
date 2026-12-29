@@ -1,15 +1,21 @@
 """Far asset references of exported items, and folder links (junctions) that bring them close.
 
-The game only loads an item whose external references (Texture.Gbx, Sound.Gbx, ... in an asset library) climb at
-most MAX_CLIMB folders ("..\\" x4). With one more the item can't be placed in the editor (no crash, no log; in-game
-tests FwPlaceTest1-3). Other ways to write the reference don't help: an AncestorLevel or Items-relative path doesn't
-place, useFile 1 CRASHES the game. What works: a folder link (junction) to the library at most 4 folders above the
-item, the reference goes through it (no copies, FwPlaceTest3 J06 + FwPlaceTest8 SJ06, sprite and sound load).
+The game only loads the external references (Texture.Gbx, Sound.Gbx, ... in an asset library) of an item when
+(in-game tests FwPlaceTest1-3, 9-12, rounds 28-37):
+- the reference climbs at most MAX_CLIMB folders ("..\\" x4); with more the item can't be placed in the editor,
+- item depth below Items + climb <= MAX_DEPTH_SUM (10); with more the item places but loads nothing (no particles,
+  no sound): 7 deep works with "..\\" x3, not x4; 8 deep with x2, 9 with x1, 10 only with none,
+- an item with shared emitter files (.ParticleModel.Gbx) climbs at most EMITTER_MAX_CLIMB folders: with x4 the game reports
+  the items of a second folder using the same files as missing (FxShare6-8; textures and sounds are fine with x4),
+- the item is at most 10 folders deep (11 deep, link in its own folder: the sprite came out wrong).
+No crash, no log. Other ways to write the reference don't help: an AncestorLevel or Items-relative path doesn't
+place, useFile 1 CRASHES the game. What works: a folder link (junction) to the library close enough above the item,
+the reference goes through it (no copies, sprite and sound load). Embedded maps work at any depth.
 
 The converter resolves links to real paths, so it always writes the far form. After a convert, fix_far_refs()
-reads the item's reference table and rewrites far references through a link: an existing one (any folder 1-4 levels
-above the item holding a link to the library) or a new one `_Assets_<library>` in the folder 4 levels up (so items
-of one project share it). Embedded maps don't need it (EmbedItems moves items to the map root), EmbedItems 3.2+
+reads the item's reference table and rewrites far references through a link: an existing one (any folder up to
+allowed_climb() levels above the item holding a link to the library) or a new one `_Assets_<library>` in the
+highest allowed folder (4 up for items up to 6 deep, so items of one project share it). Embedded maps don't need it (EmbedItems moves items to the map root), EmbedItems 3.2+
 stores the files once and makes the link again when extracting.
 
 Reference table (uncompressed, after the header user data): num_nodes u32, num_external u32, [ancestor_level u32,
@@ -25,8 +31,13 @@ import subprocess
 import threading
 
 MAX_CLIMB = 4
+EMITTER_MAX_CLIMB = 3   # for items that reference shared emitter files
+MAX_DEPTH_SUM = 10      # item depth below Items + climb of a reference
+MAX_DEPTH = 10          # deepest item whose references load (through a link in its own folder)
 LIB_MARKER = "blendermania_asset_library.json"
 LINK_PREFIX = "_Assets_"
+
+FX_EMITTER_EXT = ".particlemodel.gbx"   # emitters shared by exported items (Folders.FX_EMITTERS, converter FxEmitterSharing)
 
 _LINK_LOCK = threading.Lock()   # converts run in parallel threads and may want the same link
 
@@ -156,6 +167,21 @@ def library_root(target: str, items: str) -> str:
     return os.path.dirname(target)
 
 
+def shared_emitter_folder(item_path: str) -> str:
+    """folder an exported item references its emitter files in, as the game sees it: the item's folder + the reference with
+    its '..', neither shortened nor resolved. It counts a file once per such path, so once per item folder, also
+    through the same folder link (FxShare8). '' if the emitters are embedded"""
+    try:
+        with open(item_path, "rb") as f:
+            table = read_ref_table(f.read())
+    except (OSError, ValueError, struct.error, IndexError, UnicodeDecodeError):
+        return ""
+    for _flags, name, _node, _uf, folders in table[3] if table is not None else ():
+        if folders is not None and name.lower().endswith(FX_EMITTER_EXT):
+            return os.path.normcase(os.path.join(os.path.normpath(os.path.dirname(item_path)), *folders))
+    return ""
+
+
 def _same(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
@@ -177,6 +203,7 @@ def make_junction(link: str, target: str) -> str | None:
     try:
         if os.name == "nt":
             r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True,
+                               encoding="oem", errors="replace",   # cmd prints in the console code page
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0 or not os.path.isdir(link):
                 return (r.stdout + r.stderr).strip() or f"mklink failed ({r.returncode})"
@@ -187,13 +214,42 @@ def make_junction(link: str, target: str) -> str | None:
     return None
 
 
-def _find_or_make_link(item_dir: str, items: str, lib: str, depth: int) -> tuple[str | None, str, bool]:
-    """(link path, problem, created): an existing link to lib 1-4 folders above the item, else a new one 4 up"""
+def link_texture_folder(emitters: str, textures: str) -> str | None:
+    """folder link to a texture folder inside the folder of the shared emitter files (real paths); problem or None.
+
+    The game follows the emitter's texture reference from the unresolved path of the emitter file, item\\..\\..\\_Assets_x\\..,
+    and loads nothing when that has more than 13 folders ('..' counted, FxShare4). A link straight to the textures keeps
+    it as short as an item's own texture reference, "..\\..\\Assets\\library\\Texture" would be too long."""
+    name = "_".join(os.path.normpath(textures).split(os.sep)[-2:])
+    with _LINK_LOCK:
+        i = 1
+        while True:
+            link = os.path.join(emitters, name if i == 1 else f"{name}_{i}")
+            if not os.path.lexists(link):
+                problem = make_junction(link, textures)
+                if problem and not os.path.lexists(link):
+                    return f"can't create the folder link {link}: {problem}"
+            target = _link_target(link)     # may be made by another export process meanwhile
+            if target and _same(target, textures):
+                return None
+            i += 1
+
+
+def allowed_climb(depth: int) -> int:
+    """most folders a reference of an item `depth` folders below Items may climb (-1: none loads)"""
+    if depth > MAX_DEPTH:
+        return -1
+    return max(-1, min(MAX_CLIMB, MAX_DEPTH_SUM - depth, depth))
+
+
+def _find_or_make_link(item_dir: str, lib: str, max_up: int) -> tuple[str | None, str, bool]:
+    """(link path, problem, created): an existing link to lib at most max_up folders above the item (its own folder
+    included), else a new one in the folder max_up levels up"""
     ups = [item_dir]
-    for _ in range(min(MAX_CLIMB, depth)):
+    for _ in range(max_up):
         ups.append(os.path.dirname(ups[-1]))
     with _LINK_LOCK:
-        for folder in ups[1:]:
+        for folder in reversed(ups):
             try:
                 names = os.listdir(folder)
             except OSError:
@@ -234,6 +290,13 @@ def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], li
     start, end, anc, refs = table
     item_dir = os.path.dirname(real)
     items = _items_root(real)
+    depth = 0 if items is None or _same(item_dir, items) else len(os.path.relpath(item_dir, items).split(os.sep))
+    max_up = allowed_climb(depth) if items is not None else MAX_CLIMB
+    if any(r[4] is not None and r[1].lower().endswith(FX_EMITTER_EXT) for r in refs):
+        max_up = min(max_up, EMITTER_MAX_CLIMB)
+    if max_up < 0:
+        too_deep = (f"the item is {depth} folders below Items: the game loads its textures and sounds only up to "
+                    f"{MAX_DEPTH} folders deep (it places, but shows nothing). Move it to a shallower collection")
     base = item_dir
     for _ in range(anc):
         base = os.path.dirname(base)
@@ -250,7 +313,7 @@ def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], li
         target = os.path.normpath(os.path.join(base, *folders, name))
         rel = os.path.relpath(target, item_dir)
         climb = _climb(rel)
-        if climb <= MAX_CLIMB:
+        if 0 <= climb <= max_up:
             if anc == 0:
                 new_refs.append(ref)
             else:                       # the game doesn't place AncestorLevel refs: plain relative form
@@ -259,31 +322,34 @@ def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], li
                 changed = True
             continue
         short = os.path.basename(target)
-        if not make_links or items is None:
-            if short in warned:
-                new_refs.append(ref)
-                continue
-            warned.add(short)
-            warnings.append(f"{short} is {climb} folders up (the game loads at most {MAX_CLIMB}): the item can't be "
-                            "placed in the editor. Turn on 'Folder links for far assets' or move the item closer")
+        if max_up < 0:
             new_refs.append(ref)
+            if too_deep not in warnings:
+                warnings.append(too_deep)
             continue
-        depth = len(os.path.relpath(item_dir, items).split(os.sep)) if not _same(item_dir, items) else 0
-        lib = library_root(target, items)
+        limit = (f"{short} is {climb} folders up; at {depth} folders deep the game loads files at most "
+                 f"{max_up} folders up")
+        if not make_links or items is None:
+            new_refs.append(ref)
+            if short not in warned:
+                warned.add(short)
+                warnings.append(f"{limit}: the item won't work in the editor. Turn on 'Folder links for far assets' "
+                                "or move the item closer")
+            continue
+        target_real = os.path.realpath(target)             # a ref through an older link: use the library itself
+        lib = os.path.realpath(library_root(target_real, os.path.realpath(items)))
         if lib in libs:
             (link, _), problem = libs[lib], ""
         else:
-            link, problem, created = _find_or_make_link(item_dir, items, lib, depth)
+            link, problem, created = _find_or_make_link(item_dir, lib, max_up)
             if link:
                 libs[lib] = (link, created)
-        via = os.path.relpath(os.path.join(link, os.path.relpath(target, lib)), item_dir) if link else ""
-        if not link or _climb(via) > MAX_CLIMB:
+        via = os.path.relpath(os.path.join(link, os.path.relpath(target_real, lib)), item_dir) if link else ""
+        if not link or via.startswith("..") and _climb(via) > max_up:
             new_refs.append(ref)
-            if short in warned:
-                continue
-            warned.add(short)
-            warnings.append(f"{short} is {climb} folders up (the game loads at most {MAX_CLIMB}) and no folder link "
-                            f"fits: {problem or 'library too far'}")
+            if short not in warned:
+                warned.add(short)
+                warnings.append(f"{limit} and no folder link fits: {problem or 'library too far'}")
             continue
         parts = via.split(os.sep)
         new_refs.append((flags, parts[-1], node, uf, parts[:-1]))
@@ -291,7 +357,7 @@ def fix_far_refs(item_path: str, make_links: bool = True) -> tuple[list[str], li
 
     for lib, (link, created) in libs.items():
         notes.append(f"{'created' if created else 'uses'} folder link {os.path.relpath(link, items)} -> "
-                     f"{os.path.relpath(lib, items)}")
+                     f"{os.path.relpath(lib, os.path.realpath(items))}")
 
     if changed:
         try:

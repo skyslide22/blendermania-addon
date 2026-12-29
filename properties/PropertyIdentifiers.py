@@ -48,6 +48,7 @@ class CollectionProp(StrEnum):
     TREE_MODEL_GROUP = "tm_tree_model_group"      # read-only bool derived from COLLECTION_TYPE
     VEGET_TREE = "tm_veget_tree"    # veget tree settings of a collection of type TreeModel
     ITEM_MODE = "tm_item_mode"      # SINGLE or VARIANTS, how an item collection is split into variants
+    EXPORT_NAME = "tm_export_name"      # folder / file name in Items instead of the collection name (utils/ExportNames.py)
     ITEM_GBX_PATH = "tm_item_gbx_path"  # written by item export: Item.Gbx of the last successful export, relative to Items
     ITEM_ORIGIN = "tm_item_origin"      # written by item export: world position used as the item origin by that export
     MAP_SETTINGS = "tm_map"             # map settings of a map collection
@@ -106,6 +107,10 @@ class CollectionProp(StrEnum):
     ICON_PHYSICS_BADGE_2 = "tm_icon_physics_badge_2"
     ICON_PHYSICS_BADGE_3 = "tm_icon_physics_badge_3"
     ICON_PHYSICS_BADGE_4 = "tm_icon_physics_badge_4"
+    ICON_PHYSICS_CUSTOM_1 = "tm_icon_physics_custom_1"   # own badge name, used when the badge slot is CUSTOM
+    ICON_PHYSICS_CUSTOM_2 = "tm_icon_physics_custom_2"
+    ICON_PHYSICS_CUSTOM_3 = "tm_icon_physics_custom_3"
+    ICON_PHYSICS_CUSTOM_4 = "tm_icon_physics_custom_4"
 
     SCALE_ITEM = "tm_scale_item"
     SCALE_MODE = "tm_scale_mode"
@@ -123,6 +128,8 @@ class CollectionProp(StrEnum):
     SCALE_LIGHTMAP_SIZE = "tm_scale_lightmap_size"
 
     DISABLE_AUTO_CREATE_SOUND = "tm_disable_auto_create_sound"
+
+    MOVING_MESH_SHARING = "tm_moving_mesh_sharing"   # MovingMeshSharingMode of the converter
 
     SHARED_PARTS = "tm_shared_parts"              # instance collections -> own part files under Items/_Blendermania/GbxAssets/ItemParts
     SHARED_PART_FILES = "tm_shared_part_files"    # part files of the last export, rel. to Items, one per line

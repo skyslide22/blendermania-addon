@@ -237,6 +237,13 @@ class ItemConversionOptions(IntFlag):
     SkipStaticItemGrouping = 1 << 2, # todo later
 
 
+class MovingMeshSharingMode(str, Enum):
+    """how moving groups with the same mesh but different anchors share it (C# MovingMeshSharing)"""
+    Auto = "Auto"                    # only what needs no additional moving object
+    KeepCollision = "KeepCollision"  # mesh attached to a carrier that keeps the collision
+    NoCollision = "NoCollision"      # mesh + collision attached: not hittable
+
+
 
 class MeshFlags(IntFlag):
     None_ = 0
@@ -616,6 +623,7 @@ class PatchAttachmentConfig:
     Group: str = "Border"
     EdgeA: list[Vec3] = field(default_factory=list)
     EdgeB: list[Vec3] = field(default_factory=list)
+    ProfileCurves: list[list[Vec3]] = field(default_factory=list)   # on the surface between the edges, A -> B
     Yaw: float = 90.0                # chunk 09128000 U19, rotation around up in degrees
 
 
@@ -640,6 +648,7 @@ class ParticleFxConfig:
 class IconBadgeConfig:
     Enabled: bool = True
     Directory: str | None = None   # folder with replacement badge PNGs, None = the converter's built-in ones
+    BadgeSize: int = 12            # px on the 64 px icon, 8-24
     Waypoint: bool = True
     Variant: bool = True
     Moving: bool = True
@@ -675,6 +684,8 @@ class ItemConfig:
     Scale: float = 1.0
     ScaleOptions: ScaleConfig | None = None
     DisableAutoCreateSound: bool | None = False
+    MovingMeshSharing: MovingMeshSharingMode = MovingMeshSharingMode.Auto
+    DiscardAttachedCollision: bool = False   # moving groups with a parent group: placeholder instead of their shape
     Materials: list[MaterialConfig] = field(default_factory=list)
     Meshes: list[MeshConfig] = field(default_factory=list)
     Lights: list[LightConfig] = field(default_factory=list)
@@ -684,6 +695,7 @@ class ItemConfig:
     Assets: list[AssetConfig] = field(default_factory=list)
     VegetTrees: list[VegetTreeConfig] = field(default_factory=list)
     ParticleFx: list[ParticleFxConfig] = field(default_factory=list)
+    FxEmitterFolder: str | None = None   # equal emitters are saved once there (None: embedded)
     LodParameters: LodParameters | None = None
     IconBadges: IconBadgeConfig | None = None
     ConversionOptions: ItemConversionOptions = ItemConversionOptions.None_

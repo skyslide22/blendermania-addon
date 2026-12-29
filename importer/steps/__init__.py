@@ -29,7 +29,7 @@ STEPS = (
 )
 
 # metadata that needs no step (or is only meaningful to the converter)
-IGNORED_SECTIONS = {"Version", "Type", "Collection", "AuthorName", "ConversionOptions"}
+IGNORED_SECTIONS = {"Version", "Type", "Collection", "AuthorName", "ConversionOptions", "MovingMeshSharing", "DiscardAttachedCollision"}
 
 
 def handled_sections() -> set[str]:

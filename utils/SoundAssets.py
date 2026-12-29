@@ -319,6 +319,8 @@ def sound_to_config(mat, audio_file: str) -> dict:
         "IsLooping": s.looping,
         "RefDistance": s.ref_distance,
         "MaxDistance": s.max_distance if s.use_max_distance else -1.0,
+        "RolloffFactor": s.rolloff,
+        "EnableDoppler": s.doppler,
         "FadePlayDuration": s.fade_in,
         "FadeStopDuration": s.fade_out,
     }

@@ -7,6 +7,7 @@ from ..properties.PropertyIdentifiers import CollectionProp
 from ..utils.FunctionsV2 import is_editor_object_mode, get_item_collections_from_selected, get_active_item_collection, save_blend_file, show_report_popup
 from ..utils.ItemsExportV2 import export_and_convert
 from ..utils.CustomImporter import plan_item
+from ..utils.InstanceSource import SourceDialogMixin
 from ..ui.widgets.progress import ProgressTaskMixin, draw_task_status, sub_progress
 
 
@@ -378,26 +379,30 @@ class OT_ITEMS_analyze_uv_overlaps(ProgressTaskMixin, bpy.types.Operator):
         bpy.ops.mesh.select_mode(type='FACE')
 
 
-class TM_OT_select_all_uvs(bpy.types.Operator):
+class TM_OT_select_all_uvs(SourceDialogMixin, bpy.types.Operator):
     bl_idname = "tm.select_all_uvs"
     bl_label = "Select All UVs"
     bl_description = ("Select all faces/UVs of the node on the chosen UV layer. "
-                      "Other nodes of the group stay visible in the UV editor but unselected")
+                      "Other nodes of the group stay visible in the UV editor but unselected. "
+                      "Meshes of collection instances: opens their source collection")
     bl_options = {'REGISTER', 'UNDO'}
 
     node_name: StringProperty(name="Node", default="")
     layer_name: StringProperty(name="UV Layer", default="")
     keep_visible: StringProperty(name="Keep Visible", default="")
 
-    def execute(self, context):
+    def source_meshes(self, context):
+        names = [self.node_name] + [n.strip() for n in self.keep_visible.split(",")]
+        return [o for o in map(bpy.data.objects.get, dict.fromkeys(n for n in names if n)) if o is not None]
+
+    def run(self, context):
         target = bpy.data.objects.get(self.node_name) if self.node_name else context.active_object
         if target is None or target.type != 'MESH':
             self.report({'ERROR'}, "Node is not a mesh")
             return {'CANCELLED'}
         if target.name not in context.view_layer.objects or not target.visible_get():
-            # e.g. the object of a collection instance, its collection excluded from the view layer
             self.report({'WARNING'}, f"<{target.name}> is hidden or not in the view layer: "
-                                     "enable its collection to edit its lightmap uvs")
+                                     "show it to edit its lightmap uvs")
             return {'CANCELLED'}
 
         # objects in the edit session: target + the ones that should stay visible

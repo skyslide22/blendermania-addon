@@ -28,6 +28,7 @@ import os
 
 
 from .Constants import *
+from .ObjectLookups import collections_of, object_lookups, parent_names
 from .. import ADDON_ROOT_PATH
 
 
@@ -1335,8 +1336,14 @@ def get_collection_hierachy(colname: str="", hierachystart: list=[]) -> list:
     """returns list of parent collection names from given collection name,"""
     hierachy = hierachystart
     sceneCols = bpy.data.collections
+    parents   = parent_names()     # only inside object_lookups(), else every level scans all collections
     
     def scan_hierachy(colname):
+        if parents is not None:
+            for name in parents.get(colname, ()):
+                hierachy.append(name)
+                scan_hierachy(colname=name)
+            return
         for currentCol in sceneCols:
             for childCol in currentCol.children:
                 if childCol.name == colname:
@@ -1355,7 +1362,11 @@ def strip_ignore_prefix(name: str) -> str:
     return name
 
 def get_coll_relative_path(coll: bpy.types.Collection) -> str:
-    return '/'.join(safe_name(strip_ignore_prefix(n)) for n in get_collection_hierachy(coll.name, [coll.name]))
+    """path below Items (no extension), every collection with its export name if it has one"""
+    from .ExportNames import export_name_of
+    names = get_collection_hierachy(coll.name, [coll.name])
+    cols  = [bpy.data.collections.get(n) for n in names[:-1]] + [coll]
+    return '/'.join(export_name_of(c) if c is not None else safe_name(strip_ignore_prefix(n)) for n, c in zip(names, cols))
 
 def get_object_relative_path(obj: bpy.types.Object) -> str:
     return '/'.join(map(safe_name, get_collection_hierachy(obj.users_collection[0].name, [obj.name, obj.users_collection[0].name])))
@@ -1391,6 +1402,7 @@ def get_exportable_collection_objects(objs: List[bpy.types.Object])->set:
     return objects
 
 
+@object_lookups()
 def get_exportable_collections(objs: List[bpy.types.Object])->set:
     collections = set()
 
@@ -1406,7 +1418,7 @@ def get_exportable_collections(objs: List[bpy.types.Object])->set:
         if not is_real_object_by_name(obj.name):
             continue
 
-        for col in obj.users_collection:
+        for col in collections_of(obj):
 
             if col.name.lower() in NOT_ALLOWED_COLLECTION_NAMES: continue
             if col in collections: continue
@@ -2221,6 +2233,9 @@ def show_windows_toast(title: str, text: str, baloon_icon: str="Info", duration:
         pass # execute ps1 scripts can be disabled in windows
 
 
+# set in the background export worker: messages go to the Blender the user works in (title, infos, icon)
+POPUP_SINK = None
+
 def show_report_popup(title=str("some error occured"), infos: tuple=(), icon: str='INFO'):
     """create a small info(text) popup in blender, write infos to a file on desktop"""
     frameinfo   = getframeinfo(currentframe().f_back)
@@ -2229,6 +2244,10 @@ def show_report_popup(title=str("some error occured"), infos: tuple=(), icon: st
     pyinfos     = f"\n\nLINE: {line}\nFILE: {name}"
 
     title = str(title)
+
+    if POPUP_SINK is not None:
+        POPUP_SINK(title, infos, icon)
+        return
 
     def draw(self, context):
         # self.layout.label(text=f"This report is saved at: {desktopPath} as {fileName}.txt", icon="FILE_TEXT")

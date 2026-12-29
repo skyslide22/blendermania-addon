@@ -18,6 +18,9 @@ MAX_BYTES    = 4 * 1024 * 1024        # rotate within a session when it gets thi
 # a new Blender process starts a new log; addon reloads in the same process keep writing into it
 _SESSION_ENV = "BLENDERMANIA_LOG_PID"
 
+# a background export worker must not rotate the log of the Blender it works for (that one logs its problems)
+_IS_EXPORT_WORKER = bool(os.environ.get("BLENDERMANIA_EXPORT_WORKER"))
+
 _lock = threading.Lock()
 _file = None
 _size = 0
@@ -50,7 +53,7 @@ def _open():
 def write(text: str) -> None:
     """append raw text (never raises: logging must not break the addon)"""
     global _file, _size
-    if not text:
+    if not text or _IS_EXPORT_WORKER:
         return
     with _lock:
         try:

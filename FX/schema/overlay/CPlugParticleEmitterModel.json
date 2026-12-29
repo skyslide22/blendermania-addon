@@ -33,6 +33,11 @@
   },
   "CircleNormal": {
    "visible_if": "EnableVortexEmitter"
+  },
+  "Lod_cPixelMin": {
+   "label": "LOD min pixels (no visible effect)",
+   "status": "verified",
+   "tooltip": "No visible effect in game (round 38, FxLod1): emitters with 0, 1, 4, 16 and 64 looked the same at 40 m and at ~470 m (0.8 m sprite = 1-2 px far away), none disappeared, all kept blinking. Leave 0."
   }
  }
 }

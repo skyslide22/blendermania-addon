@@ -6,6 +6,8 @@ from bpy.types import Operator
 
 from ..utils.Functions import *
 from ..utils.Constants import * 
+from ..utils.InstanceSource import SourceDialogMixin, is_available
+from ..utils.FunctionsV2 import get_active_item_collection as get_active_item_collection_v2
 
 
 
@@ -404,62 +406,63 @@ class TM_OT_Items_EditUVMap(Operator):
         return {"FINISHED"}
 
 
-class TM_OT_Items_EditGroupLightmap(Operator):
+class GroupLightmapMixin(SourceDialogMixin):
+    """works on the meshes of a planned lightmap group of the active item: implement run_on(col, meshes)"""
+    group_index: bpy.props.IntProperty()
+
+    def source_meshes(self, context):
+        from ..properties.PropertyIdentifiers import CollectionProp
+        col = get_active_item_collection_v2()
+        plan = getattr(col, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if col else None
+        if plan is None or not plan.is_valid or self.group_index >= len(plan.groups):
+            return []
+        # an object can be in the group several times (instanced more than once)
+        return list(dict.fromkeys(n.obj for n in plan.groups[self.group_index].nodes
+                                  if n.obj is not None and n.obj.type == "MESH"))
+
+    def execute(self, context):
+        # opening a source collection selects its meshes: the active item is another one afterwards
+        self._col, self._meshes = get_active_item_collection_v2(), self.source_meshes(context)
+        return super().execute(context)
+
+    def invoke(self, context, event):
+        self._col, self._meshes = get_active_item_collection_v2(), self.source_meshes(context)
+        return super().invoke(context, event)
+
+    def run(self, context):
+        if not self._meshes:
+            self.report({"WARNING"}, "No valid plan or no mesh objects in the group, re-analyze")
+            return {"CANCELLED"}
+        objs = [o for o in self._meshes if is_available(o)]
+        if not objs:
+            self.report({"WARNING"}, "The meshes of the group are hidden")
+            return {"CANCELLED"}
+        objectmode_if_needed(context)
+        self.run_on(self._col, objs)
+        return {"FINISHED"}
+
+
+class TM_OT_Items_EditGroupLightmap(GroupLightmapMixin, Operator):
     bl_idname = "view3d.tm_editgrouplightmap"
     bl_options = {"UNDO"}
-    bl_description = "Select only the nodes of this planned group and edit their lightmap uv map"
+    bl_description = ("Select only the nodes of this planned group and edit their lightmap uv map. "
+                      "Meshes of collection instances: opens their source collection")
     bl_label = "Edit group lightmap"
 
-    group_index: bpy.props.IntProperty()
-
-    def execute(self, context):
-        from ..utils.FunctionsV2 import get_active_item_collection as get_active_collection_v2
-        from ..properties.PropertyIdentifiers import CollectionProp
-        col = get_active_collection_v2()
-        plan = getattr(col, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if col else None
-        if plan is None or not plan.is_valid or self.group_index >= len(plan.groups):
-            self.report({"WARNING"}, "No valid plan, re-analyze")
-            return {"CANCELLED"}
-
-        group = plan.groups[self.group_index]
-        objs = [n.obj for n in group.nodes if n.obj is not None and n.obj.type == "MESH" and n.obj.visible_get()]
-        if not objs:
-            self.report({"WARNING"}, "Group has no mesh objects")
-            return {"CANCELLED"}
-
-        objectmode()
+    def run_on(self, col, objs):
         editUVMap(col, UV_LAYER_NAME_LIGHTMAP, objs)
-        return {"FINISHED"}
-    
-class TM_OT_Items_ShowGroupLightmap(Operator):
+
+
+class TM_OT_Items_ShowGroupLightmap(GroupLightmapMixin, Operator):
     bl_idname = "view3d.tm_showgrouplightmap"
     bl_options = {"UNDO"}
-    bl_description = "Show the lightmap uv map of this group: selects only its nodes"
+    bl_description = ("Show the lightmap uv map of this group: selects only its nodes. "
+                      "Meshes of collection instances: opens their source collection")
     bl_label = "Show group lightmap"
 
-    group_index: bpy.props.IntProperty()
-
-    def execute(self, context):
-        from ..utils.FunctionsV2 import get_active_item_collection as get_active_collection_v2
-        from ..properties.PropertyIdentifiers import CollectionProp
-        col = get_active_collection_v2()
-        plan = getattr(col, CollectionProp.ANALYZED_FBXGBX_PLAN, None) if col else None
-        if plan is None or not plan.is_valid or self.group_index >= len(plan.groups):
-            self.report({"WARNING"}, "No valid plan, re-analyze")
-            return {"CANCELLED"}
-
-        group = plan.groups[self.group_index]
-        objs = [n.obj for n in group.nodes if n.obj is not None and n.obj.type == "MESH" and n.obj.visible_get()]
-        if not objs:
-            self.report({"WARNING"}, "Group has no mesh objects")
-            return {"CANCELLED"}
-
-        objectmode()
-    
+    def run_on(self, col, objs):
         showUVMap(col, UV_LAYER_NAME_LIGHTMAP, objs)
         selectUVMapItems(col, objs)
-
-        return {"FINISHED"}
 
 
 class TM_OT_Items_ShowUVMap(Operator):
@@ -549,6 +552,11 @@ class TM_OT_Items_RenameObject(Operator):
 
 
 
+
+def objectmode_if_needed(context) -> None:
+    """mode_set needs an active object: there may be none, then the mode is object mode already"""
+    if context.mode != "OBJECT":
+        objectmode()
 
 def addSocketItemToSelectedCollection() -> None:
     importWaypointHelperAndAddToActiveCollection(SPECIAL_NAME_PREFIX_SOCKET)

@@ -241,8 +241,9 @@ class TM_OT_Items_Attachment_SelectSources(Operator):
 CREATE_TARGETS = [
     ("TARGET", "Source", "The source's object / collection"),
     ("REFERENCE", "Reference", "The reference curve of the source"),
-    ("EDGE_A", "Edge A", "Edge A curve of the patch"),
-    ("EDGE_B", "Edge B", "Edge B curve of the patch"),
+    ("EDGE_A", "Edge Inner", "Inner edge curve of the patch"),
+    ("EDGE_B", "Edge Outer", "Outer edge curve of the patch"),
+    ("PROFILE", "Profile Curve", "Profile curve of the patch, halfway between its edges"),
 ]
 
 
@@ -263,6 +264,27 @@ def _new_curve(name, start, direction, length=8.0):
     return bpy.data.objects.new(name, cu)
 
 
+def _new_profile_curve(patch, name):
+    """a curve halfway between the edges (to be moved onto the surface), None without edges"""
+    from ..utils.Attachments import get_patch_edges, get_patch_profiles, surface_point
+    edges = get_patch_edges(patch)
+    if edges is None:
+        return None
+    lines = [edges[0], *get_patch_profiles(patch, edges), edges[1]]
+    middle = [surface_point(list(section), 0.5) for section in zip(*lines)]
+    chord = middle[-1] - middle[0]
+    bent = any((p - middle[0]).cross(chord).length > 0.01 * chord.length for p in middle)
+    count = min(len(middle), 5) if bent else 2
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(count - 1)
+    for i, p in enumerate(sp.bezier_points):
+        p.co = middle[round(i * (len(middle) - 1) / (count - 1))]
+        p.handle_left_type = p.handle_right_type = 'AUTO'
+    return bpy.data.objects.new(name, cu)
+
+
 def _new_emitter(name, location):
     me = bpy.data.meshes.new(name)
     s = 2.0
@@ -279,11 +301,45 @@ def _new_emitter(name, location):
     return ob
 
 
+def _points_node_group():
+    """starter nodes of a Generated Points source: a point every 4 m along the curve, Y along it, Z up"""
+    name = "TM Points On Curve"
+    tree = next((t for t in bpy.data.node_groups if t.name == name and t.library is None), None)
+    if tree is not None:
+        return tree
+    tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    tree.is_modifier = True
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    spacing = tree.interface.new_socket("Spacing", in_out="INPUT", socket_type="NodeSocketFloat")
+    spacing.default_value, spacing.min_value, spacing.subtype = 4.0, 0.05, 'DISTANCE'
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+    def node(kind, x, **settings):
+        n = tree.nodes.new(kind)
+        n.location.x = x
+        for key, value in settings.items():
+            setattr(n, key, value)
+        return n
+    start, end = node("NodeGroupInput", 0), node("NodeGroupOutput", 800)
+    points = node("GeometryNodeCurveToPoints", 200, mode='LENGTH')
+    align = node("FunctionNodeAlignRotationToVector", 400, axis='Y', pivot_axis='Z')
+    store = node("GeometryNodeStoreNamedAttribute", 600, data_type='QUATERNION', domain='POINT')
+    store.inputs["Name"].default_value = "rotation"      # read by Evaluated.generated_points
+    link = tree.links.new
+    link(start.outputs["Geometry"], points.inputs["Curve"])
+    link(start.outputs["Spacing"], points.inputs["Length"])
+    link(points.outputs["Tangent"], align.inputs["Vector"])
+    link(points.outputs["Points"], store.inputs["Geometry"])
+    link(align.outputs["Rotation"], next(s for s in store.inputs if s.name == "Value" and s.enabled))
+    link(store.outputs["Geometry"], end.inputs["Geometry"])
+    return tree
+
+
 class TM_OT_Items_Attachment_CreateSource(Operator):
     bl_idname = "view3d.tm_attachment_create_source"
     bl_label = "Create"
     bl_description = ("Create the helper for this field at the 3D cursor (points collection with an empty, empty, "
-                      "emitter plane with a hair particle system or curve) in the attachment's container of the "
+                      "emitter plane with a hair particle system, curve or curve with point nodes) in the attachment's container of the "
                       "_attachments_ collection")
     bl_options = {"REGISTER", "UNDO"}
 
@@ -292,7 +348,8 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
     def execute(self, context):
         from mathutils import Vector
         from ..utils.AttachmentSlots import get_or_create_container, slot_container, PATCHES_KEY
-        from ..properties.AttachmentProperties import SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE
+        from ..properties.AttachmentProperties import (SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE,
+                                                       SOURCE_GENERATED)
         cursor = context.scene.cursor.location.copy()
         made = None
         if self.target in ("EDGE_A", "EDGE_B"):
@@ -302,9 +359,20 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
             owner = patch.id_data
             container = get_or_create_container(owner, PATCHES_KEY, "Patches")
             offset = Vector((0.0, 0.0, 0.0)) if self.target == "EDGE_A" else Vector((2.0, 0.0, 0.0))
-            made = _new_curve(f"{patch.name} {self.target[-1]}", cursor + offset, Vector((0.0, 1.0, 0.0)))
+            made = _new_curve(f"{patch.name} {'Inner' if self.target == 'EDGE_A' else 'Outer'}", cursor + offset, Vector((0.0, 1.0, 0.0)))
             container.objects.link(made)
             setattr(patch, self.target.lower(), made)
+        elif self.target == "PROFILE":
+            entry = getattr(context, "tm_patch_profile", None)
+            if entry is None:
+                return {'CANCELLED'}
+            patch = entry.id_data.path_resolve(entry.path_from_id().rsplit(".profile_curves", 1)[0])
+            made = _new_profile_curve(patch, f"{patch.name} Profile")
+            if made is None:
+                self.report({'ERROR'}, "The patch needs an inner and an outer edge first")
+                return {'CANCELLED'}
+            get_or_create_container(entry.id_data, PATCHES_KEY, "Patches").objects.link(made)
+            entry.curve = made
         else:
             source = getattr(context, "tm_slot_source", None)
             if source is None:
@@ -336,6 +404,11 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
                 made = _new_curve(f"{slot.name} Curve", cursor, Vector((1.0, 0.0, 0.0)))
                 container.objects.link(made)
                 source.curve = made
+            elif source.kind == SOURCE_GENERATED:
+                made = _new_curve(f"{slot.name} Points", cursor, Vector((1.0, 0.0, 0.0)))
+                made.modifiers.new("Points", 'NODES').node_group = _points_node_group()
+                container.objects.link(made)
+                source.generator = made
         if made is not None and context.view_layer.objects.get(made.name) is made:
             for o in context.view_layer.objects:
                 if o.select_get():
@@ -348,7 +421,8 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
 class TM_OT_Items_Patch_SwapEdges(Operator):
     bl_idname = "view3d.tm_patch_swap_edges"
     bl_label = "Swap Edges"
-    bl_description = "Swap edge A and edge B (the patch side U 0 / U 1 changes)"
+    bl_description = ("Swap the inner and the outer edge: the items placed on this patch face the other way (yellow "
+                      "arrow), run direction and up stay")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -357,6 +431,8 @@ class TM_OT_Items_Patch_SwapEdges(Operator):
             self.report({'ERROR'}, "No patch in context")
             return {'CANCELLED'}
         patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
+        patch.edge_a_vertex_group, patch.edge_b_vertex_group = patch.edge_b_vertex_group, patch.edge_a_vertex_group
+        patch.edges_swapped = not patch.edges_swapped
         _redraw_viewports(context)
         return {'FINISHED'}
 
@@ -364,41 +440,6 @@ class TM_OT_Items_Patch_SwapEdges(Operator):
 def _redraw_viewports(context):
     for area in context.screen.areas if context.screen else ():
         area.tag_redraw()
-
-
-class TM_OT_Items_Patch_FlipUp(Operator):
-    bl_idname = "view3d.tm_patch_flip_up"
-    bl_label = "Flip Up"
-    bl_description = ("Turn the items placed on this patch upside down (their up = run direction x edge A->B). "
-                      "Done by Reverse Direction or Swap Edges, whichever keeps the item front (yellow arrow)")
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, context):
-        from ..utils.Attachments import patch_frame
-        patch = getattr(context, "tm_patch", None)
-        if patch is None:
-            self.report({'ERROR'}, "No patch in context")
-            return {'CANCELLED'}
-        before = patch_frame(patch)
-        if before is None:
-            self.report({'ERROR'}, "The patch needs edge A and edge B")
-            return {'CANCELLED'}
-        front = before[4]
-        patch.reverse = not patch.reverse
-        after = patch_frame(patch)
-        keep_reverse = after is not None and after[4].dot(front)
-        patch.reverse = not patch.reverse
-        patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
-        after = patch_frame(patch)
-        keep_swap = after is not None and after[4].dot(front)
-        if keep_reverse is not None and keep_reverse > keep_swap + 1e-6:
-            patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a   # undo the swap, reverse instead
-            patch.reverse = not patch.reverse
-            self.report({'INFO'}, "Flipped up by reversing the direction")
-        else:
-            self.report({'INFO'}, "Flipped up by swapping the edges")
-        _redraw_viewports(context)
-        return {'FINISHED'}
 
 
 class TM_OT_Items_Attachment_HidePlaceholder(Operator):

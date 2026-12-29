@@ -219,9 +219,9 @@ def _migrate_open_file():
 
 
 @persistent
-def _clear_cache(*_args):
+def _clear_cache(_scene=None, depsgraph=None):
     from .Attachments import clear_matrix_cache
-    clear_matrix_cache()
+    clear_matrix_cache(depsgraph)
 
 
 def register_attachment_slots():

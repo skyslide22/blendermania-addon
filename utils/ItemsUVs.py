@@ -17,7 +17,7 @@ def _run_uv_op_in_editmode(objs: list[bpy.types.Object], uv_op) -> None:
     if not objs:
         return
     # bpy.ops.object.select_all skips hidden objects, those would stay selected and break mode_set
-    for obj in bpy.context.view_layer.objects:
+    for obj in list(bpy.context.view_layer.objects.selected):    # hidden ones included
         obj.select_set(False)
     for obj in objs:
         obj.select_set(True)
@@ -132,7 +132,7 @@ def _check_uv_layer_overlaps_of_col(uv_name: str, col: bpy.types.Collection)-> b
                                             and is_obj_visible_by_name(obj.name) ]
     if not objs:
         return False
-    for obj in bpy.context.view_layer.objects:
+    for obj in list(bpy.context.view_layer.objects.selected):    # hidden ones included
         obj.select_set(False)
     for obj in objs:
         obj.select_set(True)

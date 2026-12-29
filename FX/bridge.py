@@ -332,7 +332,8 @@ def export_document(settings, asset_ref=None):
     """Wire document (``{"format", "vfx"}``) for ``ItemConfig.ParticleFx[].Fx``. Inside ``export_cache()`` the
     system of ``settings`` is read once: items sharing a master fx get a fresh copy of the same document."""
     if _EXPORT_CACHE is None:
-        return codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, asset_ref))
+        with curves.node_index():
+            return codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, asset_ref))
     text, mats = _cached_document(settings)
     for i, mat in enumerate(mats):     # asset fields: the ids this asset_ref gives (the same call order as a read)
         value = (asset_ref(mat) or "") if asset_ref is not None else _asset_name(mat)
@@ -349,6 +350,7 @@ def used_document_assets(settings) -> list:
 
 # fx settings pointer -> (document json with asset tokens, asset materials in first-use order); None = no export running
 _EXPORT_CACHE: dict | None = None
+_EXPORT_CACHE_SIZE = 64      # an item needs its own few again (validation, config), others often the shared ones
 
 
 def _asset_token(i: int) -> str:
@@ -367,7 +369,10 @@ def _cached_document(settings) -> tuple[str, list]:
                 mats.append(mat)
             return _asset_token(i)
 
-        doc = codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, token))
+        with curves.node_index():
+            doc = codec.document(get_schema(), read_node(settings.vfx, ROOT_CLASS, token))
+        if len(_EXPORT_CACHE) >= _EXPORT_CACHE_SIZE:      # thousands of items with their own fx: drop the oldest
+            del _EXPORT_CACHE[next(iter(_EXPORT_CACHE))]
         hit = _EXPORT_CACHE[key] = (json.dumps(doc), mats)
     return hit
 

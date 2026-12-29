@@ -12,15 +12,18 @@ from ...properties.AttachmentProperties import (
     ItemPatchProperties,
     ATTACHMENT_INT_KEYS,
     ATTACHMENT_KNOWN_KEYS,
-    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
-    get_podium_slots,
+    SOURCE_COLLECTION, SOURCE_EMPTY, SOURCE_PARTICLES, SOURCE_CURVE, SOURCE_GENERATED, ORIENT_WORLD_DIR, ORIENT_TOWARD_REFERENCE, ORIENT_OWN,
+    get_podium_slots, _redraw_patch_preview,
 )
 from ...properties.PropertyIdentifiers import CollectionProp
+from ...utils import UiCache
+from ...utils.Animations import selected_item
 from ...utils.Constants import *
 from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
-    get_patches, get_patch_edges, get_patch_warnings, patch_frame,
+    get_patches, get_patch_edges, get_patch_profiles, get_patch_warnings, patch_frame,
+    get_patch_hints, get_slot_hints, is_outer_first,
 )
 from ...utils.FunctionsV2 import (
     get_item_root, is_attachments_collection, is_collection_ignored, is_inside_attachments_collection,
@@ -61,6 +64,9 @@ def _draw_slot_row(layout, item, index):
     sub.prop(item, "show_placeholder", text="", emboss=False,
              icon='HIDE_OFF' if item.show_placeholder else 'HIDE_ON')
 
+def _profile_curve_removed(patch, index):
+    _redraw_patch_preview(patch, bpy.context)
+
 def register_attachment_callbacks():
     global _draw_handle
     register_list_hooks(AttachmentOptionProperties, "entries", after_add=_attachment_entry_added)
@@ -68,6 +74,7 @@ def register_attachment_callbacks():
     register_row_drawer(AttachmentSlotProperties, _draw_slot_row)
     register_list_hooks(AttachmentSlotsProperties, "patches", after_add=_patch_added)
     register_row_drawer(ItemPatchProperties, _draw_patch_row)
+    register_list_hooks(ItemPatchProperties, "profile_curves", after_remove=_profile_curve_removed)
     if _draw_handle is None:
         _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_attachment_placeholders, (), 'WINDOW', 'POST_VIEW')
 
@@ -78,6 +85,7 @@ def unregister_attachment_callbacks():
     unregister_row_drawer(AttachmentSlotProperties)
     unregister_list_hooks(AttachmentSlotsProperties, "patches")
     unregister_row_drawer(ItemPatchProperties)
+    unregister_list_hooks(ItemPatchProperties, "profile_curves")
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, 'WINDOW')
         _draw_handle = None
@@ -187,18 +195,14 @@ def _get_placeholder_batch(mesh):
         _batch_cache[key] = batch
     return batch
 
-_slot_cols = [None, 0.0, ()]
+_slot_owners = UiCache.Kept(float("inf"))     # only collection changes matter (the slots are collection settings)
 
 
-def _slot_owner_collections(scene) -> tuple:
-    """collections of the scene that have attachment slots, found again every half second: the draw runs on every
-    viewport redraw (each preview frame) and children_recursive over all collections is slow in big maps"""
-    import time
-    now = time.monotonic()
-    if _slot_cols[0] != scene.as_pointer() or now - _slot_cols[1] > 0.5:
-        found = tuple(c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c))
-        _slot_cols[:] = [scene.as_pointer(), now, found]
-    return _slot_cols[2]
+def _slot_owner_collections(item) -> tuple:
+    """the item and the collections in it (variants) that have attachments, kept until collections change: the draw runs
+    on every viewport redraw (each preview frame)"""
+    return _slot_owners.get(item.as_pointer(), lambda: tuple(
+        c for c in (item, *item.children_recursive) if get_slots(c) or get_patches(c)))
 
 
 _curve_slots: list = []
@@ -240,14 +244,18 @@ def _draw_patches():
         if edges is None:
             continue
         a, b = edges
-        for pts, c in ((a, _PATCH_COLOR_A), (b, _PATCH_COLOR_B)):
+        profiles = get_patch_profiles(patch, edges)
+        inner, outer = (b, a) if is_outer_first(patch) else (a, b)
+        for pts, c in ((inner, _PATCH_COLOR_A), (outer, _PATCH_COLOR_B), *((p, _PATCH_COLOR_RUNG) for p in profiles)):
             for p, q in zip(pts, pts[1:]):
                 pos += [p[:], q[:]]
                 col += [c, c]
         step = max(1, len(a) // 16)
         for i in list(range(0, len(a), step)) + [len(a) - 1]:
-            pos += [a[i][:], b[i][:]]
-            col += [_PATCH_COLOR_RUNG] * 2
+            section = [a[i], *(p[i] for p in profiles), b[i]]     # along the surface
+            for p, q in zip(section, section[1:]):
+                pos += [p[:], q[:]]
+                col += [_PATCH_COLOR_RUNG] * 2
         # arrow at the start, in the middle between the edges, pointing along V
         if len(a) >= 2:
             mid0 = (a[0] + b[0]) / 2
@@ -288,11 +296,11 @@ _AXIS_COLORS = ((1.0, 0.25, 0.25, 1.0), (0.3, 1.0, 0.3, 1.0), (0.35, 0.55, 1.0, 
 
 
 def _draw_curve_points():
-    """small axes (X red / Y green / Z blue) at the generated points of curve sources: they have no object of their own"""
+    """small axes (X red / Y green / Z blue) at the points of curve / generated sources: they have no object of their own"""
     pos, col = [], []
     for slot in _curve_slots:
         try:
-            sources = [s for s in slot.sources if s.kind == SOURCE_CURVE]
+            sources = [s for s in slot.sources if s.kind in (SOURCE_CURVE, SOURCE_GENERATED)]
         except ReferenceError:
             continue
         for source in sources:
@@ -315,10 +323,14 @@ def _draw_curve_points():
 
 
 def _draw_attachment_placeholders():
+    """attachments of the selected item only"""
+    item = selected_item()
+    if item is None:
+        return
     # placeholder kind -> world matrices of the points of all slots showing it
     by_kind: dict[str, list] = {}
     depsgraph = None
-    for c in _slot_owner_collections(bpy.context.scene):
+    for c in _slot_owner_collections(item):
         try:
             c.name
         except ReferenceError:          # removed since the list was made
@@ -333,7 +345,7 @@ def _draw_attachment_placeholders():
         for slot in get_slots(c) or ():
             if not slot.show_placeholder:
                 continue
-            if any(s.kind == SOURCE_CURVE for s in slot.sources):
+            if any(s.kind in (SOURCE_CURVE, SOURCE_GENERATED) for s in slot.sources):
                 _curve_slots.append(slot)
             kind = get_attachment_placeholder_kind(slot)
             if kind and get_placeholder_object(kind) is not None:   # placeholders exist after "Show Placeholders"
@@ -430,7 +442,7 @@ def draw_slot_source(layout, source, index):
     kind.ui_units_x = 6
     kind.prop(source, "kind", text="")
     target = {SOURCE_COLLECTION: "collection", SOURCE_EMPTY: "empty", SOURCE_PARTICLES: "object",
-              SOURCE_CURVE: "curve"}[source.kind]
+              SOURCE_CURVE: "curve", SOURCE_GENERATED: "generator"}[source.kind]
     row.prop(source, target, text="")
     if getattr(source, target) is None:
         _create_button(row, source)
@@ -470,6 +482,11 @@ def draw_slot_source(layout, source, index):
             _draw_world_dir(col, source)
 
 
+def _draw_hints(layout, hints):
+    for hint in hints:
+        layout.label(text=hint, icon='INFO')
+
+
 def _draw_slot_detail(layout, slot, index):
     box = layout.column()     # no box: the sources / options inside have theirs
     row = box.row(align=True)
@@ -482,6 +499,7 @@ def _draw_slot_detail(layout, slot, index):
     points = len(get_slot_matrices_cached(slot))
     box.label(text=f"Points: {points}", icon='EMPTY_AXIS')
     _draw_warnings(box, get_slot_warnings(slot))
+    _draw_hints(box, get_slot_hints(slot))
 
     header, body = box.panel("TM_PT_attachment_slot_sources", default_closed=False)
     header.label(text=f"Sources ({len(slot.sources)})", icon='OUTLINER_COLLECTION')
@@ -549,7 +567,36 @@ def draw_attachment_slots(layout, owner):
                        show_move=True, show_clipboard=True,
                        copy_on_add=WIDGET_NEW_ENTRY_MODE_SELECTED)
         if not props.patches:
-            body.label(text="Strips between 2 curves, PlacementClass items snap onto them", icon='INFO')
+            body.label(text="Strips between 2 curves or vertex groups, PlacementClass items snap onto them", icon='INFO')
+
+
+def _line_icon(obj):
+    return 'MESH_DATA' if obj is not None and obj.type == 'MESH' else 'MOD_CURVE'
+
+
+def _draw_profile_curve(layout, entry, index):
+    row = layout.row(align=True)
+    row.prop(entry, "curve", text="", icon=_line_icon(entry.curve))
+    if entry.curve is not None and entry.curve.type == 'MESH':
+        row.prop_search(entry, "vertex_group", entry.curve, "vertex_groups", text="")
+    if entry.curve is None:
+        row.context_pointer_set("tm_patch_profile", entry)
+        row.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = "PROFILE"
+
+
+def _draw_profile_curves(layout, patch):
+    header, body = layout.panel("TM_PT_attachment_patch_profiles", default_closed=not patch.profile_curves)
+    header.label(text=f"Profile Curves ({len(patch.profile_curves)})", icon='IPO_ELASTIC')
+    if body is not None:
+        if not patch.profile_curves:
+            body.label(text="None: straight from the inner to the outer edge", icon='INFO')
+        item_list(body,
+                  patch,
+                  "profile_curves",
+                  draw_item=_draw_profile_curve,
+                  add=WIDGET_ADD_BUTTON_BOTTOM,
+                  add_text="Add Profile Curve",
+                  inline_buttons=True)      # no move buttons: the export sorts them
 
 
 def _draw_patch_detail(layout, patch, index):
@@ -561,28 +608,36 @@ def _draw_patch_detail(layout, patch, index):
     row.operator("view3d.tm_attachment_select_sources", text="", icon='RESTRICT_SELECT_OFF')
     box.prop(patch, "group")
     col = box.column(align=True)
-    for prop, target in (("edge_a", "EDGE_A"), ("edge_b", "EDGE_B")):
-        r = col.row(align=True)
-        r.prop(patch, prop, icon='MOD_CURVE')
-        if getattr(patch, prop) is None:
+    for prop, target, label in (("edge_a", "EDGE_A", "Edge Inner"), ("edge_b", "EDGE_B", "Edge Outer")):
+        split = col.split(factor=0.25, align=True)
+        split.label(text=label)
+        r = split.row(align=True)
+        obj = getattr(patch, prop)
+        r.prop(patch, prop, text="", icon=_line_icon(obj))
+        if obj is not None and obj.type == 'MESH':
+            r.prop_search(patch, f"{prop}_vertex_group", obj, "vertex_groups", text="")
+        if obj is None:
             sub = r.row(align=True)
             sub.context_pointer_set("tm_patch", patch)
             sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
-    row = col.row(align=True)
+    _draw_profile_curves(box, patch)
+    row = box.row(align=True)
     row.context_pointer_set("tm_patch", patch)
-    row.prop(patch, "reverse", toggle=True, icon='ARROW_LEFTRIGHT')
+    row.prop(patch, "turn_around", toggle=True, icon='ARROW_LEFTRIGHT')
     row.operator("view3d.tm_patch_swap_edges", icon='UV_SYNC_SELECT')
-    row.operator("view3d.tm_patch_flip_up", icon='MOD_MIRROR')
+    row.prop(patch, "flip_up", toggle=True, icon='MOD_MIRROR')
     edges = get_patch_edges(patch)
     if edges is not None:
-        length = sum((q - p).length for p, q in zip(edges[0], edges[0][1:]))
-        box.label(text=f"{len(edges[0])} points per edge, edge A {length:.2f} m", icon='INFO')
+        inner = edges[1 if is_outer_first(patch) else 0]
+        length = sum((q - p).length for p, q in zip(inner, inner[1:]))
+        box.label(text=f"{len(edges[0])} points per edge, inner edge {length:.2f} m", icon='INFO')
         frame = patch_frame(patch, edges)
         if frame is not None and frame[3].z < 0.0:
             box.label(text="Items are placed upside down (item up points down)", icon='ERROR')
         if patch.show_preview:
             box.label(text="Arrows: white run, blue item up (red: down), yellow front", icon='ORIENTATION_GIMBAL')
     _draw_warnings(box, get_patch_warnings(patch))
+    _draw_hints(box, get_patch_hints(patch))
     adv = box.column(align=True)
     adv.prop(patch, "point_spacing")
     adv.prop(patch, "frame_yaw")

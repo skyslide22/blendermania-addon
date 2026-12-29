@@ -271,13 +271,19 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     # icon badges: drawn by the converter onto the item's icon (the rendered .tga stays clean), sent as IconBadges in the item config
     CB_icon_badges          : BoolProperty(name="Badges",      default=True, update=redraw_panels,
                                            description="Draw small badges onto the item icon showing what's inside the item (waypoint, moving, effect, scale, ...)")
+    ST_icon_badgeFolder     : StringProperty(name="Badge Folder", default="", subtype="DIR_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"}, update=redraw_panels,
+                                             description="Optional folder with your own badge PNGs (drawn at the badge size, 12x12 by default). A file named like a built-in badge (e.g. moving.png, waypoint_Start.png, physics_Ice.png) replaces it, "
+                                                         "physics_<name>.png with a new name can be picked as Custom in the collection's fixed physics badges. Empty = built-in badges")
+    NU_icon_badgeSize       : IntProperty(name="Badge Size", default=12, min=8, max=24, subtype="PIXEL",
+                                          description="Size of the waypoint, top row, physics and ghost badges on the 64 px icon. Bigger badges leave room for fewer of them. "
+                                                      "The built-in badges are drawn for 12 px (24 px also stays sharp), own badges stay sharp when drawn at this size")
     CB_icon_badgeWaypoint   : BoolProperty(name="Waypoint",    default=True, description="Top-left: start, finish, checkpoint, multilap, dispenser")
     CB_icon_badgeVariant    : BoolProperty(name="Variants",    default=True, description="Top row: the item is a variant item")
     CB_icon_badgeMoving     : BoolProperty(name="Moving",      default=True, description="Top row: the item has moving groups")
     CB_icon_badgePodium     : BoolProperty(name="Podium",      default=True, description="Top row: the item has podium slots")
     CB_icon_badgeSpectator  : BoolProperty(name="Spectators",  default=True, description="Top row: the item spawns spectators")
     CB_icon_badgePlacement  : BoolProperty(name="Placement",   default=True, description="Top row: complex placement (attaches to placement groups or has patch layouts)")
-    CB_icon_badgeParticleFx : BoolProperty(name="FX", default=True, description="Top row: the item has FX")
+    CB_icon_badgeParticleFx : BoolProperty(name="FX", default=True, description="Top row: the item has FX (one badge: particles, sound, or both)")
     CB_icon_badgeLights     : BoolProperty(name="Lights",      default=True, description="Top row: the item has lights (moon = night only)")
     CB_icon_badgeVegetTree  : BoolProperty(name="Veget Tree",  default=True, description="Top row: the item has vegetation trees")
     CB_icon_badgeEmbedded   : BoolProperty(name="Embedded",    default=True, description="Top row: the item uses own textures/assets, which get embedded into the map")
@@ -297,11 +303,26 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "Otherwise those meshes are silently left out of the item. Triggers, spawns and helper objects "
                     "(origin, pivot, magnet, icon only) need no material and are not checked",
         default=False)
+    CB_exportInBackground : BoolProperty(name="Export in background",
+        description="Bigger exports run in hidden Blender processes that open the saved file, so you can keep working. "
+                    "Changes made after the export started are not part of it. Off: Blender is blocked while exporting",
+        default=True, update=redraw_panels)
     CB_assetFolderLinks : BoolProperty(name="Folder links for far assets",
-        description="The game only places items whose asset files (textures, sounds of the asset library) are at most "
-                    "4 folders above them. On: a folder link (junction) to the library is made at most 4 folders above "
-                    "the item and the item uses it (no copies, works in the editor, maps embed it normally). "
-                    "Off: only a warning, the item can't be placed in the editor",
+        description="The game only loads asset files (textures, sounds of the asset library) that are close enough "
+                    "above an item: at most 4 folders, and item depth + folders up at most 10. On: a folder link "
+                    "(junction) to the library is made close enough above the item and the item uses it (no copies, "
+                    "works in the editor, maps embed it normally). Off: only a warning",
+        default=True)
+    CB_shareFxEmitters : BoolProperty(name="Share FX emitters",
+        description="A map can hold about 1000 particle emitters of different items, with more some effects keep glowing. "
+                    "On: emitters with equal settings are saved once, in _Blendermania/GbxAssets/FxEmitters, "
+                    "and count once for all items in the same folder (position, timing and colour can differ). "
+                    "The items need these files, like their textures. Off: every item holds its own copies",
+        default=True)
+    CB_discardAttachedCollision : BoolProperty(name="Discard collision of relative groups",
+        description="Moving groups with a Parent Group have no collision in the game. On: their collision shape is left out "
+                    "of the item (one tiny placeholder instead, the game needs one), which makes it smaller. "
+                    "Shared parts keep theirs. Off: the shapes are written, although nothing hits them",
         default=True)
     # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
     # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)

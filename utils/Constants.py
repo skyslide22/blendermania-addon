@@ -12,6 +12,7 @@ DOTNET_COMMANDS = (
     GET_MEDIATRACKER_CLIPS           := "get-mediatracker-clips",
     PLACE_MEDIATRACKER_CLIPS_ON_MAP  := "place-mediatracker-clips-on-map",
     CONVERT_FBX_TO_GBX               := "convert-fbx-to-gbx",
+    CONVERT_SERVER                   := "convert-server",
     PLAN_FBX_TO_GBX                  := "plan-fbx-to-gbx",
     CONVERT_ASSET                    := "convert-asset",
     CONVERT_FX_TO_JSON               := "convert-fx-to-json",

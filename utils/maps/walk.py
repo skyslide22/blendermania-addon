@@ -19,6 +19,7 @@ from mathutils import Matrix, Vector
 from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from .phase import item_of
 from ..CollectionTypes import get_collection_type_def
+from ..ExportNames import export_name_of
 from ..Functions import fix_slash, get_game_doc_path_items, safe_name, strip_ignore_prefix
 from ..FunctionsV2 import (
     get_map_collection_of, is_collection_ignored, is_collection_instance, is_container_collection,
@@ -111,7 +112,7 @@ def is_one_time_item_of(col: bpy.types.Collection, map_col: bpy.types.Collection
 def one_time_r_path(map_col: bpy.types.Collection, item: bpy.types.Collection) -> str:
     """path below the export folder (no extension) of a one-time item"""
     folder = fix_slash(getattr(map_col, CollectionProp.MAP_SETTINGS).one_time_folder).strip("/")
-    parts = [p for p in (folder, safe_name(map_name_of(map_col)), safe_name(strip_ignore_prefix(item.name))) if p]
+    parts = [p for p in (folder, safe_name(map_name_of(map_col)), export_name_of(item)) if p]
     return "/".join(parts)
 
 

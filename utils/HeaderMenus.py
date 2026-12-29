@@ -2,6 +2,7 @@ import time
 import bpy
 from .FunctionsV2 import is_editor_object_mode
 from .Functions import get_global_props
+from .CustomImporter import is_batch_running
 
 _DONE_SHOW_SECONDS = 3.0
 _TICK = 0.25
@@ -64,9 +65,12 @@ def _draw_header_export(self, context):
     if tm_props.CB_converting:
         total = tm_props.NU_convertCount
         done = tm_props.NU_convertedRaw
-        row = layout.row()
-        row.ui_units_x = 6
-        row.progress(factor=done / total if total else 0.0, type="BAR", text=f"Exporting {done}/{total}")
+        row = layout.row(align=True)
+        bar = row.row(align=True)
+        bar.ui_units_x = 6
+        bar.progress(factor=done / total if total else 0.0, type="BAR", text=f"Exporting {done}/{total}")
+        if is_batch_running():
+            row.operator("view3d.tm_cancel_export", text="", icon="X")
         return
 
     text, icon = "Export", "EXPORT"
