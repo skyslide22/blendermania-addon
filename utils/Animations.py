@@ -243,11 +243,18 @@ def _moving_collections():
 
 # ---------- scope (active collection only) ----------
 def scope_collection(scene=None, context=None):
-    """collection the previews are limited to, None = everything.
-    The item (root) of the selected active object, else of the active collection, so a moving group / tree model inside it counts for the whole item."""
+    """collection the previews are limited to, None = everything"""
+    scene = scene or (context or bpy.context).scene
+    if scene is None or not getattr(scene, "tm_preview_active_collection_only", False):
+        return None
+    return selected_item(scene, context)
+
+def selected_item(scene=None, context=None):
+    """the item (root) of the selected active object, else of the active collection, so a moving group / tree model inside
+    it counts for the whole item. None: the scene collection is active"""
     context = context or bpy.context
     scene = scene or context.scene
-    if scene is None or not getattr(scene, "tm_preview_active_collection_only", False):
+    if scene is None:
         return None
     vl = getattr(context, "view_layer", None)
     if vl is None:

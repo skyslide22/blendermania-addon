@@ -17,6 +17,7 @@ from ...properties.AttachmentProperties import (
 )
 from ...properties.PropertyIdentifiers import CollectionProp
 from ...utils import UiCache
+from ...utils.Animations import selected_item
 from ...utils.Constants import *
 from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
@@ -197,11 +198,11 @@ def _get_placeholder_batch(mesh):
 _slot_owners = UiCache.Kept(float("inf"))     # only collection changes matter (the slots are collection settings)
 
 
-def _slot_owner_collections(scene) -> tuple:
-    """collections of the scene that have attachment slots, kept until collections change: the draw runs on every
-    viewport redraw (each preview frame) and children_recursive over all collections is slow in big files"""
-    return _slot_owners.get(scene.as_pointer(), lambda: tuple(
-        c for c in scene.collection.children_recursive if get_slots(c) or get_patches(c)))
+def _slot_owner_collections(item) -> tuple:
+    """the item and the collections in it (variants) that have attachments, kept until collections change: the draw runs
+    on every viewport redraw (each preview frame)"""
+    return _slot_owners.get(item.as_pointer(), lambda: tuple(
+        c for c in (item, *item.children_recursive) if get_slots(c) or get_patches(c)))
 
 
 _curve_slots: list = []
@@ -322,10 +323,14 @@ def _draw_curve_points():
 
 
 def _draw_attachment_placeholders():
+    """attachments of the selected item only"""
+    item = selected_item()
+    if item is None:
+        return
     # placeholder kind -> world matrices of the points of all slots showing it
     by_kind: dict[str, list] = {}
     depsgraph = None
-    for c in _slot_owner_collections(bpy.context.scene):
+    for c in _slot_owner_collections(item):
         try:
             c.name
         except ReferenceError:          # removed since the list was made
