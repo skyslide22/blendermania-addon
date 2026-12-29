@@ -558,12 +558,17 @@ def _scale_text(scale: float) -> str:
 
 
 def identity_key(source: PartSource, scale: float) -> str:
+    from .Projects import active_project
+    project = active_project()          # every project has its own part files
     return "|".join((_source_blend(source.datablock).lower(), source.kind, source.datablock.name, source.variant,
-                     _scale_text(scale), "TM2020"))
+                     _scale_text(scale), "TM2020", *([project.lower()] if project else [])))
 
 
 def shared_items_dir() -> str:
-    from .Folders import GBX_ASSETS, ITEM_PARTS, ROOT
+    from .Folders import GBX_ASSETS, ITEM_PARTS, PROJECT_GBX, ROOT
+    from .Projects import active_project
+    if project := active_project():
+        return fix_slash(get_game_doc_path_items() + f"/{project}/{PROJECT_GBX}/{ITEM_PARTS}/")
     return fix_slash(get_game_doc_path_items() + f"/{ROOT}/{GBX_ASSETS}/{ITEM_PARTS}/")
 
 
@@ -598,11 +603,13 @@ def _adopt_entry_of_same_source(index: dict, key: str, source: PartSource, scale
     """an entry written for the same source under an older identity format moves to the current key (keeps its files)"""
     if key in index["parts"]:
         return
+    from .Projects import active_project
     want = {"blend": _source_blend(source.datablock), "kind": source.kind, "name": source.datablock.name,
-            "variant": source.variant, "scale": scale}
+            "variant": source.variant, "scale": scale, "project": active_project()}
     for old_key, entry in list(index["parts"].items()):
         src = dict(entry.get("source") or {})
         src.setdefault("variant", "")
+        src.setdefault("project", "")
         if {k: src.get(k) for k in want} == want:
             index["parts"][key] = index["parts"].pop(old_key)
             return
@@ -615,7 +622,9 @@ def _part_stem(index: dict, key: str, source: PartSource, scale: float) -> tuple
         stem += f"_s{_scale_text(scale).replace('.', '_')}"
     if (entry := index["parts"].get(key)) is not None and entry.get("stem"):
         return entry["stem"], None
-    taken = {e.get("stem", "").lower() for k, e in index["parts"].items() if k != key}
+    from .Projects import active_project
+    taken = {e.get("stem", "").lower() for k, e in index["parts"].items()
+             if k != key and (e.get("source") or {}).get("project", "") == active_project()}
     if stem.lower() not in taken:
         return stem, None
     unique = f"{stem}_{hashlib.sha1(key.encode()).hexdigest()[:6]}"
@@ -734,6 +743,7 @@ def build_part(source: PartSource, scale: float, item_rel_path: str, index: dict
     from .ItemsExportV2 import _export_item_FBX
     from .ObjectAnimation import get_animated_objects, muted_transform_animation
     from .Dotnet import run_convert_part
+    from .Projects import active_project
 
     result = PartResult()
     key = identity_key(source, scale)
@@ -791,7 +801,8 @@ def build_part(source: PartSource, scale: float, item_rel_path: str, index: dict
                           for p, c in zip(result.files, produced)],
                 "hash": digest,
                 "source": {"blend": _source_blend(source.datablock), "kind": source.kind,
-                           "name": source.datablock.name, "variant": source.variant, "scale": scale},
+                           "name": source.datablock.name, "variant": source.variant, "scale": scale,
+                           "project": active_project()},
                 "used_by": (entry or {}).get("used_by", []),
             }
             index["parts"][key] = entry

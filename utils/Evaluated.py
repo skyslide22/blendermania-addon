@@ -313,6 +313,7 @@ def modified_curve_lines(obj: bpy.types.Object) -> Lines | None:
 class GroupLine(NamedTuple):
     points: list[Vector]
     normals: list[Vector]       # per point, zero for a vertex without faces
+    faces: list[list[Vector]]   # per edge (one less than points), the normals of its faces
 
 
 class GroupLines(NamedTuple):
@@ -361,13 +362,24 @@ def _read_group_lines(mesh, vertex_groups, name: str) -> GroupLines:
     edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
     mesh.edges.foreach_get("vertices", edges)
     edges = edges.reshape(-1, 2)
-    chains, branched = _chains(edges[inside[edges].all(axis=1)].tolist())
+    in_group = inside[edges].all(axis=1)
+    chains, branched = _chains(edges[in_group].tolist())
     corners = np.empty(len(mesh.loops), dtype=np.int32)
     mesh.loops.foreach_get("vertex_index", corners)
     has_face = np.zeros(len(mesh.vertices), dtype=bool)
     has_face[corners] = True
+    corner_edges = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("edge_index", corner_edges)
+    corner_counts = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("loop_total", corner_counts)
+    corner_faces = np.repeat(np.arange(len(mesh.polygons)), corner_counts)
+    faces: dict[frozenset, list[Vector]] = {}
+    for corner in np.flatnonzero(in_group[corner_edges]).tolist():
+        faces.setdefault(frozenset(edges[corner_edges[corner]].tolist()), []).append(
+            mesh.polygons[int(corner_faces[corner])].normal.copy())
     lines = [GroupLine([mesh.vertices[i].co.copy() for i in chain],
-                       [mesh.vertices[i].normal.copy() if has_face[i] else Vector() for i in chain]) for chain in chains]
+                       [mesh.vertices[i].normal.copy() if has_face[i] else Vector() for i in chain],
+                       [faces.get(frozenset(edge), []) for edge in zip(chain, chain[1:])]) for chain in chains]
 
     def length(line: GroupLine) -> float:
         return round(sum((b - a).length for a, b in zip(line.points, line.points[1:])), 3)

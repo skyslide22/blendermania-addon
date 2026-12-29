@@ -206,7 +206,7 @@ def draw_nightonly_option(self, context):
 class TM_OT_Items_Attachment_SelectSources(Operator):
     bl_idname = "view3d.tm_attachment_select_sources"
     bl_label = "Select Sources"
-    bl_description = "Select the objects this attachment uses (points, emitters, curves, reference curves) in the viewport"
+    bl_description = "Select the objects this attachment uses (points, emitters, curves, meshes, references) in the viewport"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):

@@ -1,8 +1,8 @@
 """Map import: a .Map.Gbx -> a new map collection with one placement per map item.
 
 - read-map gives the items, the manifest of the last Blendermania export and the embedded files
-- items listed in the manifest are Blendermania placements: they get their placement id back, the next export
-  replaces them like any placement of the previous export
+- items listed in a manifest (one per exporting .blend) are Blendermania placements: they get their placement id back,
+  the next export takes them over from the .blend that exported them (MapSettings.taken_uids)
 - items placed in the game editor (not in the manifest), option "Items Placed in Game":
   OWN        placements of the map collection; the next export takes the game item over (sync-map "Replaces")
   REFERENCE  locked, in a "Map Reference" collection flagged ignore: shown, never exported, the game item stays
@@ -187,11 +187,12 @@ class ModelResolver:
 
 # ---------------------------------------------------------------- import
 
-def read_map(map_path: str, blocks: bool = False, extract_to: str = "") -> tuple[dict | None, str]:
-    """read-map json; extract_to: absolute folder for the embedded files ("" = not extracted)"""
+def read_map(map_path: str, blocks: bool = False, extract_to: str = "",
+             source: dict | None = None) -> tuple[dict | None, str]:
+    """read-map json; extract_to: absolute folder for the embedded files ("" = not extracted); source: export_source"""
     import json
     from ..Dotnet import run_read_map
-    res = run_read_map(map_path, blocks, extract_to)
+    res = run_read_map(map_path, blocks, extract_to, source)
     if not res.success:
         return None, res.message
     try:
@@ -233,6 +234,16 @@ def manifest_keys(manifest_text: str | None) -> dict[str, str]:
             keys[e["Uid"]] = placement_key(e.get("Model", ""), e.get("Position", [0] * 3),
                                            e.get("YawPitchRoll", [0] * 3), e.get("Pivot", [0] * 3))
     return keys
+
+
+def other_blend_uids(manifest_text: str | None) -> set[str]:
+    """uids of the placements other .blends exported (read_map with a source)"""
+    import json
+    try:
+        manifest = json.loads(manifest_text) if manifest_text else {}
+    except ValueError:
+        return set()
+    return {e["Uid"] for e in manifest.get("Placements") or [] if e.get("Uid") and not e.get("Own")}
 
 
 def reference_collection(map_col: bpy.types.Collection, create: bool = False) -> bpy.types.Collection | None:
@@ -321,9 +332,10 @@ def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy
 
     reference_col = None
     uids = manifest_uids(data.get("Manifest"))
-    if data.get("ManifestStatus") == "missing":
-        result.warnings.append("The map's Blendermania manifest file is not in Maps/_Blendermania/MapManifests "
-                               "(exported on another computer?): earlier Blender placements are imported as game items")
+    if data.get("ManifestStatus") in ("missing", "partial"):
+        result.warnings.append("The map has Blender exports whose manifest file is not in Maps/_Blendermania/MapManifests "
+                               "(exported on another computer?): their placements are imported as game items")
+    taken_uids = []
     items = data.get("Items") or []
     resolver = ModelResolver(scene, data.get("Embedded") or [], data.get("Extracted"), extract_rel)
     unique = list({it["Model"]["Id"].lower(): it["Model"] for it in items}.values())
@@ -343,6 +355,7 @@ def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy
         uid = owned.pop(0) if owned else ""
         if uid:
             target = map_col
+            taken_uids.append(uid)
             result.blender_items += 1
         elif game_items == GAME_ITEMS_SKIP:
             result.skipped += 1
@@ -378,6 +391,7 @@ def import_map_steps(map_path: str, game_items: str = GAME_ITEMS_OWN, scene: bpy
     if pivots:
         result.warnings.append(f"{pivots} items use a pivot: kept while they are not moved in Blender, a moved one is "
                                "written without pivot (same spot)")
+    settings.taken_uids = " ".join(taken_uids)
     missing = sum(len(v) for v in uids.values())
     if missing:
         result.warnings.append(f"{missing} placements of the last export were changed in the game editor (imported "

@@ -111,6 +111,9 @@ class Polyline:
         seg_len = self.cumulative[lo + 1] - self.cumulative[lo]
         return lo, (s - self.cumulative[lo]) / seg_len if seg_len > 0 else 0.0
 
+    def segment_at(self, s: float) -> int:
+        return self._segment(s)[0]
+
     def point_at(self, s: float) -> Vector:
         if len(self.points) < 2:
             return self.points[0].copy() if self.points else Vector()
@@ -272,10 +275,12 @@ def _frame(right: Vector, forward: Vector, up_hint: Vector) -> tuple[Vector, Vec
 
 def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
                       edge_b: Sequence[Sequence[float]] | None = None,
-                      up_hint: Vector = Vector((0.0, 0.0, 1.0)), tolerance: float = 0.0) -> list[Matrix]:
+                      up_hint: Vector = Vector((0.0, 0.0, 1.0)), tolerance: float = 0.0,
+                      ups: Sequence[Vector] | None = None) -> list[Matrix]:
     """world matrices of the points the fill puts on the patch edge A (+ edge B), see the module doc.
     The offsets (fill offsets, altitude) move along edge A's own frame (its tangent, right = tangent x up_hint), so
-    edge B only changes the rotation and where Pos (norm) puts the point, never the offset directions"""
+    edge B only changes the rotation and where Pos (norm) puts the point, never the offset directions.
+    ups: up per segment of edge A instead of up_hint; the points stay on this side even with edge B on the left"""
     a = Polyline(edge_a)
     b = Polyline(edge_b) if edge_b else None
     if a.length <= 0.0:
@@ -289,8 +294,11 @@ def sample_patch_fill(fill, edge_a: Sequence[Sequence[float]],
             forward = ta + tb if (ta + tb).length > 1e-6 else ta
         else:
             pb, across, forward = pa, Vector(), ta
-        right, forward, up = _frame(across, forward, up_hint)
-        own_right, own_forward, own_up = _frame(Vector(), ta, up_hint)
+        hint = ups[a.segment_at(t * a.length)] if ups else up_hint
+        if ups and across.cross(forward).dot(hint) < -1e-6:
+            across = -across
+        right, forward, up = _frame(across, forward, hint)
+        own_right, own_forward, own_up = _frame(Vector(), ta, hint)
         pos = (pa.lerp(pb, u) + own_right * u_offset + own_forward * v_offset
                + own_up * float(fill.altitude))
         m = Matrix.Identity(4)

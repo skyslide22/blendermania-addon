@@ -3,17 +3,20 @@
 1. collect placements (walk.py)
 2. export the one-time items of the map (normal item export, synchronous, into <export folder>/<folder>/<map>/)
 3. resolve every placement to an exported Item.Gbx + origin, convert transforms
-4. blendermania-dotnet sync-map: replaces the items of the previous export (manifest: sidecar file, its id in the map), keeps the rest
+4. blendermania-dotnet sync-map: replaces the items this map collection exported before (manifest: sidecar file, its id in
+   the map, one per export_source), keeps the rest: items placed in the game and items other .blends exported
 """
 from __future__ import annotations
 
 import datetime
 import glob
+import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import uuid
 from dataclasses import dataclass, field
 
 import bpy
@@ -24,7 +27,9 @@ from ..Dotnet import run_sync_map
 from ..Functions import (
     debug, fix_slash, get_abs_path, get_game_doc_path, get_game_doc_path_items, get_global_props, is_game_trackmania2020,
 )
-from ..FunctionsV2 import MAP_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, item_gbx_relative_path, store_exported_item_info
+from ..FunctionsV2 import (
+    MAP_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_map_collection, item_gbx_relative_path, store_exported_item_info,
+)
 from .params import params_to_payload, skin_outside_game_folder, waypoint_tag
 from .mediatracker import clips_payload
 from .proxies import PROXY_VANILLA, is_proxy, proxy_kind
@@ -52,18 +57,26 @@ class MapExportResult:
     output_path: str = ""
     needs_embeditems: dict[str, list[str]] = field(default_factory=dict)   # item (Items-relative) -> reasons
 
+    @property
+    def replaced(self) -> int:
+        """own items of the previous export (and game items taken over) that are not placed the same anymore"""
+        r = self.report
+        return r.get("Removed", 0) + r.get("Adopted", 0) - r.get("Unchanged", 0)
+
     def summary(self) -> str:
         r = self.report
         if not r:
             return ""
         new = r.get("Added", 0) - r.get("Unchanged", 0)
-        parts = [f"+{new} new", f"{r.get('Unchanged', 0)} unchanged", f"-{r.get('Removed', 0) - r.get('Unchanged', 0)} removed"]
+        parts = [f"+{new} new", f"{r.get('Unchanged', 0)} unchanged", f"-{self.replaced} removed"]
         if r.get("ClipsUpdated"):
             parts.append(f"{r['ClipsUpdated']} clips")
         if r.get("Adopted"):
             parts.append(f"{r['Adopted']} game items taken over")
         if r.get("RemovedOthers"):
             parts.append(f"-{r['RemovedOthers']} other items removed")
+        if r.get("KeptOtherBlends"):
+            parts.append(f"{r['KeptOtherBlends']} of other .blends kept")
         if r.get("ChangedInGame"):
             parts.append(f"{r['ChangedInGame']} changed in game (kept)")
         if r.get("SkippedDuplicates"):
@@ -84,6 +97,39 @@ def map_output_path(map_col: bpy.types.Collection) -> tuple[str, str | None]:
     return fix_slash(os.path.join(folder, f"{stem}{suffix}.Map.Gbx")), f"{stem}{suffix}"
 
 
+def separate_copied_map(map_col: bpy.types.Collection) -> None:
+    """a duplicated map collection has the ids of the original: exported into the same map, both would replace each
+    other's items. The first one (by name) keeps them"""
+    output = map_output_path(map_col)[0]
+    settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
+    for other in bpy.data.collections:
+        if other.name >= map_col.name or other.library is not None or not is_map_collection(other) \
+                or map_output_path(other)[0] != output:
+            continue
+        if getattr(other, CollectionProp.MAP_SETTINGS).source_id == settings.source_id:
+            settings.source_id = settings.taken_uids = ""
+        uids = {p.settings.uid for p in collect_map(other).placements}
+        for p in collect_map(map_col).placements:
+            if p.settings.uid in uids:
+                p.settings.uid = uuid.uuid4().hex
+
+
+def export_source(map_col: bpy.types.Collection) -> dict:
+    """who exports (dotnet MapExportSource): the id of the map collection, "" before its first export"""
+    settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
+    path = bpy.data.filepath
+    return {
+        "Id": settings.source_id,
+        "TakenUids": settings.taken_uids.split(),
+        "Info": {
+            "blend": os.path.basename(path),
+            "file": hashlib.sha1(os.path.normcase(os.path.realpath(path)).encode("utf-8")).hexdigest()[:16] if path else "",
+            "collection": map_col.name,
+            "exported": datetime.datetime.now().isoformat(timespec="seconds"),
+        },
+    }
+
+
 def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     result = MapExportResult()
     settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
@@ -96,6 +142,7 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
         result.errors.append(f"Map file not found: '{settings.map_file}'. Create the map in the game editor first")
         return result
 
+    separate_copied_map(map_col)
     content = collect_map(map_col)
     result.errors += content.errors
     result.warnings += content.warnings
@@ -136,11 +183,7 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
         "Embed": embed,
         "ItemsDir": fix_slash(get_game_doc_path_items()),   # drops stale embedded copies of local items
         "Clips": clips_payload(map_col, settings.origin_offset),
-        "Info": {
-            "blend": os.path.basename(bpy.data.filepath),
-            "collection": map_col.name,
-            "exported": datetime.datetime.now().isoformat(timespec="seconds"),
-        },
+        "Source": export_source(map_col),
     }
     res = run_sync_map(payload)
     debug("sync-map:", res.message)
@@ -154,7 +197,13 @@ def export_map(map_col: bpy.types.Collection) -> MapExportResult:
     result.warnings += [line[9:] for line in res.stdout.splitlines() if line.startswith("WARNING: ")]
     if result.report.get("PreviousManifest") == "missing":
         result.warnings.append("The map's Blendermania manifest file is not in Maps/_Blendermania/MapManifests "
-                               "(exported on another computer?): items of earlier exports were kept, not replaced")
+                               "(exported on another computer?): items of earlier exports that moved or were deleted "
+                               "since then are still in the map")
+    if result.report.get("PreviousBlend") and result.replaced > 0:
+        result.warnings.append(f"{result.replaced} items exported from '{result.report['PreviousBlend']}' were replaced: this "
+                               ".blend was saved from it and counts as the same one. To add items next to it, "
+                               "use a new .blend or a new map collection")
+    settings.source_id = result.report.get("Source") or settings.source_id
     result.output_path = output
     result.success = True
     settings.last_report = result.summary()

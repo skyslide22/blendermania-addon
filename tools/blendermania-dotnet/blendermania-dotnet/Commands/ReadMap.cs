@@ -19,6 +19,8 @@ public class ReadMapPayload
     public string ItemsDir { get; set; } = "";
     /// <summary>Folder of the manifest files (MapManifest).</summary>
     public string ManifestDir { get; set; } = "";
+    /// <summary>Map collection that asks (Update From Map): its placements are marked Own in the manifest.</summary>
+    public MapExportSource Source { get; set; } = new();
 }
 
 /// <summary>Map content for Blendermania (map import, export checks): info, items, manifest, embedded files.</summary>
@@ -49,7 +51,8 @@ public class ReadMap : ICommand
                 ExtractEmbedded(zip, input.ExtractEmbeddedTo, input.ItemsDir, extracted, extractErrors);
         }
 
-        var manifest = MapManifest.Read(map, input.ManifestDir, out var manifestStatus);
+        var manifests = MapManifests.Read(map, input.ManifestDir);
+        var manifest = manifests.Found.Count > 0 ? manifests.Merged(map, input.Source) : null;
         var result = new
         {
             map.MapName,
@@ -96,9 +99,12 @@ public class ReadMap : ICommand
                 Condition = c.Trigger.Condition.ToString(),
                 c.Trigger.ConditionValue,
             })).ToList(),
-            // json of the last Blendermania export (MapManifest, format 1 whatever was stored), null without
+            // json of the last Blendermania exports, all .blends together (MapManifest, format 1 whatever was stored), null without
             Manifest = manifest != null ? JsonSerializer.Serialize(manifest) : null,
-            ManifestStatus = manifestStatus,
+            // "missing": the asking collection's own (or an old version's) manifest file is not here; "partial": files of
+            // other .blends are not here (exported on another computer), their items look like game editor items
+            ManifestStatus = manifests.IsMissing(input.Source) ? "missing" : manifests.Missing.Count > 0 ? "partial"
+                : manifest != null ? "file" : "none",
             Embedded = embedded,
             // zip paths of the files now in ExtractEmbeddedTo (Item.Gbx and the shared parts they reference)
             Extracted = extracted,

@@ -212,7 +212,7 @@ class TM_PT_Animation_Preview(ViewPanelMixin, Panel):
     bl_label   = "Preview"
     bl_idname  = "TM_PT_Animation_Preview"
     locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
-    bl_order = 10  # Blendermania tab: settings 0, preview 10, manipulations 20, export 30, map 40, materials 50, asset library 60, textures 65, editor trails 70, NICE 80, imports 90
+    bl_order = 10  # Blendermania tab: settings 0, preview 10, manipulations 20, export 30, map 40, materials 50, asset library 60, textures 65, editor trails 70, NICE 80, imports 90, project 100
 
     @classmethod
     def view_poll(self, context):

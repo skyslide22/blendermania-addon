@@ -3,7 +3,8 @@
 - A .blend is declared an asset library by `Scene.tm_is_asset_library` (any scene). Only then the TM Asset tab
   is shown. The installed internal game assets blend counts as declared without the flag (releases predate it), and a
   file that already has own TM assets is declared once on load (files from before the flag existed).
-- Libraries live in Items/_Blendermania/Assets (utils/Folders.py); libraries in the old Items/_BlenderAssets are still
+- Libraries live in Items/_Blendermania/Assets (utils/Folders.py) or, shared with a project, in Items/<project>/_Assets
+  (utils/Projects.py; only the project of the open file is searched); libraries in the old Items/_BlenderAssets are still
   found and used, new ones are created in the new folder.
 - A declared, saved .blend inside one of these roots writes a marker file (MARKER_FILE) into its folder, so the
   Asset Library panel can list libraries without opening .blend files. Library = that folder (Blender asset
@@ -43,13 +44,19 @@ def _norm(path) -> str:
 
 
 def assets_root() -> Path | None:
-    """Items/_Blendermania/Assets: where new libraries go (None if the game Items folder is unknown)"""
+    """Items/_Blendermania/Assets: where new common libraries go (None if the game Items folder is unknown)"""
     from .Folders import assets_dir
     return assets_dir()
 
 
+def project_assets_root() -> Path | None:
+    """Items/<project>/_Assets (None: this file has no project)"""
+    from .Folders import project_assets_dir
+    return project_assets_dir()
+
+
 def assets_roots() -> list[Path]:
-    """all folders with libraries: Items/_Blendermania/Assets, then the old Items/_BlenderAssets"""
+    """all folders with libraries: the project's, Items/_Blendermania/Assets, then the old Items/_BlenderAssets"""
     from .Folders import asset_roots
     return asset_roots()
 
@@ -68,6 +75,10 @@ def addon_assets_library_root() -> Path | None:
 def is_inside_assets_root(filepath: str) -> bool:
     if not filepath:
         return False
+    from .Folders import PROJECT_ASSETS
+    from .Projects import project_folder_of
+    if (project := project_folder_of(filepath)) and _norm(filepath).startswith(_norm(project[0] / PROJECT_ASSETS) + os.sep):
+        return True         # library of any project, also if another one is set
     return any(_norm(filepath).startswith(_norm(root) + os.sep) for root in assets_roots())
 
 
@@ -160,14 +171,19 @@ def write_marker(filepath: str, declared: bool, assets: dict | None = None) -> N
 _scan_cache = {"time": 0.0, "root": None, "result": []}
 
 
+def invalidate_scan() -> None:
+    _scan_cache["time"] = 0.0
+
+
 def scan_libraries(force: bool = False) -> list[dict]:
-    """declared libraries below _Blendermania/Assets and the old _BlenderAssets: [{name, path, blends}]
+    """declared libraries below the asset roots: [{name, path, blends, project (True: library of this file's project)}]
     (cached 3 s, panels call this every redraw)"""
     roots = assets_roots()
     now = time.monotonic()
     if not force and _scan_cache["root"] == str(roots) and now - _scan_cache["time"] < 3.0:
         return _scan_cache["result"]
     result = []
+    project_root = project_assets_root()
     for root in (r for r in roots if r.is_dir()):
         def walk(folder: Path, depth: int):
             try:
@@ -180,7 +196,7 @@ def scan_libraries(force: bool = False) -> list[dict]:
                 sub = Path(e.path)
                 blends = [b for b in _read_marker(sub).get("blends", []) if (sub / b).is_file()]
                 if blends:
-                    result.append({"name": sub.name, "path": str(sub), "blends": blends})
+                    result.append({"name": sub.name, "path": str(sub), "blends": blends, "project": root == project_root})
                 elif depth < SCAN_DEPTH:
                     walk(sub, depth + 1)
         walk(root, 1)
@@ -257,9 +273,9 @@ def _save_userpref() -> None:
 # -----------------------------
 def validate_new_name(name: str) -> str | None:
     """error text or None"""
+    from .Folders import items_dir
     name = name.strip()
-    root = assets_root()
-    if root is None:
+    if assets_root() is None:
         return "Trackmania Items folder not found (check the Nadeo.ini setting)"
     if not name or not _NAME_RE.match(name):
         return "Use letters, digits, space, _ - . (starting with a letter or digit)"
@@ -267,19 +283,23 @@ def validate_new_name(name: str) -> str | None:
         return f"'{name}' is reserved"
     for r in assets_roots():
         if (r / name).exists():
-            return f"{r.parent.name}/{r.name}/{name} already exists" if r == root else f"_BlenderAssets/{name} already exists"
+            return f"{Path(os.path.relpath(r / name, items_dir())).as_posix()} already exists"
     return None
 
 
-def new_library_blend_path(name: str) -> Path:
+def new_library_blend_path(name: str, in_project: bool = False) -> Path:
     name = name.strip()
-    return assets_root() / name / f"{name}.blend"
+    root = project_assets_root() if in_project else None
+    return (root or assets_root()) / name / f"{name}.blend"
 
 
-def create_library(name: str) -> tuple[Path, object]:
+def create_library(name: str, in_project: bool = False) -> tuple[Path, object]:
     """new library WITHOUT touching the open file: an empty .blend written by a background Blender, declared by
     its marker (adopted as Scene.tm_is_asset_library when it is opened the first time), registered in the prefs"""
-    blend = new_library_blend_path(name)
+    blend = new_library_blend_path(name, in_project)
+    if in_project:
+        from .Projects import ensure_project, file_project
+        ensure_project(file_project())      # the library finds its project by the project file
     blend.parent.mkdir(parents=True)
     expr = ("import bpy\n"
             "bpy.ops.wm.read_homefile(use_empty=True)\n"

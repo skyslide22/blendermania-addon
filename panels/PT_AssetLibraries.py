@@ -24,12 +24,13 @@ ASSET_LIBRARY_INFO = (
     "",
     "Asset libraries",
     "-> all declared libraries found in Items/_Blendermania/Assets (and the old Items/_BlenderAssets)",
+    "-> with a project (Project panel) also the ones in Items/<Project>/_Assets",
     "-> Import: adds it to the Blender preferences (Asset Browser), import method Link",
     "-> Remove: removes it from the preferences, the files stay",
     "-> Edit: opens its .blend",
     "",
     "Create New Custom Asset Library",
-    "-> new empty .blend in Items/_Blendermania/Assets/<Name>/, declared and imported",
+    "-> new empty .blend in Items/_Blendermania/Assets/<Name>/ or the project, declared and imported",
     "----> the current file stays open, use Edit to open the new library",
     "",
     "Libraries to download: Material Library, Internal Game Assets, Helpful Plugins, Legacy Textures",
@@ -192,7 +193,7 @@ class TM_PT_AssetLibraries_Custom(_AssetLibrariesSub):
         elif not AL.is_inside_assets_root(bpy.data.filepath):
             sub = col.column(align=True)
             sub.scale_y = 0.8
-            sub.label(text="Not in Items/_Blendermania/Assets:", icon=ICON_INFO)
+            sub.label(text="Not in Items/_Blendermania/Assets or a project's _Assets:", icon=ICON_INFO)
             sub.label(text="works, but isn't listed below")
         if declared:
             col.label(text="Asset library (TM Asset tab shown)", icon=ICON_CHECKED)
@@ -224,7 +225,12 @@ class TM_PT_AssetLibraries_Custom(_AssetLibrariesSub):
             sub.scale_y = 0.8
             sub.label(text="No asset libraries found", icon=ICON_INFO)
         current = AL._norm(bpy.data.filepath) if bpy.data.filepath else None
-        for entry in libraries:
+        groups = AL.project_assets_root() is not None
+        shown = None
+        for entry in libraries:         # the project's come first
+            if groups and entry["project"] != shown:
+                shown = entry["project"]
+                col.label(text="Project" if shown else "Common")
             lib_box = col.box()
             lib_col = lib_box.column(align=True)
             registered = AL.find_registered(entry["path"])

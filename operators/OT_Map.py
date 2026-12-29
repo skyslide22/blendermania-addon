@@ -820,7 +820,7 @@ class TM_OT_MapRealMeshes(_MapLoadTask, bpy.types.Operator):
 
 
 class TM_OT_MapExport(bpy.types.Operator):
-    """Mirror the map collection into its map file: items of the previous export are replaced, items placed in the game editor stay"""
+    """Mirror the map collection into its map file: items this collection exported before are replaced, items placed in the game editor or exported from other .blends stay"""
     bl_idname = "tm.map_export"
     bl_label = "Export Map"
     bl_options = {"REGISTER"}

@@ -439,33 +439,37 @@ def run_convert_fx_to_json(gbx_path: str, output_path: str) -> DotnetExecResult:
     payload = {"GbxPath": gbx_path, "OutputPath": output_path}
     return _run_dotnet(CONVERT_FX_TO_JSON, json.dumps(payload, ensure_ascii=False))
 
-def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str) -> DotnetExecResult:
-    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines"""
+def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str, sounds_dir: str = "") -> DotnetExecResult:
+    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines.
+    sounds_dir: folder for sounds embedded in the item's fx (they get their own .Sound.Gbx, Sound assets). No bpy here,
+    this runs in threads"""
     payload = {
         "GbxPath": gbx_path,
         "MaterialLibraryPath": material_library_path,
         "GlbOutputPath": glb_output_path,
         "ConfigOutputPath": config_output_path,
     }
-    from .Folders import gbx_assets_sub
-    extract = gbx_assets_sub("ImportedSounds")    # sounds embedded in the item's fx -> own .Sound.Gbx (Sound assets)
-    if extract is not None:
-        payload["ExtractDirectory"] = str(extract)
+    if sounds_dir:
+        payload["ExtractDirectory"] = sounds_dir
     return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
 
 def run_sync_map(payload: dict) -> DotnetExecResult:
     """mirror placements into a map (map export), payload = blendermania-dotnet SyncMapPayload; stdout = json report"""
     return _run_dotnet_with_payload_file(SYNC_MAP, payload)
 
-def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "") -> DotnetExecResult:
+def run_read_map(map_path: str, blocks: bool = False, extract_embedded_to: str = "",
+                 source: dict | None = None) -> DotnetExecResult:
     """map content as json on stdout (items, manifest, embedded files, clips; blocks on request).
-    extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)"""
+    extract_embedded_to: folder the embedded files are written to (zip paths kept: <folder>/Items/...)
+    source: maps/export.py export_source, its placements are marked "Own" in the manifest"""
     from .Folders import map_manifests_dir
     manifests = map_manifests_dir()
     from .Functions import get_game_doc_path_items
     payload = {"MapPath": map_path, "Blocks": blocks, "ExtractEmbeddedTo": extract_embedded_to,
                "ItemsDir": get_game_doc_path_items() or "",     # embedded items the user has are not extracted
                "ManifestDir": str(manifests) if manifests else ""}
+    if source:
+        payload["Source"] = source
     if not blocks:
         return _run_dotnet(READ_MAP, json.dumps(payload, ensure_ascii=False))
     import tempfile

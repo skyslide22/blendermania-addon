@@ -1362,11 +1362,12 @@ def strip_ignore_prefix(name: str) -> str:
     return name
 
 def get_coll_relative_path(coll: bpy.types.Collection) -> str:
-    """path below Items (no extension), every collection with its export name if it has one"""
+    """path below Items (no extension), every collection with its export name if it has one, inside the project if set"""
     from .ExportNames import export_name_of
     names = get_collection_hierachy(coll.name, [coll.name])
     cols  = [bpy.data.collections.get(n) for n in names[:-1]] + [coll]
-    return '/'.join(export_name_of(c) if c is not None else safe_name(strip_ignore_prefix(n)) for n, c in zip(names, cols))
+    from .Projects import in_project
+    return in_project('/'.join(export_name_of(c) if c is not None else safe_name(strip_ignore_prefix(n)) for n, c in zip(names, cols)))
 
 def get_object_relative_path(obj: bpy.types.Object) -> str:
     return '/'.join(map(safe_name, get_collection_hierachy(obj.users_collection[0].name, [obj.name, obj.users_collection[0].name])))
@@ -1855,6 +1856,9 @@ def get_collection_of_first_selected_obj() -> bpy.types.Collection:
 def get_export_path():
     tm_props = get_global_props()
     export_work_path        = get_game_doc_path_work_items()
+    from .Projects import item_project
+    if item_project():          # the project is the export folder
+        return export_work_path
     if tm_props.LI_exportFolderType == "Custom":
         custom_path = tm_props.ST_exportFolder_MP if is_game_maniaplanet() else tm_props.ST_exportFolder_TM
         export_work_path = fix_slash(rebase_on_local_work_items(get_abs_path(bpy.path.abspath(custom_path))) + "/")

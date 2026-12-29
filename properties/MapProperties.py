@@ -91,8 +91,10 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         name="Existing Items",
         items=(
             (MAP_ITEMS_MIRROR, "Mirror",
-             "Replace the items of the previous map export with the current ones, items placed in the game editor stay"),
-            (MAP_ITEMS_REMOVE_ALL, "Remove All Items", "Remove every item of the map before placing"),
+             "Replace the items this map collection exported before with the current ones. Items placed in the game "
+             "editor and items exported from other .blend files stay"),
+            (MAP_ITEMS_REMOVE_ALL, "Remove All Items", "Remove every item of the map before placing, also those "
+             "exported from other .blend files"),
         ),
         default=MAP_ITEMS_MIRROR,
     )
@@ -123,6 +125,11 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         default=(0.0, 0.0, 8.0),
         subtype="TRANSLATION",
     )
+    # several .blends can export into one map: the map keeps one manifest per source id (utils/maps/export.py
+    # export_source), so an export only replaces its own items. taken_uids: placements a map import took over from other
+    # exports (space separated), so deleting one here removes it from the map too
+    source_id: StringProperty(default="", options={"HIDDEN"})
+    taken_uids: StringProperty(default="", options={"HIDDEN"})
     # "Items Placed in Game" of the map import (OWN / REFERENCE / SKIP): Update From Map handles new game items the same
     game_items: StringProperty(default="OWN", options={"HIDDEN"})
     last_report: StringProperty(name="Last Export", default="")

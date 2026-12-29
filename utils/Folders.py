@@ -8,6 +8,8 @@
         GbxAssets/          referenced by exported items, NOT safe to delete (LightAnims, ItemParts, FxEmitters)
         BugReports/         zips of the "Create Bug Report" button (utils/BugReport.py), safe to delete
 
+A file with a project (utils/Projects.py) uses Items/<project>/ instead: _Gbx/ for GbxAssets, _Assets/ for its libraries.
+
 Older versions wrote to Items/_BlenderAssets/... and Items/_Shared/...; nothing is moved (decision 2026-12-13):
 an existing install / library is used where it is (install_dir), new installs and new files go to the new layout.
 Work/, Skins/ and %APPDATA% are not part of this. Maps/_Blendermania/MapManifests holds the map export manifests
@@ -36,6 +38,13 @@ GBX_IMPORT_CACHE = "GbxImport"
 LIGHT_ANIMS = "LightAnims"
 ITEM_PARTS = "ItemParts"
 FX_EMITTERS = "FxEmitters"
+
+# project folders, Items/<project>/ (utils/Projects.py)
+PROJECT_FILE = "blendermania_project.json"
+PROJECT_ASSETS = "_Assets"
+PROJECT_GBX = "_Gbx"
+PROJECT_BLENDS = "Blends"
+PROJECT_LINKS = "Links"         # in _Gbx: one record per folder link (AssetFolderLinks)
 
 # where older versions wrote (read only: still found and used, never written for new things)
 OLD_ASSETS = "_BlenderAssets"
@@ -121,9 +130,26 @@ def old_shared_dir() -> Path | None:
     return _under(OLD_SHARED)
 
 
+def project_assets_dir() -> Path | None:
+    """Items/<project>/_Assets of the project set in this .blend"""
+    from .Projects import file_project, project_dir
+    folder = project_dir(file_project())
+    return folder / PROJECT_ASSETS if folder is not None else None
+
+
 def asset_roots() -> list[Path]:
-    """folders that may hold asset libraries: the new Assets folder first, then the old _BlenderAssets"""
-    return [p for p in (assets_dir(), old_assets_dir()) if p is not None]
+    """folders that may hold asset libraries: the project's, the common Assets folder, then the old _BlenderAssets"""
+    return [p for p in (project_assets_dir(), assets_dir(), old_assets_dir()) if p is not None]
+
+
+def project_of(path) -> Path | None:
+    """folder with a project file at or above path (no bpy: also called by the convert threads)"""
+    path = Path(path)
+    return next((p for p in (path, *path.parents) if (p / PROJECT_FILE).is_file()), None)
+
+
+def same_path(a, b) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def install_dir(name: str) -> Path | None:
@@ -146,6 +172,10 @@ def cache_sub(name: str) -> Path | None:
 
 
 def gbx_assets_sub(name: str) -> Path | None:
+    """folder for files exported items reference: in the project of this .blend, else the common GbxAssets"""
+    from .Projects import active_dir
+    if (project := active_dir()) is not None:
+        return project / PROJECT_GBX / name
     return _under(ROOT, GBX_ASSETS, name)
 
 
@@ -211,6 +241,9 @@ GbxAssets/   NOT SAFE TO DELETE: items you exported reference these files.
              If deleted, export the items again (maps with embedded items are not affected).
 
 BugReports/  SAFE TO DELETE: zips made with the "Create Bug Report" button.
+
+Projects: a .blend with a project (Project panel) writes the files of GbxAssets to Items/<project>/_Gbx instead, the
+asset libraries of the project are in Items/<project>/_Assets.
 
 Older Blendermania versions used Items/_BlenderAssets and Items/_Shared. Libraries and installs there are still
 used, and items exported earlier may still reference files there: only delete them if you know they are unused.
