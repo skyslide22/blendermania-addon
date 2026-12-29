@@ -88,6 +88,8 @@ def _generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg.IconBadges = _get_icon_badge_config(tm_props, collection)
 
     cfg.DisableAutoCreateSound = getattr(collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, False)
+    cfg.MovingMeshSharing = MovingMeshSharingMode(getattr(collection, CollectionProp.MOVING_MESH_SHARING, "Auto"))
+    cfg.DiscardAttachedCollision = tm_props.CB_discardAttachedCollision
     cfg.Assets = list(assets.values())
     if cfg.ParticleFx and tm_props.CB_shareFxEmitters:
         cfg.FxEmitterFolder = _get_fx_emitter_folder(cfg.Assets)

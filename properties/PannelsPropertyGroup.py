@@ -319,6 +319,11 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
                     "and count once for all items in the same folder (position, timing and colour can differ). "
                     "The items need these files, like their textures. Off: every item holds its own copies",
         default=True)
+    CB_discardAttachedCollision : BoolProperty(name="Discard collision of relative groups",
+        description="Moving groups with a Parent Group have no collision in the game. On: their collision shape is left out "
+                    "of the item (one tiny placeholder instead, the game needs one), which makes it smaller. "
+                    "Shared parts keep theirs. Off: the shapes are written, although nothing hits them",
+        default=True)
     # a dyna needs collision (the game crashes without): what the converter generates for a moving group that has none
     # of its own and no collision-only shared part in it. Real collision, so only on request (not guaranteed unhittable)
     LI_movingMissingCollision : EnumProperty(name="Moving Group w/o Collision",

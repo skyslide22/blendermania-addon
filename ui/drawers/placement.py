@@ -25,6 +25,10 @@ def _draw_valid_for_group_row(layout, item, index):
 def _patch_layout_added(owner, item, index):
     if not item.name:
         item.name = f"Patch Layout {index + 1}"
+    # the first layout, later ones copy the selected one. Not the default of the property: saved layouts that were never
+    # changed from Left/Right would turn with it
+    if index == 0:
+        item.fillDirection = 'FRONT/BACK'
 
 # register method for ui
 def register_placement_callbacks():

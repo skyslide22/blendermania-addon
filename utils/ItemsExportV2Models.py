@@ -237,6 +237,13 @@ class ItemConversionOptions(IntFlag):
     SkipStaticItemGrouping = 1 << 2, # todo later
 
 
+class MovingMeshSharingMode(str, Enum):
+    """how moving groups with the same mesh but different anchors share it (C# MovingMeshSharing)"""
+    Auto = "Auto"                    # only what needs no additional moving object
+    KeepCollision = "KeepCollision"  # mesh attached to a carrier that keeps the collision
+    NoCollision = "NoCollision"      # mesh + collision attached: not hittable
+
+
 
 class MeshFlags(IntFlag):
     None_ = 0
@@ -677,6 +684,8 @@ class ItemConfig:
     Scale: float = 1.0
     ScaleOptions: ScaleConfig | None = None
     DisableAutoCreateSound: bool | None = False
+    MovingMeshSharing: MovingMeshSharingMode = MovingMeshSharingMode.Auto
+    DiscardAttachedCollision: bool = False   # moving groups with a parent group: placeholder instead of their shape
     Materials: list[MaterialConfig] = field(default_factory=list)
     Meshes: list[MeshConfig] = field(default_factory=list)
     Lights: list[LightConfig] = field(default_factory=list)

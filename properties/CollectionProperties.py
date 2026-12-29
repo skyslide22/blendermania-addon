@@ -472,6 +472,19 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))
 
+    setattr(bpy.types.Collection, CollectionProp.MOVING_MESH_SHARING, EnumProperty(
+        name="Share Moving Meshes",
+        description="How moving groups with the same mesh, but a different anchor to it, store that mesh",
+        items=[
+            ("Auto", "Auto", "Share a mesh when it costs nothing: same anchor, or a group that only slides or stands still. "
+                             "Turning groups with different anchors each store their own copy"),
+            ("KeepCollision", "Keep Collision", "The visual mesh gets shared by creating an additional moving group container. "
+                                                "The collision shape is copied per group"),
+            ("NoCollision", "No Collision", "The visual mesh and the collision shape get shared by creating an additional "
+                                            "moving group container. Smallest item, but cars drive through these groups"),
+        ],
+        default="Auto"))
+
     setattr(bpy.types.Collection, CollectionProp.SHARED_PARTS, BoolProperty(
         name="Shared Parts", default=False,
         description="Keep reused content in separate files: every collection instance of this item is exported once as a "

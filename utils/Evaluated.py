@@ -10,7 +10,7 @@ linked into a temporary scene; the ui never does that, it shows the unmodified o
 """
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, Iterable, NamedTuple
 
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
@@ -42,6 +42,7 @@ class _Offscreen:
         self.scene = None
         self.problems: list[tuple[str, str]] = []
         self.lines: dict[int, tuple[Lines, str | None]] = {}
+        self.group_lines: dict[tuple, GroupLines] = {}
         self.points: dict[int, list[Matrix]] = {}
 
     def read(self, obj: bpy.types.Object, fn: Callable):
@@ -223,15 +224,13 @@ def _curves_lines(curves) -> Lines:
     return lines
 
 
-def _edge_lines(mesh) -> Lines:
-    """chains of the edges without faces (Array, Mirror, Curve, ... turn a curve into edges). A chain starts at its first
-    vertex, so it keeps the direction of the curve; vertices with more than two edges end chains"""
+def _chains(edges: Iterable[tuple[int, int]]) -> tuple[list[list[int]], bool]:
+    """(vertex indices of every chain of edges, whether chains meet). A chain starts at its first vertex; vertices with
+    more than two edges end chains, a closed chain ends with its first vertex"""
     neighbours: dict[int, list[int]] = {}
-    for e in mesh.edges:
-        if e.is_loose:
-            a, b = e.vertices
-            neighbours.setdefault(a, []).append(b)
-            neighbours.setdefault(b, []).append(a)
+    for a, b in edges:
+        neighbours.setdefault(a, []).append(b)
+        neighbours.setdefault(b, []).append(a)
     used: set[frozenset] = set()
     chains = []
 
@@ -254,7 +253,14 @@ def _edge_lines(mesh) -> Lines:
         for n in sorted(neighbours[v]):
             if frozenset((v, n)) not in used:
                 follow(v, n)
-    return [[mesh.vertices[i].co.copy() for i in chain] for chain in sorted(chains)]
+    return sorted(chains), any(len(n) > 2 for n in neighbours.values())
+
+
+def _edge_lines(mesh) -> Lines:
+    """chains of the edges without faces (Array, Mirror, Curve, ... turn a curve into edges), in the direction of the
+    curve (see _chains)"""
+    chains, _meet = _chains(tuple(e.vertices) for e in mesh.edges if e.is_loose)
+    return [[mesh.vertices[i].co.copy() for i in chain] for chain in chains]
 
 
 def _read_lines(ev, _depsgraph) -> tuple[Lines, bool]:
@@ -270,9 +276,10 @@ _ui_lines: dict[int, tuple[Lines, str | None]] = {}
 _ui_points: dict[int, list[Matrix]] = {}
 
 
-def clear_cache() -> None:
+def clear_cache(depsgraph=None) -> None:
     _ui_lines.clear()
     _ui_points.clear()
+    _forget_changed_groups(depsgraph)
 
 
 def _modified_lines(obj: bpy.types.Object) -> tuple[Lines, str | None]:
@@ -298,6 +305,105 @@ def modified_curve_lines(obj: bpy.types.Object) -> Lines | None:
     if not is_shaped_by_evaluation(obj):
         return None
     return _modified_lines(obj)[0] or None
+
+
+# -----------------------------
+# lines of vertex groups
+# -----------------------------
+class GroupLine(NamedTuple):
+    points: list[Vector]
+    normals: list[Vector]       # per point, zero for a vertex without faces
+
+
+class GroupLines(NamedTuple):
+    lines: list[GroupLine]      # longest first; vertices have no order, so the direction of a line means nothing
+    branched: bool              # lines of the group meet: it is not clear which way they run
+
+
+# reading weights costs a python loop over all vertices: kept until the geometry of the object changes, not only until
+# the next depsgraph update (the preview makes one per frame). Keys: (object session_uid, group, modifiers included)
+_ui_group_lines: dict[tuple, GroupLines] = {}
+
+
+def _forget_changed_groups(depsgraph) -> None:
+    if not _ui_group_lines:
+        return
+    if depsgraph is None:
+        _ui_group_lines.clear()
+        return
+    # .original: the evaluated copies in updates have no session_uid
+    changed = {u.id.original.session_uid for u in depsgraph.updates
+               if u.is_updated_geometry and isinstance(u.id, bpy.types.Object)}
+    for key in [k for k in _ui_group_lines if k[0] in changed]:
+        del _ui_group_lines[key]
+
+
+def _group_vertices(mesh, vertex_groups, name: str) -> list[int]:
+    """vertices with the full weight of the group (its highest one): Subdivision gives the vertices it adds next to the
+    line a part of it. Geometry nodes can turn a group into an attribute"""
+    group = vertex_groups.get(name)
+    if group is not None:
+        index = group.index
+        weights = [(v.index, g.weight) for v in mesh.vertices for g in v.groups if g.group == index]
+    else:
+        attribute = mesh.attributes.get(name)
+        if attribute is None or attribute.domain != 'POINT' or attribute.data_type not in ('FLOAT', 'BOOLEAN'):
+            return []
+        weights = [(i, float(d.value)) for i, d in enumerate(attribute.data)]
+    full = max((w for _i, w in weights), default=0.0)
+    return [i for i, w in weights if w >= full * 0.99] if full > 0.0 else []
+
+
+def _read_group_lines(mesh, vertex_groups, name: str) -> GroupLines:
+    import numpy as np
+    inside = np.zeros(len(mesh.vertices), dtype=bool)
+    inside[_group_vertices(mesh, vertex_groups, name)] = True
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
+    mesh.edges.foreach_get("vertices", edges)
+    edges = edges.reshape(-1, 2)
+    chains, branched = _chains(edges[inside[edges].all(axis=1)].tolist())
+    corners = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", corners)
+    has_face = np.zeros(len(mesh.vertices), dtype=bool)
+    has_face[corners] = True
+    lines = [GroupLine([mesh.vertices[i].co.copy() for i in chain],
+                       [mesh.vertices[i].normal.copy() if has_face[i] else Vector() for i in chain]) for chain in chains]
+
+    def length(line: GroupLine) -> float:
+        return round(sum((b - a).length for a, b in zip(line.points, line.points[1:])), 3)
+    return GroupLines(sorted(lines, key=length, reverse=True), branched)
+
+
+def _evaluated_group_lines(obj: bpy.types.Object, name: str) -> GroupLines | None:
+    def read(ev, _depsgraph):
+        geometry = ev.evaluated_geometry()      # owns the mesh: has to live as long as it
+        mesh = geometry.mesh
+        return _read_group_lines(mesh, ev.vertex_groups, name) if mesh is not None else GroupLines([], False)
+    return read_evaluated(obj, read, geometry=True)
+
+
+def vertex_group_lines(obj: bpy.types.Object, name: str) -> GroupLines:
+    """the lines the vertices of a vertex group make along the edges of the mesh, in object space, after modifiers
+    (before them if Blender does not evaluate the object: group_lines_hint)"""
+    cache = _offscreen.group_lines if _offscreen is not None else _ui_group_lines
+    shaped = is_shaped_by_evaluation(obj)
+    if shaped:
+        key = (obj.session_uid, name, True)
+        if key not in cache and (read := _evaluated_group_lines(obj, name)) is not None:
+            cache[key] = read
+        if key in cache:
+            return cache[key]
+    key = (obj.session_uid, name, False)
+    if key not in cache:
+        cache[key] = _read_group_lines(obj.data, obj.vertex_groups, name)
+    return cache[key]
+
+
+def group_lines_hint(obj: bpy.types.Object) -> str | None:
+    """ui: why the modifiers of a mesh are not included in vertex_group_lines"""
+    if not is_shaped_by_evaluation(obj) or read_evaluated(obj, lambda ev, _: bool(ev.evaluated_geometry())) is not None:
+        return None
+    return DISABLED if obj.hide_viewport else NOT_EVALUATED
 
 
 # -----------------------------

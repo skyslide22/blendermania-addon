@@ -241,8 +241,8 @@ class TM_OT_Items_Attachment_SelectSources(Operator):
 CREATE_TARGETS = [
     ("TARGET", "Source", "The source's object / collection"),
     ("REFERENCE", "Reference", "The reference curve of the source"),
-    ("EDGE_A", "Edge A", "Edge A curve of the patch"),
-    ("EDGE_B", "Edge B", "Edge B curve of the patch"),
+    ("EDGE_A", "Edge Inner", "Inner edge curve of the patch"),
+    ("EDGE_B", "Edge Outer", "Outer edge curve of the patch"),
     ("PROFILE", "Profile Curve", "Profile curve of the patch, halfway between its edges"),
 ]
 
@@ -359,7 +359,7 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
             owner = patch.id_data
             container = get_or_create_container(owner, PATCHES_KEY, "Patches")
             offset = Vector((0.0, 0.0, 0.0)) if self.target == "EDGE_A" else Vector((2.0, 0.0, 0.0))
-            made = _new_curve(f"{patch.name} {self.target[-1]}", cursor + offset, Vector((0.0, 1.0, 0.0)))
+            made = _new_curve(f"{patch.name} {'Inner' if self.target == 'EDGE_A' else 'Outer'}", cursor + offset, Vector((0.0, 1.0, 0.0)))
             container.objects.link(made)
             setattr(patch, self.target.lower(), made)
         elif self.target == "PROFILE":
@@ -369,7 +369,7 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
             patch = entry.id_data.path_resolve(entry.path_from_id().rsplit(".profile_curves", 1)[0])
             made = _new_profile_curve(patch, f"{patch.name} Profile")
             if made is None:
-                self.report({'ERROR'}, "The patch needs edge A and edge B first")
+                self.report({'ERROR'}, "The patch needs an inner and an outer edge first")
                 return {'CANCELLED'}
             get_or_create_container(entry.id_data, PATCHES_KEY, "Patches").objects.link(made)
             entry.curve = made
@@ -421,7 +421,8 @@ class TM_OT_Items_Attachment_CreateSource(Operator):
 class TM_OT_Items_Patch_SwapEdges(Operator):
     bl_idname = "view3d.tm_patch_swap_edges"
     bl_label = "Swap Edges"
-    bl_description = "Swap edge A and edge B (the patch side U 0 / U 1 changes)"
+    bl_description = ("Swap the inner and the outer edge: the items placed on this patch face the other way (yellow "
+                      "arrow), run direction and up stay")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -430,6 +431,8 @@ class TM_OT_Items_Patch_SwapEdges(Operator):
             self.report({'ERROR'}, "No patch in context")
             return {'CANCELLED'}
         patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
+        patch.edge_a_vertex_group, patch.edge_b_vertex_group = patch.edge_b_vertex_group, patch.edge_a_vertex_group
+        patch.edges_swapped = not patch.edges_swapped
         _redraw_viewports(context)
         return {'FINISHED'}
 
@@ -437,41 +440,6 @@ class TM_OT_Items_Patch_SwapEdges(Operator):
 def _redraw_viewports(context):
     for area in context.screen.areas if context.screen else ():
         area.tag_redraw()
-
-
-class TM_OT_Items_Patch_FlipUp(Operator):
-    bl_idname = "view3d.tm_patch_flip_up"
-    bl_label = "Flip Up"
-    bl_description = ("Turn the items placed on this patch upside down (their up = run direction x edge A->B). "
-                      "Done by Reverse Direction or Swap Edges, whichever keeps the item front (yellow arrow)")
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, context):
-        from ..utils.Attachments import patch_frame
-        patch = getattr(context, "tm_patch", None)
-        if patch is None:
-            self.report({'ERROR'}, "No patch in context")
-            return {'CANCELLED'}
-        before = patch_frame(patch)
-        if before is None:
-            self.report({'ERROR'}, "The patch needs edge A and edge B")
-            return {'CANCELLED'}
-        front = before[4]
-        patch.reverse = not patch.reverse
-        after = patch_frame(patch)
-        keep_reverse = after is not None and after[4].dot(front)
-        patch.reverse = not patch.reverse
-        patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a
-        after = patch_frame(patch)
-        keep_swap = after is not None and after[4].dot(front)
-        if keep_reverse is not None and keep_reverse > keep_swap + 1e-6:
-            patch.edge_a, patch.edge_b = patch.edge_b, patch.edge_a   # undo the swap, reverse instead
-            patch.reverse = not patch.reverse
-            self.report({'INFO'}, "Flipped up by reversing the direction")
-        else:
-            self.report({'INFO'}, "Flipped up by swapping the edges")
-        _redraw_viewports(context)
-        return {'FINISHED'}
 
 
 class TM_OT_Items_Attachment_HidePlaceholder(Operator):

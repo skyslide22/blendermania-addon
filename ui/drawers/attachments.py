@@ -22,7 +22,7 @@ from ...utils.Attachments import (
     get_item_attachment_warnings, get_slots, get_slot_matrices_cached, get_source_matrices, get_slot_owner, get_slot_warnings,
     get_attachment_placeholder_kind, get_placeholder_object, source_used_spacings,
     get_patches, get_patch_edges, get_patch_profiles, get_patch_warnings, patch_frame,
-    get_evaluation_hints, get_slot_hints, patch_objects,
+    get_patch_hints, get_slot_hints, is_outer_first,
 )
 from ...utils.FunctionsV2 import (
     get_item_root, is_attachments_collection, is_collection_ignored, is_inside_attachments_collection,
@@ -244,7 +244,8 @@ def _draw_patches():
             continue
         a, b = edges
         profiles = get_patch_profiles(patch, edges)
-        for pts, c in ((a, _PATCH_COLOR_A), (b, _PATCH_COLOR_B), *((p, _PATCH_COLOR_RUNG) for p in profiles)):
+        inner, outer = (b, a) if is_outer_first(patch) else (a, b)
+        for pts, c in ((inner, _PATCH_COLOR_A), (outer, _PATCH_COLOR_B), *((p, _PATCH_COLOR_RUNG) for p in profiles)):
             for p, q in zip(pts, pts[1:]):
                 pos += [p[:], q[:]]
                 col += [c, c]
@@ -561,12 +562,18 @@ def draw_attachment_slots(layout, owner):
                        show_move=True, show_clipboard=True,
                        copy_on_add=WIDGET_NEW_ENTRY_MODE_SELECTED)
         if not props.patches:
-            body.label(text="Strips between 2 curves, PlacementClass items snap onto them", icon='INFO')
+            body.label(text="Strips between 2 curves or vertex groups, PlacementClass items snap onto them", icon='INFO')
+
+
+def _line_icon(obj):
+    return 'MESH_DATA' if obj is not None and obj.type == 'MESH' else 'MOD_CURVE'
 
 
 def _draw_profile_curve(layout, entry, index):
     row = layout.row(align=True)
-    row.prop(entry, "curve", text="", icon='MOD_CURVE')
+    row.prop(entry, "curve", text="", icon=_line_icon(entry.curve))
+    if entry.curve is not None and entry.curve.type == 'MESH':
+        row.prop_search(entry, "vertex_group", entry.curve, "vertex_groups", text="")
     if entry.curve is None:
         row.context_pointer_set("tm_patch_profile", entry)
         row.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = "PROFILE"
@@ -577,7 +584,7 @@ def _draw_profile_curves(layout, patch):
     header.label(text=f"Profile Curves ({len(patch.profile_curves)})", icon='IPO_ELASTIC')
     if body is not None:
         if not patch.profile_curves:
-            body.label(text="None: straight from edge A to edge B", icon='INFO')
+            body.label(text="None: straight from the inner to the outer edge", icon='INFO')
         item_list(body,
                   patch,
                   "profile_curves",
@@ -596,30 +603,36 @@ def _draw_patch_detail(layout, patch, index):
     row.operator("view3d.tm_attachment_select_sources", text="", icon='RESTRICT_SELECT_OFF')
     box.prop(patch, "group")
     col = box.column(align=True)
-    for prop, target in (("edge_a", "EDGE_A"), ("edge_b", "EDGE_B")):
-        r = col.row(align=True)
-        r.prop(patch, prop, icon='MOD_CURVE')
-        if getattr(patch, prop) is None:
+    for prop, target, label in (("edge_a", "EDGE_A", "Edge Inner"), ("edge_b", "EDGE_B", "Edge Outer")):
+        split = col.split(factor=0.25, align=True)
+        split.label(text=label)
+        r = split.row(align=True)
+        obj = getattr(patch, prop)
+        r.prop(patch, prop, text="", icon=_line_icon(obj))
+        if obj is not None and obj.type == 'MESH':
+            r.prop_search(patch, f"{prop}_vertex_group", obj, "vertex_groups", text="")
+        if obj is None:
             sub = r.row(align=True)
             sub.context_pointer_set("tm_patch", patch)
             sub.operator("view3d.tm_attachment_create_source", text="", icon='ADD').target = target
     _draw_profile_curves(box, patch)
     row = box.row(align=True)
     row.context_pointer_set("tm_patch", patch)
-    row.prop(patch, "reverse", toggle=True, icon='ARROW_LEFTRIGHT')
+    row.prop(patch, "turn_around", toggle=True, icon='ARROW_LEFTRIGHT')
     row.operator("view3d.tm_patch_swap_edges", icon='UV_SYNC_SELECT')
-    row.operator("view3d.tm_patch_flip_up", icon='MOD_MIRROR')
+    row.prop(patch, "flip_up", toggle=True, icon='MOD_MIRROR')
     edges = get_patch_edges(patch)
     if edges is not None:
-        length = sum((q - p).length for p, q in zip(edges[0], edges[0][1:]))
-        box.label(text=f"{len(edges[0])} points per edge, edge A {length:.2f} m", icon='INFO')
+        inner = edges[1 if is_outer_first(patch) else 0]
+        length = sum((q - p).length for p, q in zip(inner, inner[1:]))
+        box.label(text=f"{len(edges[0])} points per edge, inner edge {length:.2f} m", icon='INFO')
         frame = patch_frame(patch, edges)
         if frame is not None and frame[3].z < 0.0:
             box.label(text="Items are placed upside down (item up points down)", icon='ERROR')
         if patch.show_preview:
             box.label(text="Arrows: white run, blue item up (red: down), yellow front", icon='ORIENTATION_GIMBAL')
     _draw_warnings(box, get_patch_warnings(patch))
-    _draw_hints(box, get_evaluation_hints(patch_objects(patch)))
+    _draw_hints(box, get_patch_hints(patch))
     adv = box.column(align=True)
     adv.prop(patch, "point_spacing")
     adv.prop(patch, "frame_yaw")

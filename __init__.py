@@ -240,6 +240,7 @@ classes = (
     TM_PT_ItemCollection_Placement,
     TM_PT_ItemCollection_AttachmentSlots,
     TM_PT_ItemCollection_LOD,
+    TM_PT_ItemCollection_MovingMeshes,
     TM_PT_ItemCollection_Icon,
     TM_PT_ItemCollection_Advanced,
 
@@ -328,7 +329,6 @@ classes = (
     TM_OT_Items_Attachment_HidePlaceholder,
     TM_OT_Items_Attachment_SelectSources,
     TM_OT_Items_Patch_SwapEdges,
-    TM_OT_Items_Patch_FlipUp,
     TM_OT_Items_Attachment_CreateSource,
 
     # Export Options V2

@@ -173,6 +173,25 @@ def _poll_generator(self, obj):
 def _poll_curve(self, obj):
     return obj.type == 'CURVE' and _in_storage(self, obj)
 
+def _poll_patch_line(self, obj):
+    """a curve of the own _attachments_ collection, or a mesh (vertex group) of the item / variant itself or from there"""
+    if obj.type != 'MESH':
+        return _poll_curve(self, obj)
+    owner = self.id_data
+    return _in_storage(self, obj) or (isinstance(owner, bpy.types.Collection) and owner.all_objects.get(obj.name) is obj)
+
+def _redraw_patch_preview(self, context):
+    """the patch outline / arrows are drawn by a viewport handler: redraw after a change"""
+    for area in getattr(context.screen, "areas", ()) if context and context.screen else ():
+        if area.type == 'VIEW_3D':
+            area.tag_redraw()
+
+def _vertex_group_property(name: str):
+    return StringProperty(
+        name=name, update=_redraw_patch_preview,
+        description="Vertex group of the mesh: one line of vertices joined by edges. The order of the vertices doesn't "
+                    "matter; modifiers are included")
+
 def _on_kind_changed(self, context):
     # a new curve source: fill along the curve, on the curve, every 4 m (a PatchFill defaults to across/centre)
     if self.kind == SOURCE_CURVE and not self.get("fill_initialised"):
@@ -215,10 +234,10 @@ class AttachmentSlotSourceProperties(bpy.types.PropertyGroup):
     # curve
     curve: PointerProperty(
         name="Curve", type=bpy.types.Object, poll=_poll_curve,
-        description="Curve the points are generated along (edge A of the patch), every spline is filled")
+        description="Curve the points are generated along (inner edge of the patch), every spline is filled")
     reference: PointerProperty(
         name="Reference", type=bpy.types.Object, poll=_poll_curve,
-        description="Curve sources: optional second curve (edge B), across direction, Pos (norm) moves the points "
+        description="Curve sources: optional second curve (outer edge), across direction, Pos (norm) moves the points "
                     "toward it; spline i pairs with its spline i (or its first spline). "
                     "Point sources: the curve Toward Reference turns the points to")
     fill: PointerProperty(name="Fill", type=PatchFillProperties)
@@ -262,37 +281,35 @@ def _patch_group_search(self, context, edit_text):
     return [g for g in PLACEMENT_KNOWN_PATCH_GROUPS if edit_text.lower() in g.lower()]
 
 
-def _redraw_patch_preview(self, context):
-    """the patch outline / arrows are drawn by a viewport handler: redraw after a change"""
-    for area in getattr(context.screen, "areas", ()) if context and context.screen else ():
-        if area.type == 'VIEW_3D':
-            area.tag_redraw()
-
-
 class PatchProfileCurveProperties(bpy.types.PropertyGroup):
-    """curve(s) on the surface between the edges of a patch"""
+    """curve(s) on the surface between the edges of a patch: a curve object or a vertex group of a mesh"""
     curve: PointerProperty(
-        name="Profile Curve", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
-        description="Curve on the surface between edge A and edge B, running along the patch like them. Every spline "
-                    "(also from modifiers like Array) is one profile curve. Order and direction don't matter")
+        name="Profile Curve", type=bpy.types.Object, poll=_poll_patch_line, update=_redraw_patch_preview,
+        description="Curve on the surface between the inner and the outer edge, running along the patch like them, or a mesh with "
+                    "a vertex group. Every spline (also from modifiers like Array) or separate line of vertices is one "
+                    "profile curve. Order and direction don't matter")
+    vertex_group: _vertex_group_property("Vertex Group")
 
 
 class ItemPatchProperties(bpy.types.PropertyGroup):
-    """a placement patch of the item: the strip between edge A and edge B, PlacementClass items whose compatible
+    """a placement patch of the item: the strip between edge A (ui: inner) and edge B (outer), PlacementClass items whose compatible
     groups contain the group snap onto it (like on a block border). Written as a CPlugPlacementPatch."""
     name: StringProperty(name="Name", default="Patch")
     group: StringProperty(
         name="Group", default="Border", search=_patch_group_search, search_options={'SUGGESTION'},
         description="Patch group: items with this group in their Compatible Groups (Placement) snap onto the patch")
     edge_a: PointerProperty(
-        name="Edge A", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
-        description="Curve of edge A (U = 0); V runs from its first to its last point")
+        name="Edge Inner", type=bpy.types.Object, poll=_poll_patch_line, update=_redraw_patch_preview,
+        description="Curve of the inner edge (U = 0); V runs from its first to its last point. Or a mesh of the item with a "
+                    "vertex group: V then runs so that items stand on the faces")
+    edge_a_vertex_group: _vertex_group_property("Edge Inner Vertex Group")
     edge_b: PointerProperty(
-        name="Edge B", type=bpy.types.Object, poll=_poll_curve, update=_redraw_patch_preview,
-        description="Curve of edge B (U = 1), same direction as edge A")
+        name="Edge Outer", type=bpy.types.Object, poll=_poll_patch_line, update=_redraw_patch_preview,
+        description="Curve of the outer edge (U = 1), same direction as the inner edge. Or a mesh of the item with a vertex group")
+    edge_b_vertex_group: _vertex_group_property("Edge Outer Vertex Group")
     profile_curves: CollectionProperty(
         name="Profile Curves", type=PatchProfileCurveProperties,
-        description="Curves on the surface between the edges (humps, bowls); none: straight from edge A to edge B")
+        description="Curves on the surface between the edges (humps, bowls); none: straight from the inner to the outer edge")
     point_spacing: FloatProperty(
         name="Point Spacing", default=1.0, update=_redraw_patch_preview, min=0.05, soft_max=8.0, unit='LENGTH',
         description="Both edges are resampled with the same number of points, about this far apart (vanilla blocks: 1 m)")
@@ -300,10 +317,19 @@ class ItemPatchProperties(bpy.types.PropertyGroup):
         name="Frame Yaw", default=90.0, update=_redraw_patch_preview, soft_min=-180.0, soft_max=180.0,
         description="Rotation of the patch frame around up in degrees (vanilla borders 90, curved roads 0, tops 180). "
                     "Effect not fully known yet")
-    reverse: BoolProperty(
+    # each changes one arrow of the preview only, see Attachments.get_patch_edges / patch_yaw
+    turn_around: BoolProperty(
         name="Reverse Direction", default=False, update=_redraw_patch_preview,
-        description="Run the patch the other way (from the last to the first curve point): the items snapping onto "
-                    "it face the other direction. The curves are not changed")
+        description="Run the patch the other way (white arrow), items keep their up and front. Their position across "
+                    "the patch is then measured from the other edge. The curves are not changed")
+    flip_up: BoolProperty(
+        name="Flip Up", default=False, update=_redraw_patch_preview,
+        description="Turn the items placed on this patch upside down (blue / red arrow), run direction and front stay. "
+                    "Their position across the patch is then measured from the other edge")
+    # not in the ui. Set by Swap Edges: run and up stay those of the edges before the swap, the front turns
+    edges_swapped: BoolProperty(default=False, options={'HIDDEN'}, update=_redraw_patch_preview)
+    # not in the ui: only the run direction, so up changes with it. Older files, where it was the Reverse Direction button
+    reverse: BoolProperty(default=False, options={'HIDDEN'}, update=_redraw_patch_preview)
     show_preview: BoolProperty(name="Show", default=True, update=_redraw_patch_preview, description="Draw the patch outline in the viewport")
 
 

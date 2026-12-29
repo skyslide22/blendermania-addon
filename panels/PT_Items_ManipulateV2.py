@@ -18,6 +18,8 @@ from ..properties.Functions import ERROR_ENUM_ID
 from ..utils.FunctionsV2 import *
 from ..utils.Constants import * 
 from ..utils.InstanceSource import draw_back_button, opened as opened_instance_source
+from ..utils import UiCache
+from ..utils.MovingMeshSharing import MeshSharing, get_mesh_sharing
 from ..utils.IconBadges import CUSTOM_BADGE, clean_badge_name, get_custom_badge_problem
 from ..properties.PropertyIdentifiers import ObjectProp, CollectionProp, LightProp
 from ..ui.widgets.lists import *
@@ -646,6 +648,52 @@ class TM_PT_ItemCollection_LOD(Panel):
         row.label(text=f"LOD {last_index + 1}")          # clicking here selects the row
         last_distance = last_item.distance if last_item is not None else 0.0
         row.label(text=f"{last_distance:g} → ∞")     # clicking here edits the value
+
+
+class TM_PT_ItemCollection_MovingMeshes(Panel):
+    # region bl_
+    locals().update( PANEL_CLASS_COMMON_DEFAULT_PROPS )
+    bl_label = "Share Moving Meshes"
+    bl_idname = "TM_PT_Items_CollectionManipulation_MovingMeshes"
+    bl_parent_id = "TM_PT_Items_DefaultCollectionManipulationV2"
+    # endregion
+
+    _sharing = UiCache.Kept(1.0)
+
+    @classmethod
+    def get_sharing(cls, col) -> MeshSharing:
+        return cls._sharing.get(col.as_pointer(), lambda: get_mesh_sharing(col))
+
+    @classmethod
+    def poll(cls, context):
+        current_collection      = get_active_item_collection()
+        return current_collection is not None and getattr(current_collection, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT
+
+    def draw_header_preset(self, context):
+        """yellow warning: moving groups store copies of the same mesh, one of the other modes would share it"""
+        current_collection = get_active_item_collection()
+        if current_collection is None or getattr(current_collection, CollectionProp.IGNORE) \
+                or getattr(current_collection, CollectionProp.MOVING_MESH_SHARING) != "Auto":
+            return
+        count = self.get_sharing(current_collection).copied_groups
+        if not count:
+            return
+        op = self.layout.operator("view3d.tm_open_messagebox", text="", icon_value=get_addon_icon("WARNING_YELLOW"), emboss=False)
+        op.link = ""
+        op.title = "Moving meshes are not shared"
+        op.infos = TM_OT_Settings_OpenMessageBox.get_text(
+            f"{count} moving groups use the same mesh as another one, but with a different anchor.",
+            "The item stores a copy of the mesh for each different anchor.",
+            "",
+            "Keep Collision or No Collision in this panel stores it once.")
+
+    def draw(self, context):
+        layout = self.layout
+        current_collection = get_active_item_collection()
+        if current_collection is None:
+            return
+        layout.enabled = not getattr(current_collection, CollectionProp.IGNORE) and self.get_sharing(current_collection).is_possible
+        layout.row(align=True).prop(current_collection, CollectionProp.MOVING_MESH_SHARING, text="")
 
 
 class TM_PT_ItemCollection_Advanced(Panel):

@@ -129,6 +129,8 @@ class CollectionProp(StrEnum):
 
     DISABLE_AUTO_CREATE_SOUND = "tm_disable_auto_create_sound"
 
+    MOVING_MESH_SHARING = "tm_moving_mesh_sharing"   # MovingMeshSharingMode of the converter
+
     SHARED_PARTS = "tm_shared_parts"              # instance collections -> own part files under Items/_Blendermania/GbxAssets/ItemParts
     SHARED_PART_FILES = "tm_shared_part_files"    # part files of the last export, rel. to Items, one per line
 

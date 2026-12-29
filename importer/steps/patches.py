@@ -51,8 +51,8 @@ def apply(ctx) -> None:
             container = containers[owner.name] = get_or_create_container(owner, PATCHES_KEY, "Patches")
         group = str(cfg.get("Group") or "Border")
         label = str(cfg.get("Name") or f"{group} {i + 1}")
-        edge_a = _poly_curve(f"{label}_A", [cfg.get("EdgeA")], container)
-        edge_b = _poly_curve(f"{label}_B", [cfg.get("EdgeB")], container)
+        edge_a = _poly_curve(f"{label}_Inner", [cfg.get("EdgeA")], container)
+        edge_b = _poly_curve(f"{label}_Outer", [cfg.get("EdgeB")], container)
         if edge_a is None or edge_b is None:
             ctx.warn(f"patch '{label}' has an edge with less than 2 points, skipped")
             continue

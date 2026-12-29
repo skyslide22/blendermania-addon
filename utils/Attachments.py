@@ -259,9 +259,9 @@ def get_slot_matrices_cached(slot) -> list[Matrix]:
         matrices = _matrix_cache[key] = get_slot_matrices(slot)
     return matrices
 
-def clear_matrix_cache(*_args) -> None:
+def clear_matrix_cache(depsgraph=None) -> None:
     _matrix_cache.clear()
-    Evaluated.clear_cache()
+    Evaluated.clear_cache(depsgraph)
 
 def source_target(source):
     """the referenced object / collection of a source (None: not set)"""
@@ -439,11 +439,14 @@ def patch_frame(patch, edges=None):
     if edges is None:
         return None
     a, b = edges
-    i = len(a) // 2
-    j = min(i + 1, len(a) - 1)
-    k = max(j - 1, 0)
-    v = a[j] - a[k]
-    across = b[i] - a[i]
+    # everything from both edges and around the middle, so running the other way gives the same place
+    lo, hi = (len(a) - 1) // 2, len(a) // 2
+    profiles = get_patch_profiles(patch, edges)
+    mid = sum((surface_point([a[i], *(p[i] for p in profiles), b[i]], 0.5) for i in (lo, hi)), Vector()) / 2
+    across = b[lo] + b[hi] - a[lo] - a[hi]
+    if lo == hi:
+        lo, hi = lo - 1, hi + 1
+    v = a[hi] + b[hi] - a[lo] - b[lo]
     if v.length < 1e-6 or across.length < 1e-6:
         return None
     v.normalize()
@@ -452,38 +455,145 @@ def patch_frame(patch, edges=None):
     if up.length < 1e-6:
         return None
     up.normalize()
-    mid = surface_point([a[i], *(p[i] for p in get_patch_profiles(patch, edges)), b[i]], 0.5)
-    front = Matrix.Rotation(math.radians(patch.frame_yaw), 3, up) @ v
+    front = Matrix.Rotation(math.radians(patch_yaw(patch)), 3, up) @ v
     return mid, v, across, up, front
+
+def patch_yaw(patch) -> float:
+    """frame yaw as exported: Reverse Direction and Flip Up turn it along, so the items keep their front; Swap Edges
+    turns only the front (at 90 it points from the inner to the outer edge)"""
+    yaw = patch.frame_yaw
+    if patch.turn_around != patch.edges_swapped:
+        yaw += 180.0
+    if patch.flip_up:
+        yaw = -yaw
+    return yaw if yaw == patch.frame_yaw else wrap_degrees(yaw)
+
+def is_outer_first(patch) -> bool:
+    """get_patch_edges gives the outer edge first (the side positions across the patch are measured from)"""
+    return (patch.turn_around != patch.flip_up) != patch.edges_swapped
+
+def wrap_degrees(angle: float) -> float:
+    """-180 (excluded) to 180"""
+    return 180.0 - (180.0 - angle) % 360.0
+
+# an edge or profile curve comes from a curve object or from a vertex group of a mesh: (object, group, "" for a curve)
+LineSource = tuple[bpy.types.Object, str]
+
+def _line_source(obj: bpy.types.Object | None, vertex_group: str) -> LineSource | None:
+    return (obj, vertex_group if obj.type == 'MESH' else "") if obj is not None else None
+
+def _edge_sources(patch) -> tuple[LineSource | None, LineSource | None]:
+    return _line_source(patch.edge_a, patch.edge_a_vertex_group), _line_source(patch.edge_b, patch.edge_b_vertex_group)
+
+def _profile_sources(patch) -> list[LineSource]:
+    return [s for p in patch.profile_curves if (s := _line_source(p.curve, p.vertex_group)) is not None]
+
+def _source_lines(source: LineSource) -> list[Evaluated.GroupLine]:
+    """world space lines of a curve object (normals zero) or a vertex group"""
+    obj, group = source
+    if obj.type != 'MESH':
+        return [Evaluated.GroupLine(points, [Vector()] * len(points)) for points in curve_polylines(obj)]
+    if not group:
+        return []
+    world = fresh_world_matrix(obj)
+    turn = world.to_3x3().inverted_safe().transposed()
+    return [Evaluated.GroupLine([world @ p for p in line.points], [(turn @ n).normalized() for n in line.normals])
+            for line in Evaluated.vertex_group_lines(obj, group).lines]
+
+def _line_warnings(label: str, source: LineSource) -> list[str]:
+    """what is wrong with a vertex group as a line"""
+    obj, group = source
+    if obj.type != 'MESH':
+        return []
+    if not group:
+        return [f"{label}: choose a vertex group of {obj.name}"]
+    lines, branched = Evaluated.vertex_group_lines(obj, group)
+    if not lines:
+        if obj.vertex_groups.get(group) is None:
+            return [f"{label}: {obj.name} has no vertex group '{group}'"]
+        return [f"{label}: no vertices joined by an edge in vertex group '{group}'"]
+    if branched:
+        return [f"{label}: vertex group '{group}' branches, it must be a single line of vertices"]
+    if any(len(line.points) > 2 and line.points[0] == line.points[-1] for line in lines):
+        return [f"{label}: vertex group '{group}' is a closed loop without a start, leave out a vertex"]
+    return []
 
 def get_patch_warnings(patch) -> list[str]:
     warnings = []
-    if patch.edge_a is None or patch.edge_b is None:
-        warnings.append("Needs a curve for edge A and edge B")
-    elif patch.edge_a == patch.edge_b:
-        warnings.append("Edge A and edge B are the same curve")
+    edges, profiles = _edge_sources(patch), _profile_sources(patch)
+    if None in edges:
+        warnings.append("Needs a curve or vertex group for the inner and the outer edge")
+    elif edges[0] == edges[1] and (edges[0][0].type != 'MESH' or edges[0][1]):
+        warnings.append("The inner and the outer edge are the same " + ("vertex group" if edges[0][1] else "curve"))
     else:
-        for label, obj in (("A", patch.edge_a), ("B", patch.edge_b)):
-            if len(curve_polylines(obj)) > 1:
-                warnings.append(f"Edge {label} has several splines, only the first is used")
-    used = [p.curve for p in patch.profile_curves if p.curve is not None]
-    if len(used) < len(patch.profile_curves):
+        for label, source in zip(("Inner", "Outer"), edges):
+            if found := _line_warnings(f"Edge {label}", source):
+                warnings += found
+            elif len(_source_lines(source)) > 1:
+                warnings.append(f"Edge {label} has several lines, only the longest is used" if source[0].type == 'MESH'
+                                else f"Edge {label} has several splines, only the first is used")
+    if len(profiles) < len(patch.profile_curves):
         warnings.append("Profile curve without a curve selected")
-    if any(c in (patch.edge_a, patch.edge_b) for c in used):
+    if any(s in edges for s in profiles if s[0].type != 'MESH' or s[1]):
         warnings.append("An edge is also used as profile curve")
+    for i, entry in enumerate(patch.profile_curves):
+        if (source := _line_source(entry.curve, entry.vertex_group)) is not None and source not in edges:
+            warnings += _line_warnings(f"Profile {i + 1}", source)
     if not patch.group.strip():
         warnings.append("No group: nothing can snap onto this patch attachment")
     return warnings
 
+def get_patch_hints(patch) -> list[str]:
+    objs = patch_objects(patch)
+    return get_evaluation_hints(objs) + [f"{o.name}: {hint}" for o in dict.fromkeys(objs)
+                                         if o.type == 'MESH' and (hint := Evaluated.group_lines_hint(o))]
+
+def _turned(line: Evaluated.GroupLine) -> Evaluated.GroupLine:
+    return Evaluated.GroupLine(line.points[::-1], line.normals[::-1])
+
+def _is_up(line_a: Evaluated.GroupLine, line_b: Evaluated.GroupLine) -> bool:
+    """item up (run direction x across, see patch_frame) points out of the faces along the edges; world up decides
+    without faces. Summed along the patch, a loop has no single up"""
+    faces = world = 0.0
+    for line, other, sign in ((line_a, line_b, 1.0), (line_b, line_a, -1.0)):
+        opposite = Polyline(other.points)
+        cumulative = [0.0]
+        for p, q in zip(line.points, line.points[1:]):
+            cumulative.append(cumulative[-1] + (q - p).length)
+        scale = opposite.length / max(cumulative[-1], 1e-9)
+        for i, (p, q) in enumerate(zip(line.points, line.points[1:])):
+            across = opposite.point_at((cumulative[i] + cumulative[i + 1]) / 2 * scale) - (p + q) / 2
+            up = (q - p).cross(across) * sign
+            faces += up.dot(line.normals[i] + line.normals[i + 1])
+            world += up.z
+    return (faces if abs(faces) > 1e-6 else world) >= 0.0
+
+def _direct_edges(line_a, line_b, a_is_free: bool, b_is_free: bool):
+    """gives edges from vertex groups (free: no direction of their own) one: side by side with the other edge, two of
+    them so that items stand on the faces"""
+    a, b = line_a.points, line_b.points
+    opposed = ((a[0] - b[0]).length + (a[-1] - b[-1]).length > (a[0] - b[-1]).length + (a[-1] - b[0]).length)
+    if opposed and b_is_free:
+        line_b = _turned(line_b)
+    elif opposed and a_is_free:
+        line_a = _turned(line_a)
+    if a_is_free and b_is_free and not _is_up(line_a, line_b):
+        line_a, line_b = _turned(line_a), _turned(line_b)
+    return line_a, line_b
+
 def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
-    """world space points of edge A and edge B (first spline of each), resampled to the same count by arc length
-    fraction, about point_spacing apart; None if an edge is missing or empty"""
-    if patch.edge_a is None or patch.edge_b is None:
+    """world space points of edge A and edge B (first spline / longest line of each), resampled to the same count by arc
+    length fraction, about point_spacing apart; None if an edge is missing or empty"""
+    source_a, source_b = _edge_sources(patch)
+    if patch.edges_swapped:
+        source_a, source_b = source_b, source_a
+    if source_a is None or source_b is None:
         return None
-    lines_a, lines_b = curve_polylines(patch.edge_a), curve_polylines(patch.edge_b)
+    lines_a, lines_b = _source_lines(source_a), _source_lines(source_b)
     if not lines_a or not lines_b:
         return None
-    a, b = Polyline(lines_a[0]), Polyline(lines_b[0])
+    line_a, line_b = _direct_edges(lines_a[0], lines_b[0], source_a[0].type == 'MESH', source_b[0].type == 'MESH')
+    a, b = Polyline(line_a.points), Polyline(line_b.points)
     if len(a.points) < 2 or len(b.points) < 2:
         return None
     spacing = max(patch.point_spacing, 0.05)
@@ -493,13 +603,18 @@ def get_patch_edges(patch) -> tuple[list[Vector], list[Vector]] | None:
     if patch.reverse:
         edge_a.reverse()
         edge_b.reverse()
+    # item up is run x across (A -> B): to change the run or up alone the sides change too
+    if patch.turn_around:
+        edge_a, edge_b = edge_b[::-1], edge_a[::-1]
+    if patch.flip_up:
+        edge_a, edge_b = edge_b, edge_a
     return edge_a, edge_b
 
 def get_patch_profiles(patch, edges=None) -> list[list[Vector]]:
-    """world space points of the profile curves (every spline of every curve): on the surface between the edges, with
+    """world space points of the profile curves (every spline of a curve, every line of a vertex group): on the surface between the edges, with
     the point count and run direction of the edges, sorted from edge A to edge B"""
-    curves = [p.curve for p in patch.profile_curves if p.curve is not None and p.curve not in (patch.edge_a, patch.edge_b)]
-    edges = (edges or get_patch_edges(patch)) if curves else None
+    sources = [s for s in _profile_sources(patch) if s not in _edge_sources(patch)]
+    edges = (edges or get_patch_edges(patch)) if sources else None
     if edges is None:
         return []
     a, b = edges
@@ -513,8 +628,8 @@ def get_patch_profiles(patch, edges=None) -> list[list[Vector]]:
         return (p - a[i].lerp(b[i], min(max(fraction(p, i), 0.0), 1.0))).length
 
     found = []
-    for obj in dict.fromkeys(curves):
-        for line in map(Polyline, curve_polylines(obj)):
+    for source in dict.fromkeys(sources):
+        for line in (Polyline(l.points) for l in _source_lines(source)):
             if len(line.points) < 2:
                 continue
             points = [line.point_at(line.length * i / (n - 1)) for i in range(n)]
@@ -567,7 +682,7 @@ def get_patch_configs(item_collection: bpy.types.Collection, item_objects: list[
             configs.append(PatchAttachmentConfig(
                 Name=patch.name or None, Variant=variant, Group=patch.group.strip() or "Border",
                 EdgeA=local(edges[0]), EdgeB=local(edges[1]),
-                ProfileCurves=[local(p) for p in get_patch_profiles(patch, edges)], Yaw=round(patch.frame_yaw, 4)))
+                ProfileCurves=[local(p) for p in get_patch_profiles(patch, edges)], Yaw=round(patch_yaw(patch), 4)))
 
     identity = Matrix.Identity(4)
     for owner in get_slot_owners(item_collection):
