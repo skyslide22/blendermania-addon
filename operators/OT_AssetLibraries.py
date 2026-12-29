@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import bpy
-from bpy.props import BoolProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import Operator
 
 from ..utils import AssetLibraries as AL
@@ -95,10 +95,18 @@ class TM_OT_EditAssetLibrary(Operator):
 class TM_OT_CreateAssetLibrary(Operator):
     bl_idname = "tm.create_asset_library"
     bl_label = "Create New Custom Asset Library"
-    bl_description = ("New empty .blend in Items/_Blendermania/Assets/<Name>/<Name>.blend, declared as asset library "
-                      "and added to the preferences. The current file stays open (use Edit to open the new one)")
+    bl_description = ("New empty .blend in the asset folder of the project or Items/_Blendermania/Assets, declared as asset "
+                      "library and added to the preferences. The current file stays open (use Edit to open the new one)")
 
     name: StringProperty(name="Name", default="", options={"SKIP_SAVE"})
+    location: EnumProperty(name="Location", items=(
+        ("PROJECT", "Project", "Items/<project>/_Assets: shared with the project"),
+        ("COMMON", "Common", "Items/_Blendermania/Assets: for all your files, not part of a project"),
+    ), default="PROJECT", options={"SKIP_SAVE"})
+
+    @property
+    def in_project(self) -> bool:
+        return self.location == "PROJECT" and AL.project_assets_root() is not None
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Create")
@@ -106,6 +114,8 @@ class TM_OT_CreateAssetLibrary(Operator):
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "name")
+        if AL.project_assets_root() is not None:
+            layout.row().prop(self, "location", expand=True)
         error = AL.validate_new_name(self.name) if self.name else None
         col = layout.column(align=True)
         col.scale_y = 0.8
@@ -113,7 +123,8 @@ class TM_OT_CreateAssetLibrary(Operator):
             col.alert = True
             col.label(text=error, icon="ERROR")
         elif self.name:
-            col.label(text=f"_Blendermania/Assets/{self.name.strip()}/{self.name.strip()}.blend", icon="FILE_BLEND")
+            path = AL.new_library_blend_path(self.name, self.in_project)
+            col.label(text="/".join(path.parts[-5:]), icon="FILE_BLEND")
 
     def execute(self, context):
         error = AL.validate_new_name(self.name)
@@ -122,7 +133,7 @@ class TM_OT_CreateAssetLibrary(Operator):
             return {"CANCELLED"}
         context.window.cursor_set("WAIT") if context.window else None
         try:
-            blend, lib = AL.create_library(self.name)
+            blend, lib = AL.create_library(self.name, self.in_project)
         except (RuntimeError, OSError) as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
@@ -163,7 +174,8 @@ class TM_OT_ToggleEmbedItemsHint(Operator):
 class TM_OT_RefreshAssetLibraries(Operator):
     bl_idname = "tm.refresh_asset_libraries"
     bl_label = "Refresh"
-    bl_description = "Search Items/_Blendermania/Assets (and the old Items/_BlenderAssets) again for asset libraries"
+    bl_description = ("Search Items/_Blendermania/Assets (and the old Items/_BlenderAssets) and the _Assets folder of the "
+                      "project again for asset libraries")
     bl_options = {"INTERNAL"}
 
     def execute(self, context):

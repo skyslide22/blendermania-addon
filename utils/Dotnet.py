@@ -439,18 +439,18 @@ def run_convert_fx_to_json(gbx_path: str, output_path: str) -> DotnetExecResult:
     payload = {"GbxPath": gbx_path, "OutputPath": output_path}
     return _run_dotnet(CONVERT_FX_TO_JSON, json.dumps(payload, ensure_ascii=False))
 
-def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str) -> DotnetExecResult:
-    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines"""
+def run_convert_gbx_to_gltf(gbx_path: str, material_library_path: str, glb_output_path: str, config_output_path: str, sounds_dir: str = "") -> DotnetExecResult:
+    """*.Item.Gbx -> .glb + ItemConfig .json (Import panel); not converted parts are printed as "WARNING: ..." lines.
+    sounds_dir: folder for sounds embedded in the item's fx (they get their own .Sound.Gbx, Sound assets). No bpy here,
+    this runs in threads"""
     payload = {
         "GbxPath": gbx_path,
         "MaterialLibraryPath": material_library_path,
         "GlbOutputPath": glb_output_path,
         "ConfigOutputPath": config_output_path,
     }
-    from .Folders import gbx_assets_sub
-    extract = gbx_assets_sub("ImportedSounds")    # sounds embedded in the item's fx -> own .Sound.Gbx (Sound assets)
-    if extract is not None:
-        payload["ExtractDirectory"] = str(extract)
+    if sounds_dir:
+        payload["ExtractDirectory"] = sounds_dir
     return _run_dotnet(CONVERT_GBX_TO_GLTF, json.dumps(payload, ensure_ascii=False))
 
 def run_sync_map(payload: dict) -> DotnetExecResult:

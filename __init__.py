@@ -127,11 +127,14 @@ from .panels.PT_Items_Placement         import *
 from .panels.PT_Animation               import *
 from .panels.PT_AssetLibrary             import register as register_asset_library_panels, unregister as unregister_asset_library_panels
 from .panels.PT_AssetLibraries           import TM_PT_AssetLibraries, ASSET_LIBRARY_SUBPANELS   # view panel, registered with the views
+from .panels.PT_Project                  import TM_PT_Project   # view panel, registered with the views
 from .operators                         import OT_AssetLibraries
+from .operators                         import OT_Projects
 from .operators                         import OT_MovingTexture
 from .utils                             import AtlasUvOverlay
 from .utils                             import UvLayerTools
 from .utils                             import AssetLibraries
+from .utils                             import Projects
 
 from .utils.Placement import register_placement_templates, unregister_placement_templates
 
@@ -550,8 +553,10 @@ def register():
     AssetEditStaging.register()
     register_asset_library_operators()
     register_light_animation_operators()
+    Projects.register()                 # before the libraries: their handlers need the project
     AssetLibraries.register()
     OT_AssetLibraries.register()
+    OT_Projects.register()
     OT_MovingTexture.register()
     UvLayerTools.register()             # before the Atlas panel: first in the UV editor's Blendermania tab
     AtlasUvOverlay.register()
@@ -671,8 +676,10 @@ def unregister():
     AtlasUvOverlay.unregister()
     UvLayerTools.unregister()
     OT_MovingTexture.unregister()
+    OT_Projects.unregister()
     OT_AssetLibraries.unregister()
     AssetLibraries.unregister()
+    Projects.unregister()
     from .utils import AssetEditStaging
     AssetEditStaging.unregister()
     unregister_asset_properties()

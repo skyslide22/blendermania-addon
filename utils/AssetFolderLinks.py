@@ -25,10 +25,14 @@ folder index u32 (only with a name))*]. Folder indices are 1-based in depth-firs
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import struct
 import subprocess
 import threading
+
+from . import Folders
 
 MAX_CLIMB = 4
 EMITTER_MAX_CLIMB = 3   # for items that reference shared emitter files
@@ -156,6 +160,9 @@ def _items_root(path: str) -> str | None:
 def library_root(target: str, items: str) -> str:
     """folder the link points to: the asset library holding target (marker file or a .blend), else its folder"""
     d = os.path.dirname(target)
+    project = Folders.project_of(d)     # _Gbx is no library: don't link the whole project because of a .blend in it
+    if project is not None and os.path.relpath(d, project).split(os.sep)[0].lower() == Folders.PROJECT_GBX.lower():
+        return d
     while len(d) > len(items) and d.lower().startswith(items.lower()):
         try:
             names = os.listdir(d)
@@ -214,6 +221,91 @@ def make_junction(link: str, target: str) -> str | None:
     return None
 
 
+def _record_file(project: str, link: str) -> str:
+    key = os.path.relpath(link, project).replace(os.sep, "/")
+    name = hashlib.sha1(key.lower().encode("utf-8")).hexdigest()[:12]
+    return os.path.join(project, Folders.PROJECT_GBX, Folders.PROJECT_LINKS, f"{name}.json")
+
+
+def record_link(link: str, target: str) -> None:
+    """remembers a folder link of a project (utils/Projects.py). git ignores the links (it would commit the linked files),
+    a clone makes them again from the records. One file per link: nothing to merge"""
+    project = Folders.project_of(os.path.dirname(link))
+    if project is None:
+        return
+    root, items = os.path.realpath(project), os.path.realpath(project.parent)
+    link = os.path.join(os.path.realpath(os.path.dirname(link)), os.path.basename(link))
+    try:
+        rel_target = os.path.relpath(os.path.realpath(target), items).replace(os.sep, "/")
+    except ValueError:
+        return                          # other drive
+    if rel_target.startswith("../"):
+        return
+    path = _record_file(root, link)
+    text = json.dumps({"link": os.path.relpath(link, root).replace(os.sep, "/"), "target": rel_target}, indent=2) + "\n"
+    try:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                if f.read() == text:
+                    return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    except OSError as e:
+        print(f"Blendermania: can't write the record of the folder link {link}: {e}")
+
+
+def _broken_links(project) -> list[tuple[str, str]]:
+    """(link, target below Items) of the recorded links that don't lead anywhere on this PC"""
+    root = os.path.realpath(project)
+    folder = os.path.join(root, Folders.PROJECT_GBX, Folders.PROJECT_LINKS)
+    broken = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                record = json.load(f)
+            link = os.path.normpath(os.path.join(root, record["link"]))
+            target = str(record["target"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # records come with the repository: links only inside the project, only to folders in Items
+        if not link.startswith(root + os.sep) or os.path.isabs(target) or os.path.splitdrive(target)[0] \
+                or ".." in target.replace("\\", "/").split("/"):
+            continue
+        # no items there (anymore) = link not needed; a real folder in its place is left alone
+        if os.path.isdir(os.path.dirname(link)) and not os.path.isdir(link):
+            broken.append((link, target))
+    return broken
+
+
+def missing_project_links(project) -> list[str]:
+    return [os.path.basename(link) for link, _target in _broken_links(project)]
+
+
+def repair_project_links(project) -> tuple[int, list[str]]:
+    """makes the missing folder links of a project again; (links made, problems)"""
+    items = os.path.dirname(os.path.realpath(project))
+    made, problems = 0, []
+    for link, rel in _broken_links(project):
+        target = next((p for p in (os.path.join(items, *r.split("/")) for r in (rel, *Folders.layout_alternatives(rel)))
+                       if os.path.isdir(p)), None)
+        if target is None:
+            problems.append(f"Items/{rel} is missing (asset library not installed?)")
+            continue
+        with _LINK_LOCK:
+            try:
+                if os.path.lexists(link):       # leads to a folder that is gone; rmdir / unlink remove only the link
+                    os.unlink(link) if os.path.islink(link) else os.rmdir(link)
+                problem = make_junction(link, target)
+            except OSError as e:
+                problem = str(e)
+        if problem:
+            problems.append(f"{os.path.basename(link)}: {problem}")
+        else:
+            made += 1
+    return made, list(dict.fromkeys(problems))
+
+
 def link_texture_folder(emitters: str, textures: str) -> str | None:
     """folder link to a texture folder inside the folder of the shared emitter files (real paths); problem or None.
 
@@ -231,6 +323,7 @@ def link_texture_folder(emitters: str, textures: str) -> str | None:
                     return f"can't create the folder link {link}: {problem}"
             target = _link_target(link)     # may be made by another export process meanwhile
             if target and _same(target, textures):
+                record_link(link, textures)
                 return None
             i += 1
 
@@ -258,6 +351,7 @@ def _find_or_make_link(item_dir: str, lib: str, max_up: int) -> tuple[str | None
                 p = os.path.join(folder, n)
                 t = _link_target(p)
                 if t and _same(t, lib):
+                    record_link(p, lib)
                     return p, "", False
         parent = ups[-1]
         base = LINK_PREFIX + os.path.basename(lib)
@@ -269,6 +363,7 @@ def _find_or_make_link(item_dir: str, lib: str, max_up: int) -> tuple[str | None
         err = make_junction(link, lib)
         if err:
             return None, f"can't create the folder link {link}: {err}", False
+        record_link(link, lib)
         return link, "", True
 
 

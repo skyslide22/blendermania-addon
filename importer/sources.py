@@ -130,6 +130,7 @@ def _cache_folder(path: Path) -> Path | None:
 
 def _stamp(path: Path, library: str) -> dict:
     from ..utils.Functions import get_blendermania_dotnet_path
+    from ..utils.Projects import active_project
 
     def file_stamp(p) -> list:
         try:
@@ -140,9 +141,18 @@ def _stamp(path: Path, library: str) -> dict:
     converter = get_blendermania_dotnet_path()
     # the mapping library next to the exe changes on its own in local converter builds
     mapping = Path(converter).with_name("TM_GenericMapping.dll") if converter else None
-    return {"Source": os.path.realpath(str(path)), "File": file_stamp(path), "Library": library,
-            "LibraryFile": file_stamp(library), "Converter": file_stamp(converter),
-            "Mapping": file_stamp(mapping) if mapping else []}
+    stamp = {"Source": os.path.realpath(str(path)), "File": file_stamp(path), "Library": library,
+             "LibraryFile": file_stamp(library), "Converter": file_stamp(converter),
+             "Mapping": file_stamp(mapping) if mapping else []}
+    if active_project():
+        stamp["Sounds"] = _sounds_dir()     # sounds of the item go into the project
+    return stamp
+
+
+def _sounds_dir() -> str:
+    from ..utils.Folders import gbx_assets_sub
+    folder = gbx_assets_sub("ImportedSounds")
+    return str(folder) if folder is not None else ""
 
 
 def _read_cache(folder: Path, stamp: dict) -> ImportBundle | None:
@@ -174,10 +184,10 @@ def _missing_extracted_files(cfg: Path) -> bool:
                for a in assets if isinstance(a, dict))
 
 
-def _convert(path: Path, glb: Path, cfg: Path, library: str) -> tuple[list[str], str]:
+def _convert(path: Path, glb: Path, cfg: Path, library: str, sounds: str) -> tuple[list[str], str]:
     """runs the converter (thread safe, no bpy): (warnings, error)"""
     from ..utils.Dotnet import run_convert_gbx_to_gltf
-    res = run_convert_gbx_to_gltf(str(path), library, str(glb), str(cfg))
+    res = run_convert_gbx_to_gltf(str(path), library, str(glb), str(cfg), sounds)
     lines = (res.stdout or "").splitlines()
     warnings = [f"{path.name}: {l[len('WARNING: '):]}" for l in lines if l.startswith("WARNING: ")]
     if not res.success or not glb.is_file():
@@ -185,7 +195,7 @@ def _convert(path: Path, glb: Path, cfg: Path, library: str) -> tuple[list[str],
     return warnings, ""
 
 
-def _convert_cached(path: Path, folder: Path, stamp: dict) -> str:
+def _convert_cached(path: Path, folder: Path, stamp: dict, sounds: str) -> str:
     """convert into the cache folder, stamp written last (an interrupted conversion is never reused); error or """""
     import json
     folder.mkdir(parents=True, exist_ok=True)
@@ -193,7 +203,7 @@ def _convert_cached(path: Path, folder: Path, stamp: dict) -> str:
         (folder / _STAMP).unlink()
     except OSError:
         pass
-    warnings, error = _convert(path, folder / "item.glb", folder / "item.json", stamp["Library"])
+    warnings, error = _convert(path, folder / "item.glb", folder / "item.json", stamp["Library"], sounds)
     if error:
         return error
     with open(folder / _STAMP, "w", encoding="utf-8") as f:
@@ -217,11 +227,12 @@ def convert_item_files(paths, workers: int = 0):
             if _read_cache(folder, stamp) is None:
                 todo.append((p, folder, stamp))
     errors: dict = {}
+    sounds = _sounds_dir()
     if not todo:
         return errors
     workers = workers or max(1, min(8, (os.cpu_count() or 2) - 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_convert_cached, *job): job[0] for job in todo}
+        futures = {pool.submit(_convert_cached, *job, sounds): job[0] for job in todo}
         pending, done = set(futures), 0
         yield 0, len(todo)
         while pending:
@@ -247,7 +258,7 @@ def _resolve_item_gbx(path: Path, options: SourceOptions) -> ImportBundle:
         stamp = _stamp(path, library)
         bundle = _read_cache(folder, stamp)
         if bundle is None:
-            error = _convert_cached(path, folder, stamp)
+            error = _convert_cached(path, folder, stamp, _sounds_dir())
             if error:
                 raise SourceError(error)
             bundle = _read_cache(folder, stamp)
@@ -258,7 +269,7 @@ def _resolve_item_gbx(path: Path, options: SourceOptions) -> ImportBundle:
     stem = path.name[: -len(".Item.Gbx")]
     out = _output_dir(options)
     glb, cfg = out / f"{stem}.glb", out / f"{stem}.json"
-    warnings, error = _convert(path, glb, cfg, library)
+    warnings, error = _convert(path, glb, cfg, library, _sounds_dir())
     if error:
         raise SourceError(error)
     return ImportBundle(source=path, scene=glb, config=cfg if cfg.is_file() else None, warnings=warnings)

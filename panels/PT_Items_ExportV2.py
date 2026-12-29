@@ -13,6 +13,7 @@ from ..utils.CustomImporter import get_convert_batch, get_convert_overview, is_b
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 
 from ..utils.FunctionsV2      import *
+from ..utils.Projects         import item_project
 from ..utils.Wiki             import CONVERTER_EXTENDED
 from ..properties.Functions   import is_convert_panel_active
 
@@ -48,7 +49,7 @@ class TM_PT_Items_ExportV2(ViewPanelMixin, Panel):
         op.infos = TM_OT_Settings_OpenMessageBox.get_text(
             f"Export and convert your items with the {CONVERTER_EXTENDED}",
             "1. Game: Trackmania 2020 or ManiaPlanet",
-            "2. Folder: destination below Work/Items",
+            "2. Folder: destination below Work/Items (items exported into a project: see Project panel)",
             "3. Limit by: items of the selected or of all visible objects",
             "4. Type: Prefab (all features) or MeshModeler (mesh only, editable in game)",
             "5. Export: converts every item found, or only the selected collections",
@@ -94,7 +95,8 @@ def draw_export_panel(self:Panel) -> None:
     tm_props = get_global_props()
 
     exportFolderType        = tm_props.LI_exportFolderType
-    exportCustomFolder      = True if str(exportFolderType).lower() == "custom" else False
+    project                 = item_project()        # the project is the folder then
+    exportCustomFolder      = not project and str(exportFolderType).lower() == "custom"
     exportCustomFolderProp  = "ST_exportFolder_MP" if is_game_maniaplanet() else "ST_exportFolder_TM"
     exportType              = tm_props.LI_exportType
     exportActionIsSelected  = tm_props.LI_exportWhichObjs == "SELECTED"
@@ -114,7 +116,10 @@ def draw_export_panel(self:Panel) -> None:
 
     
     right_col.prop(tm_props, "LI_gameType", text="")
-    right_col.prop(tm_props, "LI_exportFolderType", text="")
+    if project:
+        right_col.label(text=f"Items/{project}", icon="PACKAGE")
+    else:
+        right_col.prop(tm_props, "LI_exportFolderType", text="")
     right_col.row().prop(tm_props, "LI_exportWhichObjs", expand=True)
     right_col.prop(tm_props, "LI_exportTargetType", text="")
     #right_col.prop(tm_props, "ST_materialLibPath", text="")

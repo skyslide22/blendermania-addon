@@ -97,14 +97,15 @@ def _generate_item_config(item: ExportedItem) -> ItemConfig:
 
 
 def _get_fx_emitter_folder(assets: list[AssetConfig]) -> str | None:
-    """folder for the emitter files shared by the items of this .blend (named like the one of its light animations), with a
-    folder link to every texture folder the item uses"""
+    """folder for the emitter files shared by the items of this .blend (named like the one of its light animations) or of
+    its project (one folder: the files are named by content), with a folder link to every texture folder the item uses"""
     from .AssetFolderLinks import link_texture_folder
     from .LightAnimations import shared_strip_dir
+    from .Projects import active_project
     root = gbx_assets_sub(FX_EMITTERS)
     if root is None or not bpy.data.filepath:
         return None
-    folder = root / shared_strip_dir(root, bpy.data.filepath).name
+    folder = root if active_project() else root / shared_strip_dir(root, bpy.data.filepath).name
     folder.mkdir(parents=True, exist_ok=True)
     write_readme()
     base = os.path.realpath(folder)

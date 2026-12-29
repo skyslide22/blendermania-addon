@@ -17,6 +17,8 @@ from pathlib import Path
 
 import bpy
 
+from .Folders import LIGHT_ANIMS, gbx_assets_sub
+
 RAMP_NODE = "TM_LightAnimRamp"
 DEFAULT_REL_DIR = "LightAnims"
 STRIP_WIDTH = 512           # RGB: one period covers 512 px
@@ -207,16 +209,24 @@ def bake_strip(mat, item_dir: str | Path | None = None) -> Path:
     """writes the strip if its content changed; returns the real path. Raises ValueError / RuntimeError with a
     message for the user (outside the game's Items folder, no ramp).
     Where it goes (every item that uses the animation references this one file):
+    - local animation in a .blend with a project: Items/<project>/_Gbx/LightAnims/<blend>/ (asset libraries excluded:
+      their animations stay in the library folder, items of other files use them from there)
     - .blend inside Items: next to the .blend holding the animation (library animations: the library folder)
     - local animation in a saved .blend outside Items: Items/_Blendermania/GbxAssets/LightAnims/<blend>_<hash>/
     - unsaved .blend: next to the exported item (item_dir)"""
     from .AssetLibraryFunctions import _game_items_dir, _relative_inside
+    from .AssetLibraries import is_declared
+    from .Projects import active_project
     items = _game_items_dir()
     try:
         path = strip_path(mat)                           # RuntimeError if the blend isn't saved
     except RuntimeError:
         path = None
     outside = path is None or (items is not None and _relative_inside(items, path) is None)
+    if mat.library is None and bpy.data.filepath and active_project() and not is_declared():
+        blend = re.sub(r"[^\w.\-]", "_", Path(bpy.data.filepath).stem)
+        if (root := gbx_assets_sub(LIGHT_ANIMS)) is not None:
+            path, outside = root / blend / Path(strip_rel_path(mat)).name, False
     if outside and mat.library is None and items is not None:
         if bpy.data.filepath:
             path = shared_strip_dir(items, bpy.data.filepath) / Path(strip_rel_path(mat)).name

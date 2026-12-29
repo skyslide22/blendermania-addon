@@ -20,18 +20,20 @@ def has_export_name(col: bpy.types.Collection) -> bool:
 def export_path_for_ui(col: bpy.types.Collection) -> str:
     """path below Items for panels (parents come from the ui cache, get_coll_relative_path scans all collections)"""
     from .FunctionsV2 import get_parent_collection
+    from .Projects import in_project
     scene, parts, seen = bpy.context.scene, [], set()
     while col is not None and col.name not in seen:
         seen.add(col.name)
         parts.append(export_name_of(col))
         col = get_parent_collection(col, scene)
-    return "/".join(reversed(parts))
+    return in_project("/".join(reversed(parts)))
 
 
 def _all_export_paths() -> dict[int, str]:
     """collection pointer -> path below Items of every collection of this file, = get_coll_relative_path, which is too
     slow to ask for thousands of collections"""
     from .Functions import get_coll_relative_path
+    from .Projects import in_project
     parents: dict[int, list[bpy.types.Collection]] = {}
     for col in bpy.data.collections:
         for child in col.children:
@@ -53,7 +55,7 @@ def _all_export_paths() -> dict[int, str]:
         return paths[key]
 
     local = [c for c in bpy.data.collections if c.library is None]
-    return {c.as_pointer(): path_of(c) or get_coll_relative_path(c) for c in local}
+    return {c.as_pointer(): in_project(path) if (path := path_of(c)) else get_coll_relative_path(c) for c in local}
 
 
 def find_path_conflicts(cols: list[bpy.types.Collection]) -> dict[str, list[str]]:

@@ -10,6 +10,7 @@ from ..utils.ItemsExportV2Models import *
 from ..utils import Constants
 from .Evaluated import has_active_constraints, parent_matrix, world_matrix
 from .ExportNames import export_name_of, find_path_conflicts
+from .Projects import active_project, ensure_project
 from ..utils.FunctionsV2 import get_exportable_collections, get_offset_from_item_origin, get_item_collection_objects, get_invalid_group_children, is_inside_group_collection, EXPLICIT_EXPORT_COLLECTIONS, R_PATH_OVERRIDES, is_group_collection, get_item_root, get_item_collections_from_collections, parent_cache, name_without_scale, get_instanced_template_objects, get_object_moving_group
 from .ObjectLookups import collections_of, object_lookups
 from .Materials import is_material_exportable, save_mat_props_json
@@ -135,6 +136,8 @@ def _export_collections(colls: list[bpy.types.Collection], plan_only: bool=False
     processed_materials:list[bpy.types.Material] = []
     
     export_work_path = get_export_path()
+    if project := active_project():
+        ensure_project(project)
 
     # the list is stored in the scene (and the .blend): results of earlier exports must not block this one
     get_invalid_materials_props().clear()
