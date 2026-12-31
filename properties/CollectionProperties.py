@@ -469,6 +469,13 @@ def register_collection_properties():
             name=f"Custom Badge {i}", default="", search=_search_custom_badges, search_options={'SUGGESTION'},
             description="Name of your badge: physics_<name>.png in the badge folder"))
 
+    setattr(bpy.types.Collection, CollectionProp.ITEM_OVERRIDE_LIGHTMAP_SIZE, BoolProperty(
+        name="Override Lightmap Size (Item)", default=False,
+        description="Use one lightmap size for all lightmap groups of this item, no analyzing needed. The sizes set on "
+                    "groups and objects are ignored meanwhile. Shared parts keep their own size"))
+    setattr(bpy.types.Collection, CollectionProp.ITEM_LIGHTMAP_SIZE, FloatProperty(
+        name="Lightmap Size", description="Lightmap size of every lightmap group of this item", default=100.0, min=0.0))
+
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))
 

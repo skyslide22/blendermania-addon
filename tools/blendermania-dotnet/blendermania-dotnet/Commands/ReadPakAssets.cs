@@ -67,7 +67,7 @@ public class ReadPakAssets : ICommand
     public const string COMMAND_NAME = "read-pak-assets";
     static readonly HashSet<string> ImageExtensions = [".dds", ".tga", ".png", ".jpg", ".webp"];
 
-    static readonly JsonSerializerOptions OutputOptions = new()
+    internal static readonly JsonSerializerOptions OutputOptions = new()
     {
         WriteIndented = true,
         Converters =
@@ -104,20 +104,10 @@ public class ReadPakAssets : ICommand
 
         foreach (var file in bitmaps)
         {
-            var entry = new PakBitmap { Path = Rel(root, file) };
-            try
-            {
-                var gbx = Gbx.Parse<CPlugBitmap>(file);
-                entry.Config = ToConfig(gbx.Node);
-                // only real image files: some bitmaps reference a Decal / TextureArray instead (can't be rebuilt from an image)
-                var image = gbx.RefTable?.Files.FirstOrDefault(f => ImageExtensions.Contains(System.IO.Path.GetExtension(f.FilePath).ToLowerInvariant()));
-                if (image is not null)
-                    entry.Image = Rel(root, Resolve(file, gbx.RefTable!.AncestorLevel, image.FilePath));
-            }
-            catch (Exception ex)
-            {
-                entry.Error = ex.Message;
-            }
+            var entry = ReadBitmap(file);
+            entry.Path = Rel(root, file);
+            if (entry.Image is not null)
+                entry.Image = Rel(root, entry.Image);
             result.Bitmaps.Add(entry);
             Progress(++done, total);
         }
@@ -143,6 +133,26 @@ public class ReadPakAssets : ICommand
         File.WriteAllText(input.OutputPath, JsonSerializer.Serialize(result, OutputOptions));
         Console.WriteLine($"SUCCESS: {result.Bitmaps.Count} bitmaps, {result.Trees.Count} tree models -> {input.OutputPath}");
         return Task.FromResult((int)ExitCodes.Success);
+    }
+
+    /// <summary>Settings and image of one *.Texture.Gbx, both paths absolute.</summary>
+    internal static PakBitmap ReadBitmap(string file)
+    {
+        var entry = new PakBitmap { Path = file };
+        try
+        {
+            var gbx = Gbx.Parse<CPlugBitmap>(file);
+            entry.Config = ToConfig(gbx.Node);
+            // only real image files: some bitmaps reference a Decal / TextureArray instead (can't be rebuilt from an image)
+            var image = gbx.RefTable?.Files.FirstOrDefault(f => ImageExtensions.Contains(System.IO.Path.GetExtension(f.FilePath).ToLowerInvariant()));
+            if (image is not null)
+                entry.Image = Resolve(file, gbx.RefTable!.AncestorLevel, image.FilePath);
+        }
+        catch (Exception ex)
+        {
+            entry.Error = ex.Message;
+        }
+        return entry;
     }
 
     /// <summary>

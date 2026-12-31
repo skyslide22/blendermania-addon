@@ -379,6 +379,8 @@ class AssetProperties(PropertyGroup):
 
     exported_path: StringProperty(description="Absolute path of the file the asset was last exported/imported to. Empty = not exported yet",)
 
+    restored_from: StringProperty(options={"HIDDEN"}, description="Bitmap restored by the item import: hash of the Texture.Gbx + image it came from, so the next import uses it again")
+
     bitmap: PointerProperty(type=AssetBitmapProperties)
     imageFile: PointerProperty(type=AssetImgFileProperties)
     texture_set: PointerProperty(type=AssetTextureSetProperties)

@@ -1,0 +1,1054 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "RaceSeconds",
+    "race time, below 0 in the countdown"
+   ],
+   [
+    "MovingItemMs",
+    "time of moving items in ms, 0 until they start"
+   ],
+   [
+    "RestartCount",
+    "restarts and new rounds since the map started"
+   ],
+   [
+    "RaceIsKnown",
+    "1 once the first start was seen"
+   ]
+  ],
+  "settings": [
+   [
+    "StartViewA",
+    "and B to G: use the button Set Race Start, again after moving the item or the start"
+   ],
+   [
+    "StartTolerance",
+    "0.08 = 0.2 m; larger when the start position is not exact, but then easier fooled"
+   ]
+  ],
+  "example": "condition  and(RaceIsKnown > 0.5, RaceSeconds < 3)",
+  "note": "Works at one place in one map only. Not seen: a restart without having moved"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Race clock for one place",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RacePhase",
+           "VariableName": "RacePhase",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Intro'",
+           "Condition": "UISequence == 'Intro'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RacePhase",
+             "VariableName": "RacePhase",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Playing'",
+           "Condition": "UISequence == 'Playing'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RacePhase",
+             "VariableName": "RacePhase",
+             "U01": 0,
+             "Expression": "2"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Finish'",
+           "Condition": "UISequence == 'Finish'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RacePhase",
+             "VariableName": "RacePhase",
+             "U01": 0,
+             "Expression": "3"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set StartGap",
+           "VariableName": "StartGap",
+           "U01": 0,
+           "Expression": "min(min(min(abs(LodZMin-StartViewA),abs(LodZMin-StartViewB)),min(abs(LodZMin-StartViewC),abs(LodZMin-StartViewD))),min(min(abs(LodZMin-StartViewE),abs(LodZMin-StartViewF)),min(abs(LodZMin-StartViewG),abs(LodZMin-StartViewSeen))))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceNewRound",
+           "VariableName": "RaceNewRound",
+           "U01": 0,
+           "Expression": "and(and(abs(RacePhase-2) < 0.5, RacePhaseEnded > 0.5), max((StartGap < StartTolerance),(abs(LodZMin-RaceDriveView) > 3)) > 0.5)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(RacePhaseEnded > 0.5, RaceNewRound > 0.5)",
+           "Condition": "and(RacePhaseEnded > 0.5, RaceNewRound > 0.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceRoundsMode",
+             "VariableName": "RaceRoundsMode",
+             "U01": 0,
+             "Expression": "abs((RaceFinishTime-RaceDriveTime)-3150) > 550"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceNewRound > 0.5",
+           "Condition": "RaceNewRound > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set LaunchTime",
+             "VariableName": "LaunchTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceNewRound > 0.5",
+           "Condition": "RaceNewRound > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartFirstTime",
+             "VariableName": "StartFirstTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceNewRound > 0.5",
+           "Condition": "RaceNewRound > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartAwayTime",
+             "VariableName": "StartAwayTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceNewRound > 0.5",
+           "Condition": "RaceNewRound > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartMovedTime",
+             "VariableName": "StartMovedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceNewRound > 0.5",
+           "Condition": "RaceNewRound > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartRestedTime",
+             "VariableName": "StartRestedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RacePhase > 0.5",
+           "Condition": "RacePhase > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RacePhaseEnded",
+             "VariableName": "RacePhaseEnded",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(RacePhase < 0.5, RaceDriveTime > 0)",
+           "Condition": "and(RacePhase < 0.5, RaceDriveTime > 0)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RacePhaseEnded",
+             "VariableName": "RacePhaseEnded",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-2) < 0.5",
+           "Condition": "abs(RacePhase-2) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceDriveTime",
+             "VariableName": "RaceDriveTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-2) < 0.5",
+           "Condition": "abs(RacePhase-2) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceDriveView",
+             "VariableName": "RaceDriveView",
+             "U01": 0,
+             "Expression": "LodZMin"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RacePhase > 2.5",
+           "Condition": "RacePhase > 2.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceFinishTime",
+             "VariableName": "RaceFinishTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceRoundsMode",
+             "VariableName": "RaceRoundsMode",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RestartCount",
+             "VariableName": "RestartCount",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set LaunchTime",
+             "VariableName": "LaunchTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartFirstTime",
+             "VariableName": "StartFirstTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartAwayTime",
+             "VariableName": "StartAwayTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartMovedTime",
+             "VariableName": "StartMovedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(RacePhase-1) < 0.5",
+           "Condition": "abs(RacePhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartRestedTime",
+             "VariableName": "StartRestedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and((Time-StartFirstTime) < 1000, RaceRoundsMode < 0.5)",
+           "Condition": "and((Time-StartFirstTime) < 1000, RaceRoundsMode < 0.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartViewSeen",
+             "VariableName": "StartViewSeen",
+             "U01": 0,
+             "Expression": "LodZMin"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If StartGap > StartTolerance",
+           "Condition": "StartGap > StartTolerance",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartAwayTime",
+             "VariableName": "StartAwayTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If StartGap > StartTolerance",
+           "Condition": "StartGap > StartTolerance",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartMovedTime",
+             "VariableName": "StartMovedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(LodZMin-StartLastView) > 0.002",
+           "Condition": "abs(LodZMin-StartLastView) > 0.002",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartMovedTime",
+             "VariableName": "StartMovedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set StartLastView",
+           "VariableName": "StartLastView",
+           "U01": 0,
+           "Expression": "LodZMin"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set StartAtRest",
+           "VariableName": "StartAtRest",
+           "U01": 0,
+           "Expression": "and(and(StartGap < StartTolerance, RaceRoundsMode < 0.5), (Time-StartMovedTime) > 250)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceRestarted",
+           "VariableName": "RaceRestarted",
+           "U01": 0,
+           "Expression": "and(StartAtRest > 0.5, (StartAwayTime-StartRestedTime) > 600)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(StartAtRest > 0.5, and((StartMovedTime-StartRestedTim",
+           "Condition": "and(StartAtRest > 0.5, and((StartMovedTime-StartRestedTime) > 60, abs(LodZMin-StartRestedView) < 0.05))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceRestarted",
+             "VariableName": "RaceRestarted",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(StartAtRest > 0.5, and(abs(LodZMin-StartViewG) < 0.05",
+           "Condition": "and(StartAtRest > 0.5, and(abs(LodZMin-StartViewG) < 0.05, abs(StartRestedView-StartViewD) < 0.05))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RaceRestarted",
+             "VariableName": "RaceRestarted",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RaceRestarted > 0.5",
+           "Condition": "RaceRestarted > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set LaunchTime",
+             "VariableName": "LaunchTime",
+             "U01": 0,
+             "Expression": "max(select(StartAwayTime > StartRestedTime,StartAwayTime,StartMovedTime),StartFirstTime)"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If StartAtRest > 0.5",
+           "Condition": "StartAtRest > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartRestedView",
+             "VariableName": "StartRestedView",
+             "U01": 0,
+             "Expression": "LodZMin"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If StartAtRest > 0.5",
+           "Condition": "StartAtRest > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set StartRestedTime",
+             "VariableName": "StartRestedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If max(RaceRestarted,RaceNewRound) > 0.5",
+           "Condition": "max(RaceRestarted,RaceNewRound) > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RestartCount",
+             "VariableName": "RestartCount",
+             "U01": 0,
+             "Expression": "RestartCount+1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceIsKnown",
+           "VariableName": "RaceIsKnown",
+           "U01": 0,
+           "Expression": "LaunchTime > 0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceSeconds",
+           "VariableName": "RaceSeconds",
+           "U01": 0,
+           "Expression": "((Time-LaunchTime)-1560)/1000"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set MovingItemMs",
+           "VariableName": "MovingItemMs",
+           "U01": 0,
+           "Expression": "max(((Time-LaunchTime)-1545),0)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 789434368,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartTolerance",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1034147594,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewA",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewB",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewC",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewD",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewE",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewF",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewG",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RacePhase",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartGap",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceNewRound",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceRoundsMode",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LaunchTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartFirstTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartAwayTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartMovedTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartRestedTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RacePhaseEnded",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceDriveTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceDriveView",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceFinishTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RestartCount",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartViewSeen",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartLastView",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartAtRest",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceRestarted",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StartRestedView",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceIsKnown",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceSeconds",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "MovingItemMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

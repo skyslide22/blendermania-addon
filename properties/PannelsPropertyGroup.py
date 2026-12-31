@@ -159,7 +159,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     CB_addonUpdateDLshow      : BoolProperty(       default=False,  update=redraw_panels)
 
     #map manipulation
-    ST_map_filepath           : StringProperty(name="Map file", default="",   subtype="FILE_PATH")
+    ST_map_filepath           : StringProperty(name="Map file", default="")   # path fields without subtype: ui/widgets/path_field.py
     CB_map_use_overwrite      : BoolProperty(name="Overwrite selected map", default=False)
     ST_map_suffix             : StringProperty(name="Suffix", default="_modified", update=update_ST_map_suffix)
     PT_map_collection         : PointerProperty(type=bpy.types.Collection)
@@ -202,8 +202,8 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     #export
     LI_exportType               : EnumProperty(items=getExportTypes(),        name="Action", default=1)
     LI_exportFolderType         : EnumProperty(items=getExportFolderTypes,    name="Folder", default=0)
-    ST_exportFolder_MP          : StringProperty(name="Folder", default="",   subtype="DIR_PATH") #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
-    ST_exportFolder_TM          : StringProperty(name="Folder", default="",   subtype="DIR_PATH") #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
+    ST_exportFolder_MP          : StringProperty(name="Folder", default="") #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
+    ST_exportFolder_TM          : StringProperty(name="Folder", default="") #update=lambda self, context: makeItemsPathRelative("ST_exportFolder")
     LI_exportWhichObjs          : EnumProperty(items=getExportWhichObjects(), name="Export by?")
     LI_exportValidTypes         : EnumProperty(name="Export",      items=getExportWhichObjTypes())
     NU_exportObjScale           : FloatProperty(name="Scale", min=0, soft_max=16)
@@ -224,6 +224,11 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     NU_convertedSuccess          : IntProperty(min=0,               default=0, update=redraw_panels)
     NU_convertedError            : IntProperty(min=0,               default=0, update=redraw_panels)
     ST_convertedErrorList        : StringProperty(default="",       update=redraw_panels)
+    LI_convertSort               : EnumProperty(name="Sort by", description="Order of the exported items", items=[
+                                                    ("EXPORT", "Export Order", "In the order they were exported"),
+                                                    ("FAILED", "Failed First", "Failed items first, then the waiting ones"),
+                                                    ("NAME",   "Name",         "By name"),
+                                                    ("SIZE",   "Size",         "Largest items first, with the files they use")])
     CB_showConvertPanel          : BoolProperty(default=False,      update=redraw_panels)
     CB_stopAllNextConverts       : BoolProperty(default=False,      update=redraw_panels, name="Stop all next converts")
     CB_converting                : BoolProperty(default=False,      update=redraw_panels)
@@ -271,7 +276,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     # icon badges: drawn by the converter onto the item's icon (the rendered .tga stays clean), sent as IconBadges in the item config
     CB_icon_badges          : BoolProperty(name="Badges",      default=True, update=redraw_panels,
                                            description="Draw small badges onto the item icon showing what's inside the item (waypoint, moving, effect, scale, ...)")
-    ST_icon_badgeFolder     : StringProperty(name="Badge Folder", default="", subtype="DIR_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"}, update=redraw_panels,
+    ST_icon_badgeFolder     : StringProperty(name="Badge Folder", default="", update=redraw_panels,
                                              description="Optional folder with your own badge PNGs (drawn at the badge size, 12x12 by default). A file named like a built-in badge (e.g. moving.png, waypoint_Start.png, physics_Ice.png) replaces it, "
                                                          "physics_<name>.png with a new name can be picked as Custom in the collection's fixed physics badges. Empty = built-in badges")
     NU_icon_badgeSize       : IntProperty(name="Badge Size", default=12, min=8, max=24, subtype="PIXEL",
@@ -456,7 +461,7 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     #LI_materialLink             : EnumProperty(name="Link",                       items=getMaterialLinks)
     NU_materialCustomColorOld   : FloatVectorProperty(name='OldLightcolor',       subtype='COLOR', min=0, max=1, step=1000, default=(0.0,0.319,0.855, 1.0), size=4,) # as backup, when BELOW changes(live preview)
     NU_materialCustomColor      : FloatVectorProperty(name='Lightcolor',          subtype='COLOR', min=0, max=1, step=1000, default=(0.0,0.319,0.855, 1.0), size=4, update=setMaterialCustomColorLiveChanges)
-    ST_materialBaseTexture      : StringProperty(name="BaseTexture",              default="", subtype="FILE_PATH", description="Custom texture located in Documents / Items / <Folders?> / <YouTexturename_D.dds>")
+    ST_materialBaseTexture      : StringProperty(name="BaseTexture",              default="", description="Custom texture located in Documents / Items / <Folders?> / <YouTexturename_D.dds>")
     LI_materialChooseSource     : EnumProperty(name="Custom Texture or Link",     items=getMaterialTextureSourceOptions())
     ST_selectedLinkedMat        : StringProperty(name="Linked mat", default="",   update=_set_ST_materialAddName_when_select_link)
     CB_showInvalidMatsPanel     : BoolProperty(name="Show invalid materials", default=False)
@@ -467,10 +472,10 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
     NU_DL_Progress         : FloatProperty(min=0, max=100,                    default=0, subtype="PERCENTAGE", update=redraw_panels)
     ST_DL_ProgressErrors   : StringProperty(name="Status",                    default="")
     CB_DL_ProgressShow     : BoolProperty(default=False,                      update=redraw_panels)
-    ST_TextureSource            : StringProperty(name="Texture Source", subtype="DIR_PATH", update=_make_texsrc_abspath)
+    ST_TextureSource            : StringProperty(name="Texture Source", update=_make_texsrc_abspath)
     LI_TextureSources           : EnumProperty(items=get_texture_sources(), update=redraw_panels)
     LI_TextureSourcePreferKind  : EnumProperty(items=get_texture_sources_prefer_kind(), update=redraw_panels)
-    ST_TextureMod               : StringProperty(name="Mod", subtype="FILE_PATH", description="Texture mod: zip or folder, usually in Skins/Stadium/Mod")
+    ST_TextureMod               : StringProperty(name="Mod", description="Texture mod: zip or folder, usually in Skins/Stadium/Mod")
     ST_TextureModUrl            : StringProperty(name="Mod Url", description="Download url of a texture mod zip (empty: mod of the current map)")
     # cars
     LI_items_cars     : EnumProperty(name="Car",     items=get_car_names())

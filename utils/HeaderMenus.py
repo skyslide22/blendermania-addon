@@ -84,11 +84,21 @@ def _draw_header_export(self, context):
     op.scope = "SELECTED"
 
 
+def _draw_file_import(self, context):
+    """File > Import"""
+    from .Wiki import is_extended_active
+    self.layout.operator("tm.import_item_files", text="Trackmania Item (.Item.Gbx)")
+    if is_extended_active():        # map collections only exist in the Standard workflow
+        self.layout.operator("tm.map_import", text="Trackmania Map (.Map.Gbx)")
+
+
 def register_header_menus():
+    bpy.types.TOPBAR_MT_file_import.append(_draw_file_import)
     bpy.types.VIEW3D_HT_header.append(_draw_header_export)
 
 
 def unregister_header_menus():
+    bpy.types.TOPBAR_MT_file_import.remove(_draw_file_import)
     bpy.types.VIEW3D_HT_header.remove(_draw_header_export)
     if bpy.app.timers.is_registered(_header_tick):
         bpy.app.timers.unregister(_header_tick)

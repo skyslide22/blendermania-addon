@@ -15,18 +15,22 @@
    "group": "Lifetime",
    "min": 0.0,
    "max": 0.95,
-   "tooltip": "Fraction of LifeMax removed at random: (max-min)/max."
+   "tooltip": "Fraction of LifeMax removed at random: (max-min)/max. 0 = all particles live equally long (used in our fireworks when stars must die together)."
   },
   "SizeMax": {
    "label": "Max size",
    "group": "Size",
-   "min": 0.0
+   "min": 0.0,
+   "status": "verified",
+   "tooltip": "Largest size a particle starts with, in metres; used in all our effects. 'Size variation' makes some smaller.",
+   "unit": "m"
   },
   "SizeVar01": {
    "label": "Size variation",
    "group": "Size",
    "min": 0.0,
-   "max": 1.0
+   "max": 1.0,
+   "tooltip": "Random part of the size: 0 = all equal, 1 = down to nothing."
   },
   "SizeEndScale": {
    "label": "Size at end of life",
@@ -67,13 +71,14 @@
   "RotationVariation": {
    "label": "Rotation variation",
    "group": "Rotation",
-   "status": "named"
+   "status": "named",
+   "tooltip": "Random part of the spin speed. Only with 'Rotate particles'."
   },
   "c002_U13": {
    "label": "Rotate particles",
    "group": "Rotation",
    "status": "verified",
-   "tooltip": "1 = particles rotate; 0: all particles keep the same orientation and do not rotate, tested in game. Nadeo: smoke 1, sparks 0."
+   "tooltip": "1 = particles rotate. 0 = they do not rotate and follow their flight direction, the top of the image points forward (tested in game with streaks: start speed close to 0 stops them from turning at the start). Nadeo: smoke 1, sparks 0."
   },
   "IntensityPower": {
    "label": "Fade curve",
@@ -95,7 +100,7 @@
    "group": "Opacity",
    "min": 0.0,
    "max": 1.0,
-   "status": "guess",
+   "status": "verified",
    "tooltip": "Fraction of the life spent fading out (1 changed the end of life visibly in game)."
   },
   "TextureAtlasDimX": {
@@ -131,14 +136,14 @@
   "c002_U10": {
    "label": "Additive (glow)",
    "group": "Blending",
-   "status": "guess",
-   "tooltip": "Set together with the next flag (1 / true) particles turn bright yellow-white: additive glow like the sparklers, tested in game."
+   "status": "verified",
+   "tooltip": "1 together with the next flag = additive glow like sparks, 0 = normal smoke. Used in all our fireworks: on for sparks, off for smoke. Tested in game."
   },
   "c002_U11": {
    "label": "Additive (glow) flag",
    "group": "Blending",
-   "status": "guess",
-   "tooltip": "Set together with 'Additive (glow)', tested in game. Nadeo: sparks true, smoke false."
+   "status": "verified",
+   "tooltip": "On together with 'Additive (glow)' = 1 for sparks, off for smoke. Tested in game. Nadeo: sparks true, smoke false."
   },
   "c002_U04": {
    "label": "Distortion (heat haze)",
@@ -199,6 +204,105 @@
   "c002_U22": {
    "status": "unknown",
    "tooltip": "Unnamed bitmap reference (probably another lookup texture, see c002_U23). Not used by Nadeo; can't be tested yet: the converter writes unnamed members as text, not as texture references."
+  },
+  "IntensityVariation": {
+   "tooltip": "Random part of the brightness per particle. 0 showed no visible difference in game."
+  },
+  "Intensity": {
+   "tooltip": "Brightness. 0.6 keeps solid pictures readable when several particles lie on top of each other (tested in game)."
+  },
+  "c002_U01": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c002_U05": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c002_U07": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c002_U02": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference (together with c002_U08). Nadeo: 1 smoke, 0 sparks, 0.2 InFog. Guess: lighting or shadow amount."
+  },
+  "c002_U08": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference (together with c002_U02). Nadeo: 1 smoke, 0 sparks, 0.5 InFog. Guess: lighting or shadow amount."
+  },
+  "c002_U09": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 30 SparklerEnd, 20 sparks, 1 fogger/torch, 0 Fogger16M."
+  },
+  "c002_U17": {
+   "status": "guess",
+   "tooltip": "On, smoke is reported to turn into a grey haze once the shadows of the map were calculated: keep it off (reported by another map builder, off in our templates). No visible difference in our own tests. Nadeo: true for smoke, false for sparks and InFog.",
+   "label": "Shadowed (grey haze)"
+  },
+  "c002_U24": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 0."
+  },
+  "c002_U25": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 0.015 Fogger8M/InFog, else 0."
+  },
+  "c002_U26": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: only InFog."
+  },
+  "c002_U27": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 0."
+  },
+  "c002_U28": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 0.5 foggers, 0.005 torch, 0 sparks."
+  },
+  "c002_U03": {
+   "status": "unknown",
+   "tooltip": "Not tested. Nadeo: only InFogEmitter uses another value."
+  },
+  "c002_U19": {
+   "status": "unknown",
+   "tooltip": "Not tested. Nadeo: only InFogEmitter uses another value."
+  },
+  "c002_U20": {
+   "status": "unknown",
+   "tooltip": "Not tested. Nadeo: only InFogEmitter uses another value."
+  },
+  "c000_U01": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 0."
+  },
+  "c000_U03": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c001_U01": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c001_U02": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c001_U03": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c001_U04": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: false everywhere."
+  },
+  "c003_U01": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 1 sparks, 0.1 to 0.75 smoke."
+  },
+  "c003_U02": {
+   "status": "unknown",
+   "tooltip": "Tested in game without a visible difference. Nadeo: 1 sparks, 0.1 to 0.75 smoke."
   }
  }
 }

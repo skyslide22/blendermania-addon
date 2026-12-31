@@ -76,7 +76,6 @@ class MapSettingsProperties(bpy.types.PropertyGroup):
         name="Map File",
         description="Map (.Map.Gbx) the collection is exported into. Create the map in the game editor first",
         default="",
-        subtype="FILE_PATH",
     )
     write_mode: EnumProperty(
         name="Write To",

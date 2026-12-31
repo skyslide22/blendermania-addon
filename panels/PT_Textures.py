@@ -8,6 +8,7 @@ from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..operators.OT_Textures import is_selected_modwork_enabled
 
 from .PT_DownloadProgress import render_donwload_progress_bar
+from ..ui.widgets.path_field import draw_path_field
 from ..ui.widgets.progress import draw_task_status, is_running
 from ..utils.Functions      import *
 from ..utils.Dotnet         import *
@@ -68,7 +69,7 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
 
 
     def draw_custom_source(self, tm_props) -> bool:
-        self.layout.prop(tm_props, "ST_TextureSource", text="Path")
+        draw_path_field(self.layout, tm_props, "ST_TextureSource", "ROOT", folder=True, text="Path")
 
         return tm_props.ST_TextureSource != ""
 
@@ -106,7 +107,7 @@ class TM_PT_Textures(ViewPanelMixin, Panel):
         from ..operators.OT_TextureMods import draw_mod_download_status
         from ..utils.TextureMods import current_map_file, map_mod
         layout = self.layout
-        layout.prop(tm_props, "ST_TextureMod", text="Mod")
+        draw_path_field(layout, tm_props, "ST_TextureMod", "MODS", glob="*.zip", allow_folder=True, text="Mod")
         row = layout.row(align=True)
         row.operator("tm.texture_mod_select", text="Select Mod", icon="FILE_FOLDER")
         row.operator("tm.texture_mod_download", text="Download Mod", icon="IMPORT").source = "AUTO"

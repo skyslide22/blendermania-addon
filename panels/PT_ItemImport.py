@@ -1,6 +1,7 @@
 import bpy
 from bpy.types import Panel
 
+from ..ui.widgets.path_field import draw_path_field
 from ..ui.widgets.panels import ViewPanelMixin
 from ..utils.Constants import PANEL_CLASS_COMMON_DEFAULT_PROPS, ICON_IMPORT
 from ..utils.Functions import is_blendermania_dotnet_installed
@@ -40,7 +41,7 @@ class TM_PT_ItemImport(ViewPanelMixin, Panel):
         box.prop(props, "reuse_materials")
         box.prop(props, "use_library_shaders")
         box.prop(props, "import_into_active")
-        box.prop(props, "output_dir")
+        draw_path_field(box, props, "output_dir", "ITEMS", folder=True, relative=True)
 
         if not len(props.report):
             return

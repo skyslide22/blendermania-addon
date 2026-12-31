@@ -287,9 +287,10 @@ GAME_FUNCTIONS = {
 }
 # UISequence values that crash: 'UIInteraction' crashed the editor right after validation (tested, FxEvents2)
 CRASHING_SEQUENCES = ("UIInteraction",)
-# Context inputs that need no InputClassId (Time in ms). Other names must be variables of the fx system.
-GAME_INPUTS = {"Time"}
-# Inputs of the Nadeo podium / decoration context (InputClassId 0x2F0D8000)
+# Inputs that need no InputClassId: Time (ms), LodZMin (camera distance: about 0.38 x (metres - 1)), Period (seconds per
+# frame), all tested in items. Other names must be variables of the fx system.
+GAME_INPUTS = {"Time", "LodZMin", "Period"}
+# Inputs of the Nadeo podium / decoration context (InputClassId 0x2F0DD000 = 789434368)
 CONTEXT_INPUTS = {"DecorationColorHSL", "UISequence"}
 MAX_STACK = 128        # nesting 128 worked in game, 256 crashed
 

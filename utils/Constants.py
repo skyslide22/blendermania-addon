@@ -21,6 +21,7 @@ DOTNET_COMMANDS = (
     READ_MAP                         := "read-map",
     READ_ITEM_INFO                   := "read-item-info",
     CONVERT_PART                     := "convert-part",
+    READ_BITMAPS                     := "read-bitmaps",
 
 )
 

@@ -10,6 +10,7 @@ import bpy
 
 from ...properties.PropertyIdentifiers import ObjectProp
 from ..assets import resolve_bitmap_asset, resolve_sound_asset
+from ..material_identity import asset_key
 from ..structure import move_object, owner_collection
 
 SECTIONS = ("ParticleFx",)
@@ -52,7 +53,7 @@ def _replace_bitmaps(ctx, node, bitmap_ids: dict, resolved: dict):
         if node not in resolved:
             asset = bitmap_ids[node]
             resolve = resolve_sound_asset if asset.get("Type") == "Sound" else resolve_bitmap_asset
-            mat = resolve(asset, lambda m: ctx.warn(f"FX: {m}"))
+            mat = ctx.session.restored_sounds.get(asset_key(asset)) or resolve(asset, lambda m: ctx.warn(f"FX: {m}"))
             resolved[node] = mat.name if mat is not None else ""
         return resolved[node]
     return node

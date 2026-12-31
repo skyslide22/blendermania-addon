@@ -1,0 +1,116 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "SecondsInRepeat",
+    "0 up to RepeatSeconds, then again from 0"
+   ],
+   [
+    "RepeatProgress",
+    "the same from 0 to 1"
+   ]
+  ],
+  "settings": [
+   [
+    "RepeatSeconds",
+    "length of one round"
+   ]
+  ],
+  "example": "condition  SecondsInRepeat < 0.5"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Repeat",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RepeatProgress",
+           "VariableName": "RepeatProgress",
+           "U01": 0,
+           "Expression": "frac(Time/(RepeatSeconds*1000))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsInRepeat",
+           "VariableName": "SecondsInRepeat",
+           "U01": 0,
+           "Expression": "RepeatProgress*RepeatSeconds"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RepeatSeconds",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1077936128,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RepeatProgress",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsInRepeat",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

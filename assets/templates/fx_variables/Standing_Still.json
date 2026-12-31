@@ -1,0 +1,125 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "SecondsStandingStill",
+    "how long the camera has not moved"
+   ]
+  ],
+  "settings": [],
+  "example": "condition  SecondsStandingStill > 2"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Standing still",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(LodZMin-StillCheckDistance) > 0.002",
+           "Condition": "abs(LodZMin-StillCheckDistance) > 0.002",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set CameraMovedTime",
+             "VariableName": "CameraMovedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set StillCheckDistance",
+           "VariableName": "StillCheckDistance",
+           "U01": 0,
+           "Expression": "LodZMin"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsStandingStill",
+           "VariableName": "SecondsStandingStill",
+           "U01": 0,
+           "Expression": "(Time-CameraMovedTime)/1000"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "CameraMovedTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "StillCheckDistance",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsStandingStill",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

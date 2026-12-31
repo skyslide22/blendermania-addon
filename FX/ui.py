@@ -189,6 +189,7 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
             _op(row, "tm_fx.source", "", "RESTRICT_SELECT_OFF", action="SELECT")
             _op(row, "tm_fx.source", "", "UNLINKED", action="DETACH")
             draw_overrides(lay, obj, s)
+            _draw_race_start(lay, obj)
             row = lay.row(align=True)
             row.operator("tm_fx.export_json", text="Export JSON", icon="EXPORT")
             _draw_report(lay, obj)
@@ -200,6 +201,8 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         row = draw_template_buttons(lay, TL.KIND_PARTICLE_FX, text="Insert Template...")
         op = row.operator("tm.template_pick", text="Add as Emitter", icon="ADD")
         op.kind, op.action = TL.KIND_PARTICLE_FX, "ADD"
+        draw_template_buttons(lay, TL.KIND_FX_VARIABLES, action="ADD", text="Insert Variables...")
+        _draw_race_start(lay, obj)
         row = lay.row(align=True)
         row.label(text="Changes vs: " + ("baseline" if s.template_json else "defaults"))
         _op(row, "tm_fx.template", "Use current", action="SET")
@@ -208,6 +211,12 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         row.prop(s, "mode", expand=True)
         lay.prop(s, "search", icon="VIEWZOOM")
         _draw_report(lay, obj)
+
+
+def _draw_race_start(lay, obj):
+    """only for an fx with the variables of the template Race Clock for One Place"""
+    if any(name.startswith("StartViewA") for name, _t, _v in api.fx_variables(obj)):
+        lay.operator("tm_fx.race_start", text="Set Race Start...", icon="CON_LOCLIKE")
 
 
 def draw_overrides(lay, obj, s):

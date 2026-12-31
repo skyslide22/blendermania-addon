@@ -37,7 +37,7 @@ class MapObjectProperties(bpy.types.PropertyGroup):
         default=MAP_OBJECT_ITEM,
         update=on_update_map_obj_kind
     )
-    object_path: bpy.props.StringProperty(name="Name/path of Item or Block", search=get_ingame_vanilla_item_names, subtype="FILE_PATH")
+    object_path: bpy.props.StringProperty(name="Name/path of Item or Block", search=get_ingame_vanilla_item_names)
     object_item_animphaseoffset: bpy.props.EnumProperty(items=get_animphaseoffset_values(), name="AnimPhaseOffset")
     object_item_difficultycolor: bpy.props.EnumProperty(items=get_difficultycolor_values(), name="DifficultyColor")
     object_item_lightmapquality: bpy.props.EnumProperty(items=get_lightmapquality_values(), name="LightmapQuality")

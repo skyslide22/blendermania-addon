@@ -1,5 +1,6 @@
 from email.policy import default
 import bpy
+from ..ui.widgets.path_field import draw_path_field
 from ..ui.widgets.panels import ViewPanelMixin
 
 from .. operators.OT_Settings import TM_OT_Settings_OpenMessageBox
@@ -96,7 +97,7 @@ class PT_UIMapManipulation(ViewPanelMixin, bpy.types.Panel):
         # map file path gbx
         row = main_col.row(align=True)
         row.alert = not has_map_file
-        row.prop(tm_props, "ST_map_filepath", text="Map File")
+        draw_path_field(row, tm_props, "ST_map_filepath", "MAPS", glob="*.Map.Gbx;*.map.gbx", text="Map File")
         
         if ".." in tm_props.ST_map_filepath:
             row = layout.row()
@@ -281,7 +282,7 @@ class PT_UIMapObjectsManipulation(bpy.types.Panel):
         col_left.label(text=path_title)
         row = col_right.row(align=True)
         row.enabled = not is_block
-        row.prop(tm_props.PT_map_object, "object_path", text="")
+        draw_path_field(row, tm_props.PT_map_object, "object_path", "ITEMS", glob="*.Item.Gbx;*.item.gbx", text="")
 
         item_gbx_name = (tm_props.PT_map_object.object_path).split("/")[-1].split(".")[0]
         item_btn_icon = ICON_UPDATE if is_update else ICON_ADD
@@ -316,7 +317,7 @@ class PT_UIMediatrackerClips(bpy.types.Panel):
         row.prop(tm_props, "PT_map_collection", text="Clips Collection")
         row = col.row(align=True)
         row.alert = not tm_props.ST_map_filepath
-        row.prop(tm_props, "ST_map_filepath", text="Map File")
+        draw_path_field(row, tm_props, "ST_map_filepath", "MAPS", glob="*.Map.Gbx;*.map.gbx", text="Map File")
 
     def draw_map_clips(self, map_col):
         """trigger cells of the map collection (utils/maps/mediatracker.py)"""

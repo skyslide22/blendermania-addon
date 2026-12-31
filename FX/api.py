@@ -439,6 +439,9 @@ def get_fx_warnings(obj) -> list:
 
 def _document_warnings(obj, expression_warnings, unknown, emitters, empty) -> list:
     out = [f"<{obj.name}>: {m}" for m in expression_warnings]
+    own = fx_overrides(obj)
+    if any(n.startswith("StartViewA") and not own.get(n, v) for n, _t, v in fx_variables(obj)):
+        out.append(f"<{obj.name}>: race clock without a race start, it misses every restart (use Set Race Start)")
     out += [f"<{obj.name}>: override '{n}' is no number variable of the master: ignored" for n in unknown]
     if emitters > ITEM_EMITTER_LIMIT:
         out.append(f"<{obj.name}>: {emitters} particle emitters, more than about {ITEM_EMITTER_LIMIT} in one item "

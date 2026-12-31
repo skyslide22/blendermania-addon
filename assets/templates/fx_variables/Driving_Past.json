@@ -1,0 +1,435 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "SecondsSincePassed",
+    "time since the camera went past"
+   ],
+   [
+    "PassedMeters",
+    "how close that was"
+   ],
+   [
+    "PassCount",
+    "how often it went past"
+   ]
+  ],
+  "settings": [
+   [
+    "PassWithinMeters",
+    "only counts when closer than this"
+   ],
+   [
+    "PassAgainMeters",
+    "ready again above this distance"
+   ]
+  ],
+  "example": "condition  SecondsSincePassed < 1",
+  "note": "The distance is the camera's, up to 9 % off in some cameras. Camera 7 counts too"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Camera",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set FrameMs",
+           "VariableName": "FrameMs",
+           "U01": 0,
+           "Expression": "Time-LastFrameTime"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set LastFrameTime",
+           "VariableName": "LastFrameTime",
+           "U01": 0,
+           "Expression": "Time"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set CameraMeters",
+           "VariableName": "CameraMeters",
+           "U01": 0,
+           "Expression": "(LodZMin/0.38366)+1"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Driving past",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JustPassed",
+           "VariableName": "JustPassed",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(FrameMs > 1000, CameraMeters > PassWithinMeters)",
+           "Condition": "and(FrameMs > 1000, CameraMeters > PassWithinMeters)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassArmed",
+             "VariableName": "PassArmed",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(FrameMs > 1000, CameraMeters > PassWithinMeters)",
+           "Condition": "and(FrameMs > 1000, CameraMeters > PassWithinMeters)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClosestMeters",
+             "VariableName": "ClosestMeters",
+             "U01": 0,
+             "Expression": "9999"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If CameraMeters > PassAgainMeters",
+           "Condition": "CameraMeters > PassAgainMeters",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassArmed",
+             "VariableName": "PassArmed",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If CameraMeters > PassAgainMeters",
+           "Condition": "CameraMeters > PassAgainMeters",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClosestMeters",
+             "VariableName": "ClosestMeters",
+             "U01": 0,
+             "Expression": "9999"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClosestMeters",
+           "VariableName": "ClosestMeters",
+           "U01": 0,
+           "Expression": "min(ClosestMeters,CameraMeters)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(PassArmed > 0.5, and(ClosestMeters < PassWithinMeters",
+           "Condition": "and(PassArmed > 0.5, and(ClosestMeters < PassWithinMeters, CameraMeters > (ClosestMeters+1)))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set JustPassed",
+             "VariableName": "JustPassed",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustPassed > 0.5",
+           "Condition": "JustPassed > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassArmed",
+             "VariableName": "PassArmed",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustPassed > 0.5",
+           "Condition": "JustPassed > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassedTime",
+             "VariableName": "PassedTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustPassed > 0.5",
+           "Condition": "JustPassed > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassedMeters",
+             "VariableName": "PassedMeters",
+             "U01": 0,
+             "Expression": "ClosestMeters"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustPassed > 0.5",
+           "Condition": "JustPassed > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set PassCount",
+             "VariableName": "PassCount",
+             "U01": 0,
+             "Expression": "PassCount+1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSincePassed",
+           "VariableName": "SecondsSincePassed",
+           "U01": 0,
+           "Expression": "select(PassedTime > 0,(Time-PassedTime)/1000,9999)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "FrameMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LastFrameTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "CameraMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassWithinMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1101004800,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassAgainMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1106247680,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClosestMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1176255488,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JustPassed",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassArmed",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassedTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassedMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "PassCount",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSincePassed",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

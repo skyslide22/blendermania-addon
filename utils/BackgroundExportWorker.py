@@ -1,5 +1,6 @@
 """Script a background export worker runs: blender -b <file.blend> --python BackgroundExportWorker.py -- <job.json>
-(started by utils/BackgroundExport.py, everything else is in there)"""
+(started by utils/BackgroundExport.py, everything else is in there; importer/library_restore.py uses it too, with its
+own module as job["worker"])"""
 import importlib
 import json
 import sys
@@ -16,4 +17,4 @@ if not addon_utils.check(job["addon"])[1]:
     if addon_utils.enable(job["addon"], default_set=True) is None:
         importlib.import_module(job["addon"]).register()
 
-importlib.import_module(job["addon"] + ".utils.BackgroundExport").run_worker(job)
+importlib.import_module(f"{job['addon']}.{job.get('worker', 'utils.BackgroundExport')}").run_worker(job)

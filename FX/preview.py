@@ -21,8 +21,9 @@ Taken from every GPU model of the effect:
     EffectNode U12                  DOVAndUpAreLocalSpace: 0 = direction and shape in world axes
     Bitmap, TextureAtlasDimX/Y      texture; atlas cells first / over life / random (how the game picks is unknown)
 GPU spawn (in-game tests, option "From GPU spawn"): U04 rate, U11 speed, U12 speed variation, U13 cone half angle,
-U10 vertical speed, U15 shape: 1 point (+ U17 axial spread), 2 ring (U20 radius, U21 width, U25 arc, U22/U23
-axial start/end, U26 swirl / U27 outward speed are guesses), 3 box (U28 centre + size, TM axes).
+U10 vertical speed, U15 shape: 1 sphere (U16/U17 radius, U18/U19 pitch; pitch 0 = a line ahead), 2 ring (U20 radius, U21 width, U25 arc, U22/U23
+axial start/end, U24 arc start, U26 outward / U27 sideways speed as in the game's shader), 3 box (U28 centre + size,
+TM axes).
 U08 max particles (no new particle while the pool is full), U01 rate mode 0 (approximated: keeps the pool full).
 GPU model look: rotation (c002_U13 on/off, Rotation + RotationVariation turns/s), additive glow (c002_U10/U11),
 distortion (c002_U04, drawn faint), hue (UseEmitterHue + UseHueShift with node LinearHue01 / HueLightness,
@@ -73,6 +74,10 @@ SHAPES = [("POINT", "Point", "Spawn at the empty"),
 ATLAS = [("LIFE", "Over life", "Step through the atlas cells over the particle life"),
          ("RANDOM", "Random", "One random atlas cell per particle"),
          ("FIRST", "First cell", "Always the first (top left) cell")]
+# distance of the camera the preview simulates for LodZMin (metres), set from the preview settings
+CAMERA_METERS = [20.0]
+CAMERA_ZOOM = 0.38366      # LodZMin = zoom * (metres - 1), the usual race camera (tested in game)
+FRAME_SECONDS = 1.0 / 60.0
 # UISequence value the preview simulates ('' = map editor, where the game sets no phase); set from the preview settings
 UI_SEQUENCE = [""]
 GAME_PHASES = [("EDITOR", "Editor", "As in the map editor and its test drive: no game phase (UISequence == 'Playing' "
@@ -143,6 +148,12 @@ class FXPreview(bpy.types.PropertyGroup):
     game_phase: EnumProperty(name="Game Phase", items=GAME_PHASES, default="EDITOR", update=_redraw,
                              description="Game phase the preview simulates for FX that read UISequence (Input Context "
                                          "arena state): e.g. Podium to see a podium effect")
+    camera_distance: FloatProperty(name="Camera Distance", default=20.0, min=1.0, soft_max=500.0, subtype="DISTANCE",
+                                   update=_redraw,
+                                   description="Camera distance the preview simulates for FX that read LodZMin (e.g. "
+                                               "the variable template Camera Distance). The view does not count. "
+                                               "Variables that remember something, like 'seconds since', are only "
+                                               "right in the game")
     sound: BoolProperty(name="FX Sound", default=True,
                         description="While the preview clock runs, play sound emitter nodes when their conditions "
                                     "turn true (Play once) or while they are true. Not positional")
@@ -338,7 +349,7 @@ def _sim_range(m: dict, p: dict, t: float) -> tuple:
 def _sim_key(m: dict, p: dict, seed: int) -> tuple:
     mkey = m.get("_simkey")
     return (seed, mkey if mkey is not None else _value_key(m), tuple(p.get(k) for k in _SIM_PREVIEW_KEYS),
-            UI_SEQUENCE[0])     # the game phase changes what conditions on UISequence emit
+            UI_SEQUENCE[0], CAMERA_METERS[0])     # they change what conditions on UISequence / LodZMin emit
 
 
 def sim_is_cheap(m: dict, p: dict, t: float, seed: int = 0) -> bool:
@@ -419,8 +430,8 @@ def _spawn_particles(s: dict, forward, i, seed: int) -> tuple:
     """(start offsets, start velocities) of the particles ``i`` from GPU spawn values, emitter space (Blender axes);
     ``forward``: one direction per particle, or one for all (1, 3).
 
-    In-game tests: shape 1 point (+ axial spread U17, guess), shape 2 ring around the emission axis
-    (radius, width, arc, axial start/end; swirl/outward speed are guesses), shape 3 box (centre + size, TM axes),
+    In-game tests + the game's spawn shader: shape 1 sphere (radius and pitch range), shape 2 ring around the emission
+    axis (radius, width, arc, axial start/end, outward / sideways speed), shape 3 box (centre + size, TM axes),
     cone half angle U13 around the direction, speed U11 +- U12. The vertical speed U10 is added by the caller."""
     helper = np.where(np.abs(forward[:, 2:]) < 0.9, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
     u = _unit(np.cross(forward, helper), 0.0)          # two unit vectors perpendicular to the direction
@@ -428,7 +439,7 @@ def _spawn_particles(s: dict, forward, i, seed: int) -> tuple:
     col = lambda x: np.asarray(x)[:, None]
     shape, pos = s["shape"], np.zeros((len(i), 3))
     if shape == 2:
-        a = math.radians(s["arc_deg"]) * _rnd(i, 1, seed)
+        a = np.radians(s["arc_start"] + (s["arc_deg"] - s["arc_start"]) * _rnd(i, 1, seed))
         radial = u * col(np.cos(a)) + v * col(np.sin(a))
         r = np.maximum(0.0, s["ring_radius"] + s["ring_width"] * _rnd(i, 2, seed))
         axial = s["axial_start"] + (s["axial_end"] - s["axial_start"]) * _rnd(i, 3, seed)
@@ -438,7 +449,13 @@ def _spawn_particles(s: dict, forward, i, seed: int) -> tuple:
         x, y, z = (c[k] + (_rnd(i, 4 + k, seed) - 0.5) * size[k] for k in range(3))
         pos = _columns(x, -z, y)                       # tm_to_blender
     elif shape == 1:
-        pos = forward * col(max(0.0, s["axial_spread"]) * _rnd(i, 3, seed))
+        r0, r1 = s["sphere_from"], s["sphere_to"]
+        if r1 > 0.001:                                 # the game ignores the shape below that
+            r = r0 + (r1 - r0) * _rnd(i, 3, seed) ** (0.5 + 0.5 * min(1.0, max(0.0, r0 / r1)))
+            c0, c1 = (math.cos(math.radians(s[k])) for k in ("pitch_from", "pitch_to"))
+            c = c0 + (c1 - c0) * _rnd(i, 2, seed)
+            side, a = r * np.sqrt(np.maximum(0.0, 1.0 - c * c)), 2.0 * math.pi * _rnd(i, 1, seed)
+            pos = forward * col(r * c) + u * col(side * np.cos(a)) + v * col(side * np.sin(a))
     # direction inside the cone (uniform on the spherical cap)
     cone = math.radians(min(180.0, max(0.0, s["cone_deg"])))
     cos_t = 1.0 - _rnd(i, 7, seed) * (1.0 - math.cos(cone))
@@ -586,10 +603,11 @@ def _spawn_values(spawn):
         rate_mode = 1
     return {"rate": g("U04"), "rate_mode": rate_mode, "max": g("U08"), "speed": g("U11"), "speed_var": g("U12"),
             "cone_deg": g("U13"), "vertical": g("U10"), "shape": shape,
-            "axial_spread": g("U17"),                                    # shape 1
+            "sphere_from": g("U16"), "sphere_to": g("U17"),              # shape 1
+            "pitch_from": g("U18"), "pitch_to": g("U19"),
             "ring_radius": g("U20"), "ring_width": g("U21"),             # shape 2
             "axial_start": g("U22"), "axial_end": g("U23"), "arc_deg": g("U25"),
-            "swirl": g("U26"), "outward": g("U27"),
+            "arc_start": g("U24"), "outward": g("U26"), "swirl": g("U27"),
             "box": [float(x) for x in box] if box is not None and len(box) == 6 else [0.0] * 6}  # shape 3
 
 
@@ -846,7 +864,8 @@ def _all_true(conds, env: dict, rnd):
 def _variables_at(state: tuple, time_ms, rnd) -> dict:
     """variables after the UpdateVar nodes of ``state`` (_needed) at ``time_ms``"""
     variables, updates = state
-    env = dict(variables, Time=time_ms, UISequence=UI_SEQUENCE[0])
+    env = dict(variables, Time=time_ms, UISequence=UI_SEQUENCE[0], Period=FRAME_SECONDS,
+               LodZMin=CAMERA_ZOOM * max(0.0, CAMERA_METERS[0] - 1.0))
     for conds, name, var_type, e, site in updates:
         on = _all_true(conds, env, rnd)
         if on.any() if isinstance(on, np.ndarray) else on:
@@ -1237,7 +1256,7 @@ def _frame(context, p, pd: dict, t: float, view_pos) -> tuple:
     placed = [(looks[ob.as_pointer()], mw) for ob, mw in pairs if ob.as_pointer() in looks]
     fx_obs = [ob for ob, _mw in pairs]
     from . import api
-    frame_key = (t, tuple(pd.values()), UI_SEQUENCE[0], bool(p.use_expressions),
+    frame_key = (t, tuple(pd.values()), UI_SEQUENCE[0], CAMERA_METERS[0], bool(p.use_expressions),
                  tuple((api.fx_cache_key(ob), tuple(map(tuple, mw))) for ob, mw in pairs))
     if _FRAME["key"] != frame_key or pending:
         _SIM_CACHE_MAX[0] = max(_SIM_CACHE_MIN, 2 * sum(len(e) for e in looks.values()))
@@ -1275,6 +1294,7 @@ def _draw():
         return
     t = preview_time_s(scene)
     UI_SEQUENCE[0] = _phase_value(p)
+    CAMERA_METERS[0] = p.camera_distance
     pd ={k: getattr(p, k) for k in ("shape", "radius", "rate", "speed", "spread", "gravity",
                                       "atlas", "fade", "max_particles", "use_spawn", "leaf_fall_speed", "leaf_spin", "leaf_life", "leaf_rate")}
     view_inv = rv3d.view_matrix.inverted()
@@ -1382,6 +1402,7 @@ class TMFX_PT_preview(bpy.types.Panel):
         col.prop(p, "max_particles")
         col.prop(p, "sound")
         col.prop(p, "game_phase")
+        col.prop(p, "camera_distance")
         lay.label(text=f"{n} GPU model(s) in this effect", icon="PARTICLES")
         if p.show and STATUS["total"] > STATUS["shown"]:
             lay.label(text=f"Showing {STATUS['shown']} of {STATUS['total']} FX (active, selected, nearest)",

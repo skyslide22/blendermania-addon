@@ -1,0 +1,1589 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "RaceSeconds",
+    "race time guessed from the camera, below 0 in the countdown"
+   ],
+   [
+    "RestartCount",
+    "number of tries"
+   ],
+   [
+    "RaceIsKnown",
+    "1 once the start was seen"
+   ],
+   [
+    "SecondsSinceRespawn",
+    "time since a checkpoint respawn"
+   ]
+  ],
+  "settings": [],
+  "example": "condition  and(RaceIsKnown > 0.5, frac(RaceSeconds/5) < 0.1)",
+  "note": "Can miss restarts (menu, short finish, camera change). Never use it for anything important"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Race clock",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockDtMs",
+           "VariableName": "ClockDtMs",
+           "U01": 0,
+           "Expression": "Time-ClockTimePrev"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockTimePrev",
+           "VariableName": "ClockTimePrev",
+           "U01": 0,
+           "Expression": "Time"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockWoke",
+           "VariableName": "ClockWoke",
+           "U01": 0,
+           "Expression": "ClockDtMs > 400"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockWoke > 0.5",
+           "Condition": "ClockWoke > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockWokeAt",
+             "VariableName": "ClockWokeAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockCamBefore",
+           "VariableName": "ClockCamBefore",
+           "U01": 0,
+           "Expression": "ClockCamPrev"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockCamStep",
+           "VariableName": "ClockCamStep",
+           "U01": 0,
+           "Expression": "LodZMin-ClockCamPrev"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockCamPrev",
+           "VariableName": "ClockCamPrev",
+           "U01": 0,
+           "Expression": "LodZMin"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockCamMeters",
+           "VariableName": "ClockCamMeters",
+           "U01": 0,
+           "Expression": "(LodZMin/0.38366)+1"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockWasStill",
+           "VariableName": "ClockWasStill",
+           "U01": 0,
+           "Expression": "ClockStillMs > 200"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(ClockCamStep) > 0.002",
+           "Condition": "abs(ClockCamStep) > 0.002",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockMovedAt",
+             "VariableName": "ClockMovedAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockStillMs",
+           "VariableName": "ClockStillMs",
+           "U01": 0,
+           "Expression": "Time-ClockMovedAt"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockZoomStep",
+           "VariableName": "ClockZoomStep",
+           "U01": 0,
+           "Expression": "min(min(min(abs(LodZMin-(ClockCamBefore*1.0959)),abs(LodZMin-(ClockCamBefore*1.1984))),min(abs(LodZMin-(ClockCamBefore*0.9125)),abs(LodZMin-(ClockCamBefore*1.0935)))),min(abs(LodZMin-(ClockCamBefore*0.8345)),abs(LodZMin-(ClockCamBefore*0.9145))))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(abs(ClockCamStep) > 6, ClockZoomStep > 4.5)",
+           "Condition": "and(abs(ClockCamStep) > 6, ClockZoomStep > 4.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockJumpAt",
+             "VariableName": "ClockJumpAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockPhase",
+           "VariableName": "ClockPhase",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Intro'",
+           "Condition": "UISequence == 'Intro'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockPhase",
+             "VariableName": "ClockPhase",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Playing'",
+           "Condition": "UISequence == 'Playing'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockPhase",
+             "VariableName": "ClockPhase",
+             "U01": 0,
+             "Expression": "2"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If UISequence == 'Finish'",
+           "Condition": "UISequence == 'Finish'",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockPhase",
+             "VariableName": "ClockPhase",
+             "U01": 0,
+             "Expression": "3"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockAtStart",
+           "VariableName": "ClockAtStart",
+           "U01": 0,
+           "Expression": "min(abs(LodZMin-ClockStartViewA),abs(LodZMin-ClockStartViewB)) < 0.2"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockAtStart < 0.5",
+           "Condition": "ClockAtStart < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockAwayAt",
+             "VariableName": "ClockAwayAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockNewRun",
+           "VariableName": "ClockNewRun",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(abs(ClockPhase-2) < 0.5, ClockSeqEnded > 0.5)",
+           "Condition": "and(abs(ClockPhase-2) < 0.5, ClockSeqEnded > 0.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockNewRun",
+             "VariableName": "ClockNewRun",
+             "U01": 0,
+             "Expression": "4"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockPhase > 0.5",
+           "Condition": "ClockPhase > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockSeqEnded",
+             "VariableName": "ClockSeqEnded",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ClockPhase < 0.5, ClockDriveAt > 0)",
+           "Condition": "and(ClockPhase < 0.5, ClockDriveAt > 0)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockSeqEnded",
+             "VariableName": "ClockSeqEnded",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(ClockPhase-2) < 0.5",
+           "Condition": "abs(ClockPhase-2) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockDriveAt",
+             "VariableName": "ClockDriveAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockPhase > 2.5",
+           "Condition": "ClockPhase > 2.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockDoneAt",
+             "VariableName": "ClockDoneAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ClockSeqEnded > 0.5, abs((ClockDoneAt-ClockDriveAt)-3",
+           "Condition": "and(ClockSeqEnded > 0.5, abs((ClockDoneAt-ClockDriveAt)-3150) > 550)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRoundsMode",
+             "VariableName": "ClockRoundsMode",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(ClockPhase-1) < 0.5",
+           "Condition": "abs(ClockPhase-1) < 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRoundsMode",
+             "VariableName": "ClockRoundsMode",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockBackAtStart",
+           "VariableName": "ClockBackAtStart",
+           "U01": 0,
+           "Expression": "and(and(ClockAtStart > 0.5, ClockStillMs > 250), ClockRoundsMode < 0.5)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ClockBackAtStart > 0.5, (ClockAwayAt-ClockStartSeenAt",
+           "Condition": "and(ClockBackAtStart > 0.5, (ClockAwayAt-ClockStartSeenAt) > 60)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockNewRun",
+             "VariableName": "ClockNewRun",
+             "U01": 0,
+             "Expression": "2"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ClockBackAtStart > 0.5, (ClockAwayAt-ClockStartSeenAt",
+           "Condition": "and(ClockBackAtStart > 0.5, (ClockAwayAt-ClockStartSeenAt) > 60)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLaunchAt",
+             "VariableName": "ClockLaunchAt",
+             "U01": 0,
+             "Expression": "max(ClockAwayAt,ClockWokeAt)"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(and(ClockBackAtStart > 0.5, ClockNewRun < 0.5), and((",
+           "Condition": "and(and(ClockBackAtStart > 0.5, ClockNewRun < 0.5), and((ClockMovedAt-ClockStartSeenAt) > 60, abs(LodZMin-ClockRestView) < 0.02))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockNewRun",
+             "VariableName": "ClockNewRun",
+             "U01": 0,
+             "Expression": "5"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 4.5",
+           "Condition": "ClockNewRun > 4.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLaunchAt",
+             "VariableName": "ClockLaunchAt",
+             "U01": 0,
+             "Expression": "ClockMovedAt"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 4.5",
+           "Condition": "ClockNewRun > 4.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockNewRun",
+             "VariableName": "ClockNewRun",
+             "U01": 0,
+             "Expression": "2"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ClockAtStart > 0.5, ClockStillMs > 250)",
+           "Condition": "and(ClockAtStart > 0.5, ClockStillMs > 250)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartSeenAt",
+             "VariableName": "ClockStartSeenAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockStillMs > 250",
+           "Condition": "ClockStillMs > 250",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRestView",
+             "VariableName": "ClockRestView",
+             "U01": 0,
+             "Expression": "LodZMin"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(and(abs(ClockCamStep) > select(ClockWasStill > 0.5,0.",
+           "Condition": "and(and(abs(ClockCamStep) > select(ClockWasStill > 0.5,0.8,2), ClockDtMs < 400), max((abs(ClockCamStep) < 6),(ClockZoomStep < 4.5)) > 0.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockSwitchedAt",
+             "VariableName": "ClockSwitchedAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockLikeStart",
+           "VariableName": "ClockLikeStart",
+           "U01": 0,
+           "Expression": "and(ClockSwitchedAt > ClockStartSeenAt, abs(LodZMin-ClockStartViewA) < ((ClockStartViewA*0.2)+4))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockStartViewA < 0.001",
+           "Condition": "ClockStartViewA < 0.001",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLikeStart",
+             "VariableName": "ClockLikeStart",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockJumpStill",
+           "VariableName": "ClockJumpStill",
+           "U01": 0,
+           "Expression": "and(and(ClockAtStart < 0.5, ClockStillMs > 1300), and(ClockRoundsMode < 0.5, and(ClockLikeStart > 0.5, and((ClockJumpAt-ClockLaunchAt) > 100, (ClockMovedAt-ClockJumpAt) < 400))))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockJumpStill > 0.5",
+           "Condition": "ClockJumpStill > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLaunchAt",
+             "VariableName": "ClockLaunchAt",
+             "U01": 0,
+             "Expression": "ClockJumpAt"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockJumpStill > 0.5",
+           "Condition": "ClockJumpStill > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockNewRun",
+             "VariableName": "ClockNewRun",
+             "U01": 0,
+             "Expression": "3"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 3.5",
+           "Condition": "ClockNewRun > 3.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLaunchAt",
+             "VariableName": "ClockLaunchAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 3.5",
+           "Condition": "ClockNewRun > 3.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartSeenAt",
+             "VariableName": "ClockStartSeenAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockInIntro",
+           "VariableName": "ClockInIntro",
+           "U01": 0,
+           "Expression": "abs(ClockPhase-1) < 0.5"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockInIntro > 0.5",
+           "Condition": "ClockInIntro > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockLaunchAt",
+             "VariableName": "ClockLaunchAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockInIntro > 0.5",
+           "Condition": "ClockInIntro > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartSeenAt",
+             "VariableName": "ClockStartSeenAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockInIntro > 0.5",
+           "Condition": "ClockInIntro > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockTries",
+             "VariableName": "ClockTries",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockInIntro > 0.5",
+           "Condition": "ClockInIntro > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRule",
+             "VariableName": "ClockRule",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockRaceMs",
+           "VariableName": "ClockRaceMs",
+           "U01": 0,
+           "Expression": "(Time-ClockLaunchAt)-1560"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockLearn",
+           "VariableName": "ClockLearn",
+           "U01": 0,
+           "Expression": "and(and(ClockRaceMs > (0-1100), ClockRaceMs < (0-50)), and(ClockStillMs > 200, ClockAtStart < 0.5))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockLearn > 0.5",
+           "Condition": "ClockLearn > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartViewB",
+             "VariableName": "ClockStartViewB",
+             "U01": 0,
+             "Expression": "ClockStartViewA"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockLearn > 0.5",
+           "Condition": "ClockLearn > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartViewA",
+             "VariableName": "ClockStartViewA",
+             "U01": 0,
+             "Expression": "LodZMin"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockLearn > 0.5",
+           "Condition": "ClockLearn > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockStartSeenAt",
+             "VariableName": "ClockStartSeenAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockLearn > 0.5",
+           "Condition": "ClockLearn > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockAtStart",
+             "VariableName": "ClockAtStart",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 0.5",
+           "Condition": "ClockNewRun > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockTries",
+             "VariableName": "ClockTries",
+             "U01": 0,
+             "Expression": "ClockTries+1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 0.5",
+           "Condition": "ClockNewRun > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRule",
+             "VariableName": "ClockRule",
+             "U01": 0,
+             "Expression": "ClockNewRun"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockNewRun > 0.5",
+           "Condition": "ClockNewRun > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRunColor",
+             "VariableName": "ClockRunColor",
+             "U01": 0,
+             "Expression": "rand01()"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockKnowsRace",
+           "VariableName": "ClockKnowsRace",
+           "U01": 0,
+           "Expression": "ClockLaunchAt > 0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If max(ClockNewRun,max(ClockInIntro,max(ClockAtStart,(ClockP",
+           "Condition": "max(ClockNewRun,max(ClockInIntro,max(ClockAtStart,(ClockPhase < 1.5)))) > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockJumpDone",
+             "VariableName": "ClockJumpDone",
+             "U01": 0,
+             "Expression": "ClockJumpAt"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockElsewhere",
+           "VariableName": "ClockElsewhere",
+           "U01": 0,
+           "Expression": "and(ClockStartViewA > 0.001, and(ClockLikeStart < 0.5, ClockStillMs > 600))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set ClockRespawned",
+           "VariableName": "ClockRespawned",
+           "U01": 0,
+           "Expression": "and(ClockJumpAt > ClockJumpDone, max(((ClockMovedAt-ClockJumpAt) > 400),(ClockElsewhere > 0.5)) > 0.5)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockRespawned > 0.5",
+           "Condition": "ClockRespawned > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockJumpDone",
+             "VariableName": "ClockJumpDone",
+             "U01": 0,
+             "Expression": "ClockJumpAt"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockRespawned > 0.5",
+           "Condition": "ClockRespawned > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRespawnAt",
+             "VariableName": "ClockRespawnAt",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If ClockRespawned > 0.5",
+           "Condition": "ClockRespawned > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ClockRespawns",
+             "VariableName": "ClockRespawns",
+             "U01": 0,
+             "Expression": "ClockRespawns+1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceSeconds",
+           "VariableName": "RaceSeconds",
+           "U01": 0,
+           "Expression": "ClockRaceMs/1000"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RestartCount",
+           "VariableName": "RestartCount",
+           "U01": 0,
+           "Expression": "ClockTries"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RaceIsKnown",
+           "VariableName": "RaceIsKnown",
+           "U01": 0,
+           "Expression": "ClockKnowsRace"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceRespawn",
+           "VariableName": "SecondsSinceRespawn",
+           "U01": 0,
+           "Expression": "select(ClockRespawnAt > 0,(Time-ClockRespawnAt)/1000,9999)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 789434368,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockDtMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockTimePrev",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockWoke",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockWokeAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockCamBefore",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockCamStep",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockCamPrev",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockCamMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockWasStill",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockMovedAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockStillMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockZoomStep",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockJumpAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockPhase",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockAtStart",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockAwayAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockNewRun",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockSeqEnded",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockDriveAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockDoneAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRoundsMode",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockBackAtStart",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockLaunchAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockStartSeenAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRestView",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockSwitchedAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockLikeStart",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockJumpStill",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockInIntro",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockTries",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRule",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRaceMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockLearn",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockStartViewB",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockStartViewA",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRunColor",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockKnowsRace",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockJumpDone",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockElsewhere",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRespawned",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRespawnAt",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ClockRespawns",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceSeconds",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RestartCount",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RaceIsKnown",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceRespawn",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

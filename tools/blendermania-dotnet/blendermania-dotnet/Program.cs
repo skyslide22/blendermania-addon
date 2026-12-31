@@ -89,6 +89,8 @@ try
             return await ConvertFxToJson.Execute(payload);
         case ConvertAssetsBatch.COMMAND_NAME:
             return await ConvertAssetsBatch.Execute(payload);
+        case ReadBitmaps.COMMAND_NAME:
+            return await ReadBitmaps.Execute(payload);
         case ReadPakAssets.COMMAND_NAME:
             return await ReadPakAssets.Execute(payload);
         case ConvertGbxToGltf.COMMAND_NAME:
