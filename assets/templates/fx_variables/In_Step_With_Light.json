@@ -1,0 +1,92 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "LightProgress",
+    "0 to 1 over one light period"
+   ]
+  ],
+  "settings": [
+   [
+    "LightPeriodMs",
+    "same period as the light animation, in milliseconds"
+   ]
+  ],
+  "example": "condition  LightProgress < 0.5",
+  "note": "The light needs the timer Game Time, and shadows calculated in the map"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Light",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set LightProgress",
+           "VariableName": "LightProgress",
+           "U01": 0,
+           "Expression": "frac(Time/LightPeriodMs)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LightPeriodMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1157234688,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LightProgress",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

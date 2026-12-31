@@ -2,10 +2,11 @@ import json
 import re
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bridge, codec, curves
+from ..utils.LastFolders import StartFolderMixin, remember_folder, start_folder
+from . import bridge, codec, curves, race_start
 from .codec import ROOT_CLASS
 from .props import class_name_of, get_schema, settings_of
 
@@ -29,7 +30,7 @@ class _Base(bpy.types.Operator):
         return settings_of(context) is not None
 
 
-class TMFX_OT_import(_Base, ImportHelper):
+class TMFX_OT_import(_Base, StartFolderMixin, ImportHelper):
     """Load a tm-fx/1 document (root CPlugFxSystem), e.g. dumped from a working item"""
     bl_idname, bl_label = "tm_fx.import_json", "Import FX JSON"
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
@@ -37,6 +38,7 @@ class TMFX_OT_import(_Base, ImportHelper):
                               description="Changed values are highlighted relative to this file")
 
     def execute(self, context):
+        self.remember()
         with open(self.filepath, encoding="utf-8") as fh:
             data = json.load(fh)
         for w in bridge.import_document(_s(context), data, self.as_template)[:8]:
@@ -44,15 +46,17 @@ class TMFX_OT_import(_Base, ImportHelper):
         return {"FINISHED"}
 
 
-class TMFX_OT_import_gbx(_Base, ImportHelper):
+class TMFX_OT_import_gbx(_Base, StartFolderMixin, ImportHelper):
     """Load a particle GBX from the game (*.ParticleModel.Gbx emitter or *.FxSys.Gbx), e.g. from a pak extract.
     Bitmaps are matched to bitmap assets by name; other references are left empty"""
     bl_idname, bl_label = "tm_fx.import_gbx", "Import FX GBX"
+    start_game_folder = "PAK"
     filter_glob: StringProperty(default="*.Gbx;*.gbx", options={"HIDDEN"})
     as_template: BoolProperty(name="Use as template", default=True,
                               description="Changed values are highlighted relative to this file")
 
     def execute(self, context):
+        self.remember()
         import os
         import tempfile
         from ..utils.Dotnet import run_convert_fx_to_json
@@ -93,8 +97,14 @@ class TMFX_OT_export(_Base, ExportHelper):
     filename_ext = ".json"
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
 
+    def invoke(self, context, event):
+        self.filepath = start_folder(self.bl_idname, "ITEMS") + bpy.path.clean_name(context.object.name) + ".json"
+        return super().invoke(context, event)
+
     def execute(self, context):
+        import os
         from . import api
+        remember_folder(self.bl_idname, os.path.dirname(self.filepath))
         doc = api.export_fx(context.object)      # a master's system with this node's overrides
         for p in codec.validate(get_schema(), doc["vfx"])[:8]:
             self.report({"WARNING"}, p)
@@ -282,15 +292,102 @@ class TMFX_OT_source(_Base):
         return {"FINISHED"}
 
 
-_CLASSES = (TMFX_OT_override, TMFX_OT_source, TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
+def map_positions(fx_obj) -> list:
+    """[(map collection name, position in that map)] of every place the item of this FX empty has, Trackmania axes"""
+    from mathutils import Matrix
+    from ..properties.PropertyIdentifiers import CollectionProp
+    from ..utils.FunctionsV2 import is_map_collection
+    from ..utils.maps.transforms import matrix_to_placement
+    from ..utils.maps.walk import collect_map
+    out = []
+    for col in bpy.data.collections:
+        if col.library is not None or not is_map_collection(col):
+            continue
+        offset = getattr(col, CollectionProp.MAP_SETTINGS).origin_offset
+        for p in collect_map(col).placements:
+            if not any(o == fx_obj for o in p.collection.all_objects):
+                continue
+            m = fx_obj.matrix_world
+            if p.instance is not None:
+                m = p.instance.matrix_world @ Matrix.Translation(-p.collection.instance_offset) @ m
+            out.append((col.name, matrix_to_placement(m, offset)[0]))
+    return out
+
+
+RACE_CAR, RACE_DIRECTION = "tm_fx_race_car", "tm_fx_race_direction"      # on the scene: every fx of a map has the same start
+_DIRECTIONS = [("0", "+Z", "The car looks along +Z"), ("90", "+X", "The car looks along +X"),
+               ("180", "-Z", "The car looks along -Z"), ("270", "-X", "The car looks along -X")]
+
+
+class TMFX_OT_race_start(_Base):
+    bl_idname, bl_label = "tm_fx.race_start", "Set Race Start"
+    bl_description = ("Calculate the camera distances at the race start (StartViewA to G) for the variables of the "
+                      "template Race Clock for One Place. Run it again after moving the item or the start")
+    fx_position: FloatVectorProperty(name="FX Position", size=3, precision=3,
+                                     description="Position of this FX empty in the map, in Trackmania axes (y = up)")
+
+    def invoke(self, context, event):
+        found = map_positions(context.object)
+        self._found = len(found)
+        if found:
+            self.fx_position = found[0][1]
+        return context.window_manager.invoke_props_dialog(self, width=360)
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.label(text="Positions in the map, metres, y = up")
+        lay.prop(context.scene, RACE_CAR)
+        lay.prop(context.scene, RACE_DIRECTION)
+        lay.prop(self, "fx_position")
+        n = getattr(self, "_found", 0)
+        if n == 1:
+            lay.label(text="FX position read from the map collection", icon="CHECKMARK")
+        elif n > 1:
+            lay.label(text=f"The item is placed {n} times: the clock is only right at this place", icon="ERROR")
+
+    def execute(self, context):
+        import math
+        from . import api
+        obj, s, scene = context.object, _s(context), context.scene
+        car = tuple(getattr(scene, RACE_CAR))
+        if math.dist(car, (0, 0, 0)) < 0.001:
+            self.report({"ERROR"}, "Enter the position of the car while it stands at the start")
+            return {"CANCELLED"}
+        views = race_start.start_views(tuple(self.fx_position), car, math.radians(float(getattr(scene, RACE_DIRECTION))))
+        names = [v.Name for v in api._settings(api.fx_source(obj)).vfx.Variables]
+        values = race_start.view_values(names, views)
+        if not values:
+            self.report({"ERROR"}, "Insert the variables Race Clock for One Place first")
+            return {"CANCELLED"}
+        if s.source is not None:                   # a master may be used at several places: only this empty changes
+            api.set_fx_overrides(obj, values, replace=False)
+        else:
+            for v in s.vfx.Variables:
+                if v.Name in values:
+                    v.U02 = api._bits(values[v.Name])
+            api.touch(obj)
+        self.report({"INFO"}, f"Race start set for <{obj.name}>")
+        return {"FINISHED"}
+
+
+_CLASSES = (TMFX_OT_race_start, TMFX_OT_override, TMFX_OT_source, TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
             TMFX_OT_reset, TMFX_OT_edit, TMFX_OT_goto)
 
 
 def register():
     for c in _CLASSES:
         bpy.utils.register_class(c)
+    setattr(bpy.types.Scene, RACE_CAR, FloatVectorProperty(
+        name="Car Position", size=3, precision=3,
+        description="Position of the car while it stands at the race start, in Trackmania axes (y = up), e.g. read with "
+                    "Openplanet. Must be exact to about 0.2 m"))
+    setattr(bpy.types.Scene, RACE_DIRECTION, EnumProperty(name="Car Direction", items=_DIRECTIONS))
 
 
 def unregister():
+    for name in (RACE_CAR, RACE_DIRECTION):
+        if hasattr(bpy.types.Scene, name):
+            delattr(bpy.types.Scene, name)
     for c in reversed(_CLASSES):
         bpy.utils.unregister_class(c)

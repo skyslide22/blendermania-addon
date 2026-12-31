@@ -674,6 +674,7 @@ class ItemConfig:
     Type: str = "StaticObject"
     Collection: str = "Stadium"
     AuthorName: str = ""
+    Generator: str | None = None   # tool + version, part of the open mark in the item (converter ItemMark)
     Name: str | None = None
     Description: str | None = None
     Waypoint: Waypoint | None = None
@@ -718,6 +719,7 @@ class ExportedItem:
     assigned_index: int = -1
     scale:          int  = 1
     target_type:    ItemModel = ItemModel.Prefab
+    for_plan:       bool = False               # config for "Analyze Lightmap Groups", nothing is converted
     folder_links:   bool = True                # far asset refs through folder links (AssetFolderLinks)
     origin:         tuple = (0.0, 0.0, 0.0)   # world position the export moved to 0,0,0 (item origin)
     part_files:     "dict[str, list[str]] | None" = None   # shared parts: config collection name -> part files (abs)

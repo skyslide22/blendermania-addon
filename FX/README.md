@@ -76,7 +76,14 @@ Only fields whose GBX.NET condition holds are written (e.g. `EffectNode.Emitter`
   tighter than comparisons: write `(a < b) && (c < d)`. `!a` and the words `and`/`or` are ignored: use `not(a)`,
   `and(a, b)`. The preview (`fxexpr.py`) follows these rules.
 * **Crash the game** (export refuses them, panel shows why): unknown functions (`fmod`, `cond`, `floor`...),
-  names that are neither `Time` nor a variable, updating an undeclared variable, nesting deeper than 128.
+  names that are neither `Time`, `LodZMin`, `Period` nor a variable, updating an undeclared variable, nesting deeper than 128.
+* Built-in inputs: `Time` (ms), `Period` (seconds per frame), `LodZMin` (camera distance, about 0.38 x (metres - 1), differs
+  a little per camera). With *Input context* 789434368 also `UISequence`.
+* Variable templates (*Insert Variables...*, `assets/templates/fx_variables`, `templates.insert_variables`): groups named
+  `Variables: ...` with update nodes, put before the emitters. Shared groups (Camera, Speed) are added once; inserting a
+  template twice gives a second set of variables with a number at the end. Their files are written by
+  `FxResearch/tools/make_variable_templates.py`. The preview runs the updates once from the defaults, so variables that
+  remember something ("seconds since") are only right in the game; *Camera Distance* in the preview sets LodZMin.
 * Offsets, direction and hue are read when a particle spawns (an animated offset leaves a trail).
 * `Time` (ms) matches moving groups only in the editor: in play mode the offset differs on every play, and a
   placement's Phase Offset does not shift fx. Fx can't follow moving parts in play mode.

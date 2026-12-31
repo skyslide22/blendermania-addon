@@ -23,6 +23,7 @@ from ..utils.AssetLibraryFunctions import (
     sync_all_catalogs,
     sync_preview,
 )
+from ..utils.LastFolders import StartFolderMixin
 from ..properties.AssetProperties import ASSET_TYPES
 from ..utils.AssetLibraryImporter import make_jobs, convert_assets_steps, convert_assets_steps_batched, apply_results, last_errors
 from ..ui.widgets.progress import ProgressTaskMixin
@@ -155,7 +156,7 @@ class TM_OT_RemoveMaterialAsset(Operator):
         return {"FINISHED"}
 
 
-class TM_OT_ImportImage(Operator, ImportHelper):
+class TM_OT_ImportImage(Operator, StartFolderMixin, ImportHelper):
     bl_idname = "tm.import_image"
     bl_options = {"UNDO"}
     bl_label = "Import Image"
@@ -171,6 +172,7 @@ class TM_OT_ImportImage(Operator, ImportHelper):
         return mat is not None and mat.library is None
 
     def execute(self, context):
+        self.remember()
         mat = active_asset(context)
         props = mat.tm_asset_properties
         props.exported_path = ""
@@ -205,7 +207,7 @@ def _active_sound_asset(context):
     return mat
 
 
-class TM_OT_ImportAudio(Operator, ImportHelper):
+class TM_OT_ImportAudio(Operator, StartFolderMixin, ImportHelper):
     bl_idname = "tm.import_audio"
     bl_options = {"UNDO"}
     bl_label = "Import Audio"
@@ -219,6 +221,7 @@ class TM_OT_ImportAudio(Operator, ImportHelper):
         return _active_sound_asset(context) is not None
 
     def execute(self, context):
+        self.remember()
         from ..utils.SoundAssets import import_audio_file
         mat = _active_sound_asset(context)
         props = mat.tm_asset_properties
@@ -238,7 +241,7 @@ class TM_OT_ImportAudio(Operator, ImportHelper):
         return {"FINISHED"}
 
 
-class TM_OT_AddSoundVariation(Operator, ImportHelper):
+class TM_OT_AddSoundVariation(Operator, StartFolderMixin, ImportHelper):
     bl_idname = "tm.add_sound_variation"
     bl_options = {"UNDO"}
     bl_label = "Add Variation"
@@ -255,6 +258,7 @@ class TM_OT_AddSoundVariation(Operator, ImportHelper):
         return mat is not None and not mat.tm_asset_properties.sound.game_sound
 
     def execute(self, context):
+        self.remember()
         from ..utils.SoundAssets import import_audio_file
         mat = _active_sound_asset(context)
         s = mat.tm_asset_properties.sound
@@ -295,13 +299,14 @@ class TM_OT_RemoveSoundVariation(Operator):
         return {"FINISHED"}
 
 
-class TM_OT_ImportGameSound(Operator, ImportHelper):
+class TM_OT_ImportGameSound(Operator, StartFolderMixin, ImportHelper):
     bl_idname = "tm.import_game_sound"
     bl_options = {"UNDO"}
     bl_label = "Add Game Sound"
     bl_description = ("Pick a game .Sound.Gbx (e.g. from a pak extract). It is copied into the library with the audio "
                       "files it references and used as it is (its own volume / distance settings)")
 
+    start_game_folder = "PAK"
     filter_glob: StringProperty(default="*.Sound.Gbx;*.sound.gbx", options={"HIDDEN"})
 
     @classmethod
@@ -309,6 +314,7 @@ class TM_OT_ImportGameSound(Operator, ImportHelper):
         return _active_sound_asset(context) is not None
 
     def execute(self, context):
+        self.remember()
         from ..utils.SoundAssets import import_game_sound
         mat = _active_sound_asset(context)
         props = mat.tm_asset_properties

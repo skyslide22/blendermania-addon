@@ -87,8 +87,8 @@
     "U08": {
      "default": "float3(0,1,0)",
      "label": "Up",
-     "status": "named",
-     "tooltip": "UpExpr: float3 up direction of the emitter. Expression; Time is in milliseconds."
+     "status": "verified",
+     "tooltip": "UpExpr: float3 up direction of the emitter, must not be parallel to the direction (DOV). Used in all our fireworks. Expression; Time is in milliseconds."
     },
     "U09": {
      "default": "float3(0,0,-1)",
@@ -172,7 +172,7 @@
      "label": "Joint",
      "default": "",
      "status": "guess",
-     "tooltip": "Joint the sound is attached to. Empty = the fx position (items). Nadeo's car fx use wheel joints ('FLWheel')."
+     "tooltip": "JointName: joint the sound is attached to. Empty = the fx position (items). Nadeo's car fx use wheel joints ('FLWheel')."
     },
     "U17": {
      "label": "Play once",
@@ -204,7 +204,8 @@
     "U20": {
      "default": 0,
      "status": "guess",
-     "tooltip": "Float bits, keep 0. Tested in game: 0 normal; 0.3 / 1 / 3 cut the sound shortly and bring it back, sometimes restarting quieter and fading in (a fade / crossfade time for looping sounds?). Nadeo: 0.3 on the wheel loops, 0 on one-shots."
+     "tooltip": "Probably FadeOffDuration ('In seconds. If PlayOnce, 0 = the sound is not cut'), a decimal number stored as float bits. Keep 0. Tested in game: 0.3 / 1 / 3 cut the sound shortly and bring it back, sometimes quieter. Nadeo: 0.3 on the wheel loops, 0 on one-shots. For a fade use the fades of the Sound asset.",
+     "label": "Fade-out duration (float bits)"
     },
     "U21": {
      "label": "Pitch",
@@ -221,7 +222,31 @@
     "U24": {
      "default": 4,
      "status": "guess",
-     "tooltip": "Unknown, keep 4. 0 / 1 / 4 / 8 sound the same in items (tested). 4 in every Nadeo sound node."
+     "tooltip": "Probably AudioBalanceGroup (name from the game), keep 4. 0 / 1 / 4 / 8 sound the same in items (tested). 4 in every Nadeo sound node.",
+     "label": "Audio balance group"
+    },
+    "Name": {
+     "tooltip": "Free text, shown in the structure list."
+    },
+    "U25": {
+     "label": "Surface: material",
+     "status": "guess",
+     "tooltip": "Only for a sound that is a .SoundSurface.Gbx (car sounds). Surface_SurfaceIdExpr: number of the surface material."
+    },
+    "U26": {
+     "label": "Surface: speed",
+     "status": "guess",
+     "tooltip": "Only for a sound that is a .SoundSurface.Gbx (car sounds). Probably Surface_SpeedKmhExpr. Nadeo's car: a speed."
+    },
+    "U27": {
+     "label": "Surface: skid intensity",
+     "status": "guess",
+     "tooltip": "Only for a sound that is a .SoundSurface.Gbx (car sounds). Probably Surface_SkidIntensityExpr. Nadeo's car: 0."
+    },
+    "U28": {
+     "label": "Surface: skid speed",
+     "status": "guess",
+     "tooltip": "Only for a sound that is a .SoundSurface.Gbx (car sounds). Probably Surface_SkidSpeedKmhExpr. Nadeo's car: a speed."
     }
    }
   },
@@ -300,6 +325,44 @@
      "label": "Min (not enforced)",
      "status": "verified",
      "tooltip": "Type 2 only. Nadeo Hue: 0. The game does NOT clamp the value to Min/Max (0..1 and 0/0 both let 6 through, tested); leave 0."
+    },
+    "Name": {
+     "status": "verified",
+     "tooltip": "Name used in expressions. Every name an expression uses must be declared here: an unknown name CRASHES the game (tested)."
+    },
+    "U01": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Type Bool."
+    },
+    "U03": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Types with three values; a float3 expression can be stored in them (tested)."
+    },
+    "U04": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Small whole number (types 6 and 8)."
+    },
+    "U05": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Whole number (types 7 and 9)."
+    },
+    "U06": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Type with two values; a float2 expression can be stored in it (tested)."
+    },
+    "U07": {
+     "label": "Default value",
+     "status": "guess",
+     "tooltip": "Default value of a variable of this type: used while nothing assigns it. Type with four values; a float4 expression can be stored in it (tested)."
+    },
+    "U08": {
+     "status": "unknown",
+     "tooltip": "0 in every effect that works, keep it."
     }
    }
   }
@@ -307,14 +370,23 @@
  "fields": {
   "InputClassId": {
    "default": 4294967295,
-   "status": "guess",
-   "tooltip": "Inputs the expressions can read besides Time. 789434368 (0x2F0D8000) = arena state, from Nadeo's podium sparkler: gives UISequence for conditions like UISequence == 'Podium' / 'Playing' / 'Finish' / 'Intro' / 'EndRound' (tested in items; 'UIInteraction' crashes the editor). DecorationColorHSL gave plain red in items. 4294967295 = none: only Time.",
+   "status": "verified",
+   "tooltip": "Extra inputs for the expressions. Always there: Time (ms), LodZMin (camera distance: about 0.38 x (metres - 1), depends on the camera) and Period (seconds per frame), tested in items. 789434368 (0x2F0DD000) = arena: UISequence for conditions like UISequence == 'Podium' / 'Playing' / 'Finish' / 'Intro' / 'EndRound' (tested in items; 'UIInteraction' crashes the editor). DecorationColorHSL gave plain red in items. 4294967295 = none.",
    "label": "Input context"
   },
   "OutputClassId": {
    "default": 4294967295,
-   "status": "guess",
-   "tooltip": "Class id of the input/output object. Nadeo's fx systems use 0xFFFFFFFF (none); 0 is not a valid class."
+   "status": "verified",
+   "tooltip": "A second class for inputs, keep 4294967295 (none). 0x2F0D9000 (placement, Phase01) CRASHED the game after closing the map, car inputs give no values in items (tested). 0 is not a valid class.",
+   "label": "Second input context"
+  },
+  "c000_U01": {
+   "status": "unknown",
+   "tooltip": "0 in every Nadeo effect."
+  },
+  "c000_U02": {
+   "status": "unknown",
+   "tooltip": "Empty in every Nadeo effect."
   }
  }
 }

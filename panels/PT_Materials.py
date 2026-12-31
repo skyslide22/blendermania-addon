@@ -7,6 +7,7 @@ from bpy.types import (
     Panel,
     Operator,
 )
+from ..ui.widgets.path_field import draw_path_field
 from ..ui.widgets.panels import ViewPanelMixin
 from ..utils.materialLib import material_supports_color, is_link_search_synced, request_link_search_sync
 from ..utils.MaterialAssetsLibrary import has_material_library, find_library_material
@@ -156,7 +157,7 @@ class TM_PT_Materials(Panel):
             left.label(text="Path")
             row=right.row(align=True)
             row.alert = True if "/Items/" not in fix_slash(tm_props.ST_materialBaseTexture) else False
-            row.prop(tm_props, "ST_materialBaseTexture", text="")
+            draw_path_field(row, tm_props, "ST_materialBaseTexture", "ITEMS", glob="*.dds", text="")
             row.operator("view3d.tm_clearbasetexture", icon=ICON_CANCEL, text="")
 
             if row.alert:

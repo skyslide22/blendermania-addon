@@ -53,6 +53,7 @@ def _generate_item_config(item: ExportedItem) -> ItemConfig:
     variants = VariantResolver(collection)
 
     cfg.AuthorName = tm_props.ST_author or ""
+    cfg.Generator = f"Blendermania {AddonUpdate.addon_version_label}"
     cfg.Collection = tm_props.LI_materialCollection if getattr(tm_props, "LI_materialCollection", None) else cfg.Collection
     cfg.Name = collection.name
     cfg.Description = collection.get("description", "N/A")
@@ -84,6 +85,10 @@ def _generate_item_config(item: ExportedItem) -> ItemConfig:
         _apply_shared_parts(cfg, item.part_plan, item.part_files, variants, assets)
     cfg.MovingGroups = _get_moving_group_configs(collection, get_instanced_collections(item.objects), all_objs)
     _apply_plan_lightmap_overrides(cfg.Meshes, collection)
+    if getattr(collection, CollectionProp.ITEM_OVERRIDE_LIGHTMAP_SIZE, False) and not item.for_plan:
+        # wins over groups and objects. Not in the plan: it would replace the sizes set on the groups
+        for mesh in cfg.Meshes:
+            mesh.LightmapSize = getattr(collection, CollectionProp.ITEM_LIGHTMAP_SIZE)
     cfg.ScaleOptions = _get_scale_config(collection)
     cfg.IconBadges = _get_icon_badge_config(tm_props, collection)
 

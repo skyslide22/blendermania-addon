@@ -1,0 +1,442 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "IsNear",
+    "1 while the camera is near, else 0"
+   ],
+   [
+    "SecondsSinceEntered",
+    "time since it came near"
+   ],
+   [
+    "SecondsSinceLeft",
+    "time since it went away"
+   ],
+   [
+    "VisitCount",
+    "how often it came near"
+   ]
+  ],
+  "settings": [
+   [
+    "NearMeters",
+    "near starts below this distance"
+   ],
+   [
+    "LeaveMeters",
+    "near ends above this distance (keep it larger)"
+   ]
+  ],
+  "example": "condition  SecondsSinceEntered < 2",
+  "note": "The distance is the camera's, up to 9 % off in some cameras. Camera 7 counts too"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Camera",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set FrameMs",
+           "VariableName": "FrameMs",
+           "U01": 0,
+           "Expression": "Time-LastFrameTime"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set LastFrameTime",
+           "VariableName": "LastFrameTime",
+           "U01": 0,
+           "Expression": "Time"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set CameraMeters",
+           "VariableName": "CameraMeters",
+           "U01": 0,
+           "Expression": "(LodZMin/0.38366)+1"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Near",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JustEntered",
+           "VariableName": "JustEntered",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JustLeft",
+           "VariableName": "JustLeft",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If FrameMs > 1000",
+           "Condition": "FrameMs > 1000",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set IsNear",
+             "VariableName": "IsNear",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(IsNear < 0.5, CameraMeters < NearMeters)",
+           "Condition": "and(IsNear < 0.5, CameraMeters < NearMeters)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set JustEntered",
+             "VariableName": "JustEntered",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(IsNear > 0.5, CameraMeters > LeaveMeters)",
+           "Condition": "and(IsNear > 0.5, CameraMeters > LeaveMeters)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set JustLeft",
+             "VariableName": "JustLeft",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustEntered > 0.5",
+           "Condition": "JustEntered > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set IsNear",
+             "VariableName": "IsNear",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustLeft > 0.5",
+           "Condition": "JustLeft > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set IsNear",
+             "VariableName": "IsNear",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustEntered > 0.5",
+           "Condition": "JustEntered > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set EnteredTime",
+             "VariableName": "EnteredTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustLeft > 0.5",
+           "Condition": "JustLeft > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set LeftTime",
+             "VariableName": "LeftTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustEntered > 0.5",
+           "Condition": "JustEntered > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set VisitCount",
+             "VariableName": "VisitCount",
+             "U01": 0,
+             "Expression": "VisitCount+1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceEntered",
+           "VariableName": "SecondsSinceEntered",
+           "U01": 0,
+           "Expression": "select(EnteredTime > 0,(Time-EnteredTime)/1000,9999)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceLeft",
+           "VariableName": "SecondsSinceLeft",
+           "U01": 0,
+           "Expression": "select(LeftTime > 0,(Time-LeftTime)/1000,9999)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "FrameMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LastFrameTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "CameraMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "NearMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1106247680,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LeaveMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1110704128,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JustEntered",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JustLeft",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "IsNear",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "EnteredTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LeftTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "VisitCount",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceEntered",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceLeft",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

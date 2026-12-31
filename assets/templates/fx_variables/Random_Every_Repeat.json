@@ -1,0 +1,220 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "RandomValue",
+    "0 to 1, a new one every round"
+   ],
+   [
+    "RandomSecondValue",
+    "another one"
+   ],
+   [
+    "SecondsSinceRandomRoll",
+    "time since the last new value"
+   ]
+  ],
+  "settings": [
+   [
+    "RandomRepeatSeconds",
+    "length of one round"
+   ]
+  ],
+  "example": "hue  RandomValue"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Random per repeat",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RandomProgress",
+           "VariableName": "RandomProgress",
+           "U01": 0,
+           "Expression": "frac(Time/(RandomRepeatSeconds*1000))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RandomRollNow",
+           "VariableName": "RandomRollNow",
+           "U01": 0,
+           "Expression": "RandomProgress < RandomLastProgress"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set RandomLastProgress",
+           "VariableName": "RandomLastProgress",
+           "U01": 0,
+           "Expression": "RandomProgress"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RandomRollNow > 0.5",
+           "Condition": "RandomRollNow > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RandomValue",
+             "VariableName": "RandomValue",
+             "U01": 0,
+             "Expression": "rand01()"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If RandomRollNow > 0.5",
+           "Condition": "RandomRollNow > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set RandomSecondValue",
+             "VariableName": "RandomSecondValue",
+             "U01": 0,
+             "Expression": "rand01()"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceRandomRoll",
+           "VariableName": "SecondsSinceRandomRoll",
+           "U01": 0,
+           "Expression": "RandomProgress*RandomRepeatSeconds"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomRepeatSeconds",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1077936128,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomLastProgress",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1073741824,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomProgress",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomRollNow",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomValue",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "RandomSecondValue",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceRandomRoll",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

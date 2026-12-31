@@ -107,6 +107,8 @@ public class ReadItemInfo : ICommand
             }
         }
 
+        var mark = ItemMark.Read(item);
+
         return new
         {
             entry.Path,
@@ -117,6 +119,8 @@ public class ReadItemInfo : ICommand
             Min = min,
             Max = max,
             IconPath = iconPath,
+            // open mark of items built with TM_CSharpMapping, null = none found (ItemMark)
+            Mark = mark is null ? null : new { mark.ConverterVersion, mark.Generator, mark.FoundIn, mark.Text },
             Warnings = warnings,
         };
     }

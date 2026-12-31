@@ -13,7 +13,7 @@
     },
     "U03": {
      "status": "unknown",
-     "tooltip": "Integer. Nadeo: Fogger8M 5, Fogger16M/TorchSmoke 50, Sparkler 3, SparklerEnd 1, InFog 10. 1 and 50 showed no visible difference in game.",
+     "tooltip": "Integer. Nadeo: Fogger8M 5, Fogger16M/TorchSmoke 50, Sparkler 3, SparklerEnd 1, InFog 10. 1 and 50 showed no visible difference in game. All our effects that work keep the value of the effect they were made from.",
      "default": 5
     },
     "U04": {
@@ -28,7 +28,7 @@
      "label": "Max particles",
      "min": 0.0,
      "status": "verified",
-     "tooltip": "Particle pool size, tested in game: 10 gives slow emission with large gaps. Nadeo: Fogger 1000, Sparkler8m 100, InFog 300.",
+     "tooltip": "Particle pool size, tested in game: 10 gives slow emission with large gaps, 17 blinks when the camera is close (see U06), 1000 stays steady. Nadeo: Fogger 1000, Sparkler8m 100, InFog 300.",
      "default": 1000.0
     },
     "U10": {
@@ -47,8 +47,8 @@
     "U12": {
      "label": "Speed variation",
      "unit": "m/s",
-     "status": "guess",
-     "tooltip": "Also speed related, probably its random variation, found by testing in game. Nadeo: Fogger8M 1, TorchSmoke 0, Sparkler8m 10.",
+     "status": "verified",
+     "tooltip": "Random part of the speed ('LengthVar' in the game's own particle editor): every particle gets a slightly different speed. Used in all our fireworks (e.g. speed 6, variation 2). Nadeo: Fogger8M 1, TorchSmoke 0, Sparkler8m 10.",
      "default": 1.0
     },
     "U13": {
@@ -88,21 +88,33 @@
      "default": 1
     },
     "U17": {
-     "label": "Axial spread",
-     "status": "guess",
-     "tooltip": "Shape 1. 20 gave a much longer jet that starts transparent and breaks up later (particles born further along the axis). Nadeo: TorchSmoke 0.15, Fogger16M 0.02, InFog 2."
+     "label": "Sphere radius",
+     "status": "verified",
+     "tooltip": "Shape 1: how far from the emitter particles are born. With pitch 0 they lie on a line along the axis (20 gave a much longer jet, tested in game); with 'Pitch to' 180 they should fill a sphere (from the game's shader, not tested). Nadeo: TorchSmoke 0.15, Fogger16M 0.02, InFog 2.",
+     "unit": "m",
+     "min": 0.0
     },
     "U16": {
-     "status": "unknown",
-     "tooltip": "Shape 1. 2, 20 and -20 showed no visible difference in game. Nadeo: TorchSmoke 0.15, InFog 1."
+     "status": "guess",
+     "tooltip": "Shape 1. Only counts when 'Sphere radius' is above 0, that is why 2, 20 and -20 alone showed no difference in game. Read from the game's spawn shader: shape 1 is a sphere with a radius range and a pitch range. Nadeo: TorchSmoke 0.15, InFog 1.",
+     "label": "Sphere inner radius",
+     "unit": "m"
     },
     "U18": {
-     "status": "unknown",
-     "tooltip": "Shape 1. 5 and 20 showed no visible difference in game. Nadeo: InFog 94."
+     "status": "guess",
+     "tooltip": "Shape 1: start of the angle to the emission axis (0 = ahead, 180 = behind). Only counts when 'Sphere radius' is above 0: alone 5 and 20 showed no difference in game. Read from the game's spawn shader: shape 1 is a sphere with a radius range and a pitch range. Nadeo: InFog 94.",
+     "label": "Sphere pitch from",
+     "unit": "deg",
+     "min": 0.0,
+     "max": 180.0
     },
     "U19": {
-     "status": "unknown",
-     "tooltip": "Shape 1. 5 and 20 showed no visible difference in game. Nadeo: InFog 94."
+     "status": "guess",
+     "tooltip": "Shape 1: end of the angle to the emission axis (0 = ahead, 180 = behind). Only counts when 'Sphere radius' is above 0: alone 5 and 20 showed no difference in game. Read from the game's spawn shader: shape 1 is a sphere with a radius range and a pitch range. Nadeo: InFog 94.",
+     "label": "Sphere pitch to",
+     "unit": "deg",
+     "min": 0.0,
+     "max": 180.0
     },
     "U20": {
      "label": "Ring radius",
@@ -116,23 +128,25 @@
      "unit": "m",
      "min": 0.0,
      "status": "verified",
-     "tooltip": "Shape 2: radial thickness of the ring (radius 0 + width 1 = filled circle), tested in game. Nadeo: Sparkler 0.04, SparklerEnd 1."
+     "tooltip": "Shape 2: radial thickness of the ring (radius 0 + width 1 = filled circle), tested in game. With ring radius 0 it is the radius of the filled circle (used in all our fireworks). Nadeo: Sparkler 0.04, SparklerEnd 1."
     },
     "U22": {
      "label": "Axial start",
      "unit": "m",
-     "status": "guess",
-     "tooltip": "Shape 2: start of the spawn range along the emission axis (-6 spawns behind the emitter), tested in game. Nadeo: SparklerEnd -3/-6."
+     "status": "verified",
+     "tooltip": "Shape 2: start of the spawn range along the emission axis (-6 spawns behind the emitter), tested in game. Our fireworks draw lines with it: -length/2 to +length/2. Nadeo: SparklerEnd -3/-6."
     },
     "U23": {
      "label": "Axial end",
      "unit": "m",
-     "status": "guess",
-     "tooltip": "Shape 2: end of the spawn range along the emission axis (4 spawns between 0 and +4 m), tested in game. Nadeo: SparklerEnd 4."
+     "status": "verified",
+     "tooltip": "Shape 2: end of the spawn range along the emission axis (4 spawns between 0 and +4 m), tested in game. Our fireworks draw lines with it: -length/2 to +length/2. Nadeo: SparklerEnd 4."
     },
     "U24": {
-     "status": "unknown",
-     "tooltip": "Shape 2. 2 and -2 showed no visible difference in game."
+     "status": "guess",
+     "tooltip": "Shape 2: angle where the arc starts; the game's shader picks a random angle between start and 'Arc angle'. 2 and -2 showed no visible difference in game (too small to see). Larger values not tested.",
+     "label": "Arc start",
+     "unit": "deg"
     },
     "U25": {
      "label": "Arc angle",
@@ -143,47 +157,71 @@
      "tooltip": "Shape 2: part of the ring that emits (90 quarter, 180 half, 360 full), tested in game. Nadeo: 360."
     },
     "U26": {
-     "label": "Swirl",
-     "status": "guess",
-     "tooltip": "Shape 2: particles fly outwards and rotate around the axis, tested in game. Nadeo: SparklerEnd16m 0.5."
-    },
-    "U27": {
      "label": "Outward speed",
      "status": "guess",
-     "tooltip": "Shape 2: outward cone, slightly smaller than Swirl, tested in game."
+     "tooltip": "Shape 2: speed away from the emission axis. In the game's shader the ring has an outward and a sideways speed, in this order. Tested in game: 2 gave an outward cone that also seemed to rotate, for both fields, so which is which is a guess. Nadeo: SparklerEnd16m 0.5.",
+     "unit": "m/s"
+    },
+    "U27": {
+     "label": "Swirl",
+     "status": "guess",
+     "tooltip": "Shape 2: speed around the emission axis. In the game's shader the ring has an outward and a sideways speed, in this order. Tested in game: 2 gave an outward cone that also seemed to rotate, for both fields, so which is which is a guess.",
+     "unit": "m/s"
     },
     "U28": {
      "label": "Box (centre, size)",
      "status": "verified",
-     "tooltip": "Shape 3: centre x y z then full size x y z in Trackmania axes, tested in game. Sideways centre offsets work, a centre height (y) was ignored in game."
+     "tooltip": "Shape 3: centre x y z then full size x y z in Trackmania axes, tested in game. Sideways centre offsets work, a centre height (y) was ignored in game. Another map builder measured half sizes instead of full ones: check the size in game."
     },
     "U29": {
      "status": "unknown",
-     "tooltip": "Shape 4 showed no particles in game."
+     "tooltip": "Shape 4 showed no particles in game. Guess: shape 4 fills a zone and leaves out a cylinder; the game's shader has a radius range and an outward / sideways speed for that, which fits these four values."
     },
     "U30": {
      "status": "unknown",
-     "tooltip": "Shape 4 showed no particles in game."
+     "tooltip": "Shape 4 showed no particles in game. Guess: shape 4 fills a zone and leaves out a cylinder; the game's shader has a radius range and an outward / sideways speed for that, which fits these four values."
     },
     "U31": {
      "status": "unknown",
-     "tooltip": "Shape 4 showed no particles in game."
+     "tooltip": "Shape 4 showed no particles in game. Guess: shape 4 fills a zone and leaves out a cylinder; the game's shader has a radius range and an outward / sideways speed for that, which fits these four values."
     },
     "U32": {
      "status": "unknown",
-     "tooltip": "Shape 4 showed no particles in game."
+     "tooltip": "Shape 4 showed no particles in game. Guess: shape 4 fills a zone and leaves out a cylinder; the game's shader has a radius range and an outward / sideways speed for that, which fits these four values."
     },
     "U06": {
      "default": true,
-     "tooltip": "Default from Nadeo's Fogger8M; other values showed no visible difference in game."
+     "tooltip": "On: an effect with few Max particles blinks when the camera is close (pool 17, tested in game); off: the same effect stays steady near and far. Guess: on emits more particles close up. All own displays with it off or with Max particles 1000 were steady.",
+     "label": "Depends on camera distance",
+     "status": "guess"
     },
     "U07": {
      "default": 50.0,
-     "tooltip": "Default from Nadeo's Fogger8M; other values showed no visible difference in game."
+     "tooltip": "Guess: belongs to U06 (camera distance). 1000 together with U09 = 2000 broke a test effect (U06 on), no effect with U06 off, tested in game.",
+     "label": "Camera distance value A",
+     "status": "guess"
     },
     "U09": {
      "default": 100.0,
-     "tooltip": "Default from Nadeo's Fogger8M; other values showed no visible difference in game."
+     "tooltip": "Guess: belongs to U06 (camera distance). 2000 together with U07 = 1000 broke a test effect (U06 on), no effect with U06 off, tested in game.",
+     "label": "Camera distance value B",
+     "status": "guess"
+    },
+    "U02": {
+     "status": "unknown",
+     "tooltip": "Integer, 0 in every Nadeo effect. 5 showed no clear difference in game."
+    },
+    "U05": {
+     "status": "unknown",
+     "tooltip": "0 in every Nadeo effect. 10 showed no clear difference in game."
+    },
+    "U14": {
+     "label": "Cone inner angle",
+     "status": "guess",
+     "tooltip": "Probably the inner angle of the cone (hollow cone): the game's shader has a pitch range (min and max) for the start direction. 10 on a straight jet showed no visible difference in game. Nadeo: only Sparkler16m, 0.989.",
+     "unit": "deg",
+     "min": 0.0,
+     "max": 180.0
     }
    }
   }

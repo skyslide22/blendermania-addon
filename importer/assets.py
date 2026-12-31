@@ -18,6 +18,55 @@ import bpy
 from .material_identity import asset_file_path, asset_key
 
 
+def locate_missing_files(assets: dict, source: Path, located: dict[Path, str]) -> list[str]:
+    """An item names its own textures by their path below the game's Items folder. An item that is somewhere else
+    (unzipped download, extracted from a map) has them there: point the assets without a file at the one below the
+    folders above the item, or next to it. Returns the names of the files found.
+    located (kept for the import session): file -> path used for it, the copy an earlier import made in the image store
+    of this .blend or of a linked library if there is one. One path per file, else equal materials would not be
+    recognized as equal."""
+    found = []
+    for asset in assets.values():
+        if asset.get("Type", "ImgFile") not in ("ImgFile", "Bitmap") or not asset.get("Path"):
+            continue
+        file = Path(asset_file_path(asset))
+        if file.is_file():
+            # not used here, but a library linked in this file (or this file) has a copy: use that one
+            if asset.get("Type", "ImgFile") == "ImgFile" and not pak_game_path(str(file)):
+                if file not in located:
+                    located[file] = "" if find_loaded(asset_key(asset)) is not None else _stored_copy(file)
+                asset["Path"] = located[file] or asset["Path"]
+            elif located.get(file):         # Bitmap: the asset library_restore made or found for it
+                asset["Path"] = located[file]
+            continue
+        parts = [p for p in asset["Path"].replace("\\", "/").split("/") if p]
+        items = next((i for i, p in enumerate(parts) if p.lower() == "items"), -1)
+        below_items = Path(*parts[items + 1:]) if items >= 0 and parts[items + 1:] else Path(parts[-1])
+        candidates = [folder / below_items for folder in source.parents] + [source.parent / parts[-1]]
+        path = next((c for c in candidates if c.is_file()), None)
+        if path is not None:
+            if path not in located:
+                located[path] = _stored_copy(path) or str(path)
+            asset["Path"] = located[path]
+            found.append(path.name)
+    return found
+
+
+def _stored_copy(path: Path) -> str:
+    """the same file in the image store of this .blend or of a library that is linked here, "" if there is none"""
+    from ..utils.AssetLibraryFunctions import is_reference_record, resolve_image_file, sha256_file
+    records = [i for i in bpy.data.images if i.tm_image_asset.is_managed and not is_reference_record(i)
+               and (i.library is not None or bpy.data.filepath)]
+    if not records:
+        return ""
+    sha = sha256_file(path)
+    for record in sorted((i for i in records if i.tm_image_asset.sha256 == sha), key=lambda i: i.library is not None):
+        copy = resolve_image_file(record)
+        if copy.is_file():
+            return str(copy)
+    return ""
+
+
 def _image_assets():
     for mat in bpy.data.materials:
         props = getattr(mat, "tm_asset_properties", None)
@@ -249,16 +298,27 @@ def _default_image_with_file_name(file_name: str):
     return found
 
 
+def _norm(path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
 def _create_local_image_asset(path: Path, warn):
     from ..utils.AssetLibraryFunctions import import_image_file, sync_preview
     if not bpy.data.filepath:
         warn(f"save the .blend first to reconnect image files ({path.name} left empty)")
         return None
+    from ..utils.Folders import cache_dir
+    cache = cache_dir()         # files extracted from a map: may be deleted any time, copied next to the .blend
+    in_cache = cache is not None and _norm(path).startswith(_norm(cache) + os.sep)
     try:
-        record, _created = import_image_file(str(path), copy=False)
+        record, created = import_image_file(str(path), copy=in_cache)
     except Exception as e:
         warn(f"image {path.name} could not be added: {e}")
         return None
+    if not created:             # same content under another path (copied into the image store before)
+        found = next((m for m in _image_assets() if m.library is None and m.tm_asset_properties.image == record), None)
+        if found is not None:
+            return found
     mat = bpy.data.materials.new("IMG_" + path.name.split(".")[0])
     props = mat.tm_asset_properties
     props.is_asset = True
@@ -297,8 +357,8 @@ def find_loaded_bitmap(key: str):
 
 def resolve_bitmap_asset(asset: dict, warn) -> bpy.types.Material | None:
     """Bitmap asset material for a Bitmap AssetConfig: loaded ones, else the asset library .blend above the file
-    (internal game assets and own libraries keep their Texture.Gbx below their .blend). A Texture.Gbx can't be turned
-    into a Bitmap asset (its settings live in the asset), so nothing is created."""
+    (internal game assets and own libraries keep their Texture.Gbx below their .blend). Nothing is created here: that
+    needs a place for the new Texture.Gbx, see library_restore (runs before the import, its assets are loaded ones)."""
     key = asset_key(asset)
     found = find_loaded_bitmap(key)
     if found is not None:
@@ -312,8 +372,21 @@ def resolve_bitmap_asset(asset: dict, warn) -> bpy.types.Material | None:
         found = _internal_bitmap_by_game_path(game_path)
         if found is not None:
             return found
-    stem = Path(path).name.split(".")[0].lower()
-    for blend in _library_blends_above(Path(path)):
+    found = _link_bitmap_from_owning_library(Path(path), key)
+    if found is not None:
+        return found
+    fallback = _default_bitmap_with_file_name(Path(path).name)
+    if fallback is not None:
+        warn(f"no Bitmap asset exports {asset.get('Path')}: linked the internal game asset {fallback.name} with the same "
+             "file name instead (exports to the internal library's file)")
+        return fallback
+    warn(f"no Bitmap asset found for {asset.get('Path')} (open/import the asset library that exports it)")
+    return None
+
+
+def _link_bitmap_from_owning_library(path: Path, key: str):
+    stem = path.name.split(".")[0].lower()
+    for blend in _library_blends_above(path):
         if os.path.normcase(str(blend)) == os.path.normcase(bpy.data.filepath or ""):
             continue
         try:
@@ -331,12 +404,6 @@ def resolve_bitmap_asset(asset: dict, warn) -> bpy.types.Material | None:
         _drop_unused_links(before, keep=found)
         if found is not None:
             return found
-    fallback = _default_bitmap_with_file_name(Path(path).name)
-    if fallback is not None:
-        warn(f"no Bitmap asset exports {asset.get('Path')}: linked the internal game asset {fallback.name} with the same "
-             "file name instead (exports to the internal library's file)")
-        return fallback
-    warn(f"no Bitmap asset found for {asset.get('Path')} (open/import the asset library that exports it)")
     return None
 
 

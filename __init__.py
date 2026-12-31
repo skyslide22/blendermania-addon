@@ -95,6 +95,7 @@ from .operators.OT_Items_Templates         import *
 from .operators.OT_WikiLink                import * 
 from .operators.OT_Textures                import * 
 from .operators.OT_Imports                 import * 
+from .ui.widgets.path_field               import PATH_FIELD_CLASSES
 from .operators.OT_ItemImport              import classes as item_import_operator_classes
 from .operators.OT_VisibilitySelection     import *
 from .operators.OT_Items_Placement          import *
@@ -303,6 +304,7 @@ classes = (
     TM_OT_Items_Export_ExportAndOrConverFailedOnesV2,
     TM_OT_Items_CancelExport,
     TM_OT_Items_ShowExportMessages,
+    TM_OT_Items_ShowExportedItem,
 
 
     # xml,
@@ -443,6 +445,7 @@ classes = (
     TM_UL_lods,
 
     # widgets
+    *PATH_FIELD_CLASSES,
     TM_OT_List_Add,
     TM_OT_List_Remove,
     TM_OT_List_Move,

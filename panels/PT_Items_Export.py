@@ -3,6 +3,8 @@ import bpy
 from bpy.types import (Panel)
 
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
+from ..ui.widgets.path_field import draw_path_field
+from ..ui.drawers.export_results import draw_exported_item_name
 
 from ..utils.Functions      import *
 
@@ -225,7 +227,7 @@ def draw_export_panel(self:Panel) -> None:
             row.alert = True
             row.label(text="""Please use an absolute path!""", icon=ICON_ERROR)
 
-        row_path.prop(tm_props, exportCustomFolderProp)
+        draw_path_field(row_path, tm_props, exportCustomFolderProp, "WORK_ITEMS", folder=True)
 
 
     if bpy.context.selected_objects == [] and exportActionIsSelected:
@@ -399,7 +401,6 @@ def draw_convert_panel(self:Panel) -> None:
     for item in get_convert_items_props():
         
         duration = str(int(item.convert_duration))+"s" if item.converted and not item.failed else ".."
-        name = item.name 
         embed_size = f"{int(item.embed_size)}" if item.embed_size > 0 else ".."
         embed_size_percent = f" {int(item.embed_size / MAX_EMBED_SIZE * 100)}" if item.embed_size > 0 else ".."
 
@@ -410,8 +411,7 @@ def draw_convert_panel(self:Panel) -> None:
         col = row.column()
         col.label(text=f"", icon=item.icon)
         
-        col = row.column()
-        col.label(text=f"""{name}""")
+        draw_exported_item_name(row.column(), item)
 
         # convert duration in seconds
         col = row.column()

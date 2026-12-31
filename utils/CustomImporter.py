@@ -607,7 +607,7 @@ class ConvertOverview:
     read once per change, only some rows"""
     MAX_ROWS = 100
 
-    def __init__(self, rows):
+    def __init__(self, rows, sort: str = "EXPORT"):
         self.items_kb = 0.0
         self.shared_refs: dict[str, float] = {}     # files used by several items are embedded once per map
         self.warnings: dict[str, list[str]] = {}    # far reference warning / note -> names of the items
@@ -629,7 +629,17 @@ class ConvertOverview:
                     found.setdefault(line, []).append(item.name)
             (failed if item.failed else done if item.converted else waiting).append(index)
         self.count = len(failed) + len(waiting) + len(done)
-        self.rows = range(self.count) if self.count <= self.MAX_ROWS else (failed + waiting + done)[:self.MAX_ROWS]
+        if sort == "NAME":
+            names = [item.name.lower() for item in rows]
+            order = sorted(range(self.count), key=names.__getitem__)
+        elif sort == "SIZE":
+            sizes = [item.embed_size + item.embed_refs_size for item in rows]
+            order = sorted(range(self.count), key=sizes.__getitem__, reverse=True)
+        elif sort == "FAILED" or self.count > self.MAX_ROWS:    # never cut off the failed ones
+            order = failed + waiting + done
+        else:
+            order = range(self.count)
+        self.rows = order[:self.MAX_ROWS]
 
 
 _overview: tuple = (None, None)     # (state it was made for, ConvertOverview)
@@ -640,9 +650,9 @@ def get_convert_overview() -> ConvertOverview:
     scene = bpy.context.scene
     tm_props, rows = scene.tm_props, scene.tm_props_convertingItems
     key = (scene.as_pointer(), id(_BATCH), len(rows), tm_props.NU_convertedRaw, tm_props.NU_convertedError,
-           _BATCH.mirrored if _BATCH is not None else 0.0)
+           _BATCH.mirrored if _BATCH is not None else 0.0, tm_props.LI_convertSort)
     if _overview[0] != key:
-        _overview = (key, ConvertOverview(rows))
+        _overview = (key, ConvertOverview(rows, tm_props.LI_convertSort))
     return _overview[1]
 
 
@@ -747,6 +757,7 @@ def plan_item(item: ExportedItem) -> dict | None:
     """save config next to the (already exported) fbx and run the dotnet planner, no gbx is generated"""
     item.game = GAMETYPE_TRACKMANIA2020 if is_game_trackmania2020() else GAMETYPE_MANIAPLANET
     item.material_lib_path = get_global_props().ST_materialLibPath
+    item.for_plan = True
     generate_and_save_item_config(item)
 
     res = run_plan_fbx_to_gbx(

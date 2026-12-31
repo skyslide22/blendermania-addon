@@ -117,3 +117,59 @@ class TM_OT_Items_ShowExportMessages(Operator):
         if (batch := get_convert_batch()) is not None and batch.messages:
             show_export_messages(batch)
         return {"FINISHED"}
+
+
+class TM_OT_Items_ShowExportedItem(Operator):
+    """Select the collection of this item and show it in the Outliner"""
+    bl_idname = "view3d.tm_show_exported_item"
+    bl_label = "Show Item in Outliner"
+    bl_options = {"INTERNAL", "UNDO"}
+
+    collection_name: bpy.props.StringProperty(options={"SKIP_SAVE"})
+
+    def execute(self, context):
+        name, view_layer = self.collection_name, context.view_layer
+        col = bpy.data.collections.get((name, None)) or bpy.data.collections.get(name)
+        if col is not None:
+            found = [*col.objects, *col.all_objects]        # direct ones first: the Outliner opens less
+        elif (obj := bpy.data.objects.get(name)) is not None:
+            found = [obj]                                   # Legacy: objects exported on their own
+        else:
+            self.report({"WARNING"}, f"{name} is not in this file anymore")
+            return {"CANCELLED"}
+
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        objs = [o for o in dict.fromkeys(found) if view_layer.objects.get(o.name) == o]
+        deselect_all_objects()
+        for obj in objs:
+            select_obj(obj)
+        if objs:
+            view_layer.objects.active = next((o for o in objs if o.select_get()), objs[0])
+        if col is not None and (layer_col := _find_layer_collection(view_layer.layer_collection, col)) is not None:
+            view_layer.active_layer_collection = layer_col
+        if not objs:
+            self.report({"INFO"}, f"{name} has no objects in this view layer (excluded collection?)")
+            return {"FINISHED"}
+
+        for area in context.screen.areas if context.screen is not None else ():
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            if area.type != "OUTLINER" or region is None:
+                continue
+            with context.temp_override(area=area, region=region):
+                if bpy.ops.outliner.show_active.poll():
+                    bpy.ops.outliner.show_active()
+        return {"FINISHED"}
+
+
+def _find_layer_collection(root, col):
+    """layer collection of col in the view layer, one that is not excluded if it is linked several times"""
+    excluded, stack = None, [root]
+    while stack:
+        layer_col = stack.pop()
+        if layer_col.collection == col:
+            if not layer_col.exclude:
+                return layer_col
+            excluded = layer_col
+        stack.extend(layer_col.children)
+    return excluded

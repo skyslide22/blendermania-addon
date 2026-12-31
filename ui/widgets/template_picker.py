@@ -136,6 +136,34 @@ def _fx_apply(context, data, action):
     return _warn(fx_templates.apply(_fx_settings(context), data, add=action == "ADD"))
 
 
+# variables for an fx: groups of update nodes added in front of its emitters
+def _fx_variables_check(context):
+    s = _fx_settings(context)
+    if s is None:
+        return "Select an FX empty"
+    return "This FX uses a master: insert the variables there" if s.source is not None else ""
+
+
+def _fx_variables_data(context):
+    s = _fx_settings(context)
+    if s is None:
+        return None, "Select an FX empty"
+    from ...FX import templates as fx_templates
+    doc = fx_templates.variables_document(s)
+    return doc, "" if doc else "This FX has no variable updates"
+
+
+def _fx_variables_apply(context, data, action):
+    from ...FX import templates as fx_templates
+    warnings, info = fx_templates.insert_variables(_fx_settings(context), data)
+    if info and not bpy.app.background:
+        def draw(menu, _context):
+            for icon, text in info:
+                menu.layout.label(text=text, icon=icon)
+        context.window_manager.popup_menu(draw, title="Variables ready to use", icon="DRIVER")
+    return _warn(warnings)
+
+
 # light animation
 def _light_animation(context):
     """(light, its light animation) of the first selected object, the one the light panel shows"""
@@ -209,6 +237,8 @@ def _register_builtin_kinds():
         get_data=_owner_data("tm_placement", "placement", _placement_class_dict), apply=_placement_class_apply))
     register_kind(TL.KIND_PARTICLE_FX, KindHandler(
         get_data=_fx_data, apply=_fx_apply, check=lambda c: "" if _fx_settings(c) is not None else "Select an FX empty"))
+    register_kind(TL.KIND_FX_VARIABLES, KindHandler(
+        get_data=_fx_variables_data, apply=_fx_variables_apply, check=_fx_variables_check))
     register_kind(TL.KIND_LIGHT_ANIMATION, KindHandler(get_data=_light_data, apply=_light_apply))
     register_kind(TL.KIND_ATTACHMENT_OPTIONS, KindHandler(
         get_data=_owner_data("tm_attachment", "attachment", _options_data), apply=_options_apply))

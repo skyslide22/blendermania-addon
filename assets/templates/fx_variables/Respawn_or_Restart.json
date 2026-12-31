@@ -1,0 +1,168 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "SecondsSinceCameraJump",
+    "time since a respawn, restart or other camera jump"
+   ]
+  ],
+  "settings": [],
+  "example": "condition  SecondsSinceCameraJump < 2",
+  "note": "Not seen when the camera lands about equally far away"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Camera jump",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JumpCheckBefore",
+           "VariableName": "JumpCheckBefore",
+           "U01": 0,
+           "Expression": "JumpCheckDistance"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JumpCheckDistance",
+           "VariableName": "JumpCheckDistance",
+           "U01": 0,
+           "Expression": "LodZMin"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JumpCheckZoom",
+           "VariableName": "JumpCheckZoom",
+           "U01": 0,
+           "Expression": "min(min(min(abs(LodZMin-(JumpCheckBefore*1.0959)),abs(LodZMin-(JumpCheckBefore*1.1984))),min(abs(LodZMin-(JumpCheckBefore*0.9125)),abs(LodZMin-(JumpCheckBefore*1.0935)))),min(abs(LodZMin-(JumpCheckBefore*0.8345)),abs(LodZMin-(JumpCheckBefore*0.9145))))"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(JumpCheckBefore > 0.001, and(abs(JumpCheckDistance-Ju",
+           "Condition": "and(JumpCheckBefore > 0.001, and(abs(JumpCheckDistance-JumpCheckBefore) > 6, JumpCheckZoom > 4.5))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set CameraJumpTime",
+             "VariableName": "CameraJumpTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceCameraJump",
+           "VariableName": "SecondsSinceCameraJump",
+           "U01": 0,
+           "Expression": "select(CameraJumpTime > 0,(Time-CameraJumpTime)/1000,9999)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JumpCheckBefore",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JumpCheckDistance",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JumpCheckZoom",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "CameraJumpTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceCameraJump",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

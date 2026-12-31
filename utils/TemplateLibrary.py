@@ -29,6 +29,7 @@ SOURCE_ICONS = {SOURCE_BUILTIN: "PACKAGE", SOURCE_LOCAL: "HOME", SOURCE_BLEND: "
 KIND_PLACEMENT = "placement"
 KIND_PLACEMENT_CLASS = "placement_class"
 KIND_PARTICLE_FX = "particle_fx"
+KIND_FX_VARIABLES = "fx_variables"
 KIND_LIGHT_ANIMATION = "light_animation"
 KIND_ATTACHMENT_OPTIONS = "attachment_options"
 KIND_MOVING = "moving"
@@ -37,7 +38,7 @@ KIND_MOVING_ROTATION = "moving_rotation"
 KIND_MOVING_FLIPBOOK = "moving_flipbook"
 
 KIND_LABELS = {KIND_PLACEMENT: "Placement Parameters", KIND_PLACEMENT_CLASS: "Attachment (Placement Class)",
-               KIND_PARTICLE_FX: "FX", KIND_LIGHT_ANIMATION: "Light Animation",
+               KIND_PARTICLE_FX: "FX", KIND_FX_VARIABLES: "FX Variables", KIND_LIGHT_ANIMATION: "Light Animation",
                KIND_ATTACHMENT_OPTIONS: "Attachment Options", KIND_MOVING: "Moving Group",
                KIND_MOVING_TRANSLATION: "Translation", KIND_MOVING_ROTATION: "Rotation",
                KIND_MOVING_FLIPBOOK: "Flipbook"}

@@ -23,8 +23,9 @@ class TM_ImportProperties(bpy.types.PropertyGroup):
         name="Into Active Collection", default=False,
         description="Create the item collections inside the active collection instead of the scene collection")
     output_dir: StringProperty(
-        name="Converted Files", subtype="DIR_PATH", default="",
+        name="Converted Files", default="",
         description="Where Item.Gbx files are converted to .glb + .json. Empty: temporary folder of this session")
+    asset_library: StringProperty(options={"HIDDEN"})       # .blend the last import put its assets into
     show_report: BoolProperty(name="Show Report", default=True)
     report: CollectionProperty(type=TM_ImportReportLine)
     report_index: IntProperty()

@@ -127,6 +127,9 @@ class CollectionProp(StrEnum):
     SCALE_ANIMATION_TIME = "tm_scale_animation_time"
     SCALE_LIGHTMAP_SIZE = "tm_scale_lightmap_size"
 
+    ITEM_OVERRIDE_LIGHTMAP_SIZE = "tm_item_override_lightmap_size"    # one size for all lightmap groups of the item
+    ITEM_LIGHTMAP_SIZE = "tm_item_lightmap_size"
+
     DISABLE_AUTO_CREATE_SOUND = "tm_disable_auto_create_sound"
 
     MOVING_MESH_SHARING = "tm_moving_mesh_sharing"   # MovingMeshSharingMode of the converter

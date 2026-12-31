@@ -4,6 +4,8 @@ import bpy
 from bpy.types import (Panel)
 from ..ui.widgets.panels import ViewPanelMixin
 
+from ..ui.widgets.path_field import draw_path_field
+from ..ui.drawers.export_results import draw_exported_item_name
 from ..ui.drawers.placement import draw_item_placement_editor, draw_item_placement_template_selection
 from ..utils.diagnostics import timed, performance
 
@@ -144,7 +146,7 @@ def draw_export_panel(self:Panel) -> None:
             row.alert = True
             row.label(text="""Please use an absolute path!""", icon=ICON_ERROR)
 
-        row_path.prop(tm_props, exportCustomFolderProp)
+        draw_path_field(row_path, tm_props, exportCustomFolderProp, "WORK_ITEMS", folder=True)
 
         # folder saved on another machine (shared .blend): export goes to this machine's Work/Items
         effective = get_export_path().rstrip("/")
@@ -392,6 +394,9 @@ def draw_convert_panel(self:Panel) -> None:
         row.alert = True
         row.operator("view3d.tm_export_failed_ones_v2", text="Convert failed ones again", icon=ICON_CONVERT)
 
+    if overview.count > 1:
+        layout.row().prop(tm_props, "LI_convertSort")
+
     # split = layout.row(align=True).split(factor=.6)
     split = layout.row(align=True).split(factor=.75)
     left = split.column()
@@ -422,7 +427,6 @@ def draw_convert_panel(self:Panel) -> None:
             break
         item = items[index]
         duration = str(int(item.convert_duration))+"s" if item.converted and not item.failed else ".."
-        name = item.name 
         embed_size = f"{int(item.embed_size)}" if item.embed_size > 0 else ".."
         if item.embed_refs_size > 0:
             embed_size += f" +{int(item.embed_refs_size)}"  # + referenced textures etc.
@@ -435,8 +439,7 @@ def draw_convert_panel(self:Panel) -> None:
         col = row.column()
         col.label(text=f"", icon=item.icon)
             
-        col = row.column()
-        col.label(text=f"""{name}""")
+        draw_exported_item_name(row.column(), item)
 
         # convert duration in seconds
         col = row.column()

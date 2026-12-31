@@ -598,7 +598,7 @@ class TM_OT_MapImport(_MapLoadTask, bpy.types.Operator):
     bl_label = "Import Map"
     bl_options = {"REGISTER", "UNDO"}
 
-    filepath: StringProperty(subtype="FILE_PATH")
+    filepath: StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})     # the folder is remembered by LastFolders
     filter_glob: StringProperty(default="*.Map.Gbx;*.map.gbx", options={"HIDDEN"})
     game_items: EnumProperty(
         name="Items Placed in Game",
@@ -617,11 +617,8 @@ class TM_OT_MapImport(_MapLoadTask, bpy.types.Operator):
 
     def invoke(self, context, event):
         if not self.filepath:
-            from ..utils.Functions import get_game_doc_path_maps
-            try:
-                self.filepath = get_game_doc_path_maps()
-            except Exception:
-                pass
+            from ..utils.LastFolders import IMPORT_MAP, start_folder
+            self.filepath = start_folder(IMPORT_MAP, "MAPS")
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 
@@ -632,6 +629,8 @@ class TM_OT_MapImport(_MapLoadTask, bpy.types.Operator):
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         self._import = None
+        from ..utils.LastFolders import IMPORT_MAP, remember_folder
+        remember_folder(IMPORT_MAP, os.path.dirname(self.filepath))
         return True
 
     def task_steps(self, context):

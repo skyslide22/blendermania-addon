@@ -5,6 +5,7 @@ from bpy.types import (
     Operator,
 )
 
+from ..ui.widgets.path_field import draw_path_field
 from ..operators.OT_Settings import TM_OT_Settings_OpenMessageBox
 from ..utils.Functions import *
 from ..utils.Constants import * 
@@ -200,7 +201,7 @@ class TM_PT_Items_IconBadgesV2(Panel):
 
         col = layout.column(align=True)
         col.label(text="Own Badges")
-        col.prop(tm_props, "ST_icon_badgeFolder", text="", placeholder="Folder with PNGs")
+        draw_path_field(col, tm_props, "ST_icon_badgeFolder", "ROOT", folder=True, relative=True, text="", placeholder="Folder with PNGs")
         if tm_props.ST_icon_badgeFolder.strip() and get_badge_folder() is None:
             row = col.row()
             row.alert = True

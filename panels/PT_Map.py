@@ -9,6 +9,7 @@ import bpy
 
 from ..properties.MapProperties import MAP_WRITE_NEW_FILE
 from ..properties.PropertyIdentifiers import CollectionProp, ObjectProp
+from ..ui.widgets.path_field import draw_path_field
 from ..utils.Constants import PANEL_CLASS_COMMON_DEFAULT_PROPS
 from ..utils.FunctionsV2 import (
     get_item_root, get_map_collection_of, is_collection_hierarchy_ignored, is_collection_instance, is_map_collection,
@@ -99,7 +100,7 @@ def draw_map_main(layout, context) -> None:
     settings = getattr(map_col, CollectionProp.MAP_SETTINGS)
     row = layout.row(align=True)
     row.alert = not settings.map_file
-    row.prop(settings, "map_file", text="")
+    draw_path_field(row, settings, "map_file", "MAPS", glob="*.Map.Gbx;*.map.gbx", text="")
     row.operator("tm.map_update", text="", icon="IMPORT")
     _draw_map_mod_row(layout, settings.map_file)
 

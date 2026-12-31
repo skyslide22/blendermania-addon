@@ -1,0 +1,438 @@
+{
+ "format": "tm-fx/1",
+ "game": "TM2020",
+ "shared": [
+  "Variables: Camera",
+  "Variables: Speed"
+ ],
+ "help": {
+  "outputs": [
+   [
+    "SecondsSinceWarning",
+    "time since the car was about to arrive, at any speed"
+   ],
+   [
+    "MsUntilArrival",
+    "milliseconds left at the current speed, 99999 when not coming closer"
+   ]
+  ],
+  "settings": [
+   [
+    "ArrivalWarningMs",
+    "how long before the arrival"
+   ]
+  ],
+  "example": "condition  SecondsSinceWarning < 1"
+ },
+ "vfx": {
+  "$class": "CPlugFxSystem",
+  "props": {
+   "NodeVersion": 10,
+   "Root": {
+    "$struct": "CPlugFxSystem.EffectNode",
+    "props": {
+     "Type": 0,
+     "Name": "Variables",
+     "Children": [
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Camera",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set FrameMs",
+           "VariableName": "FrameMs",
+           "U01": 0,
+           "Expression": "Time-LastFrameTime"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set LastFrameTime",
+           "VariableName": "LastFrameTime",
+           "U01": 0,
+           "Expression": "Time"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set CameraMeters",
+           "VariableName": "CameraMeters",
+           "U01": 0,
+           "Expression": "(LodZMin/0.38366)+1"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Speed",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SpeedSampleDue",
+           "VariableName": "SpeedSampleDue",
+           "U01": 0,
+           "Expression": "(Time-SpeedSampleTime) > 99"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If SpeedSampleDue > 0.5",
+           "Condition": "SpeedSampleDue > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set SpeedTowardsKmh",
+             "VariableName": "SpeedTowardsKmh",
+             "U01": 0,
+             "Expression": "((SpeedSampleMeters-CameraMeters)*3600)/max((Time-SpeedSampleTime),1)"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If abs(SpeedTowardsKmh) > 1100",
+           "Condition": "abs(SpeedTowardsKmh) > 1100",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set SpeedTowardsKmh",
+             "VariableName": "SpeedTowardsKmh",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If SpeedSampleDue > 0.5",
+           "Condition": "SpeedSampleDue > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set SpeedSampleMeters",
+             "VariableName": "SpeedSampleMeters",
+             "U01": 0,
+             "Expression": "CameraMeters"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If SpeedSampleDue > 0.5",
+           "Condition": "SpeedSampleDue > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set SpeedSampleTime",
+             "VariableName": "SpeedSampleTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "$struct": "CPlugFxSystem.EffectNode",
+       "props": {
+        "Type": 0,
+        "Name": "Variables: Arrival",
+        "Children": [
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set MsUntilArrival",
+           "VariableName": "MsUntilArrival",
+           "U01": 0,
+           "Expression": "select(SpeedTowardsKmh > 20,(max(CameraMeters-8,0)*3600)/max(SpeedTowardsKmh,1),99999)"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set JustWarned",
+           "VariableName": "JustWarned",
+           "U01": 0,
+           "Expression": "0"
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(CameraMeters > 40, max((SpeedTowardsKmh < 1),(CameraM",
+           "Condition": "and(CameraMeters > 40, max((SpeedTowardsKmh < 1),(CameraMeters > 150)) > 0.5)",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ArrivalArmed",
+             "VariableName": "ArrivalArmed",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If and(ArrivalArmed > 0.5, and(MsUntilArrival < ArrivalWarni",
+           "Condition": "and(ArrivalArmed > 0.5, and(MsUntilArrival < ArrivalWarningMs, CameraMeters < 150))",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set JustWarned",
+             "VariableName": "JustWarned",
+             "U01": 0,
+             "Expression": "1"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustWarned > 0.5",
+           "Condition": "JustWarned > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ArrivalArmed",
+             "VariableName": "ArrivalArmed",
+             "U01": 0,
+             "Expression": "0"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 1,
+           "Name": "If JustWarned > 0.5",
+           "Condition": "JustWarned > 0.5",
+           "Child": {
+            "$struct": "CPlugFxSystem.EffectNode",
+            "props": {
+             "Type": 3,
+             "Name": "Set ArrivalTime",
+             "VariableName": "ArrivalTime",
+             "U01": 0,
+             "Expression": "Time"
+            }
+           }
+          }
+         },
+         {
+          "$struct": "CPlugFxSystem.EffectNode",
+          "props": {
+           "Type": 3,
+           "Name": "Set SecondsSinceWarning",
+           "VariableName": "SecondsSinceWarning",
+           "U01": 0,
+           "Expression": "select(ArrivalTime > 0,(Time-ArrivalTime)/1000,9999)"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "InputClassId": 4294967295,
+   "OutputClassId": 4294967295,
+   "VariableVersion": 55,
+   "Variables": [
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "FrameMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "LastFrameTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "CameraMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SpeedSampleDue",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SpeedTowardsKmh",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SpeedSampleMeters",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SpeedSampleTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ArrivalWarningMs",
+      "Type": 2,
+      "U08": 0,
+      "U02": 1142292480,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "MsUntilArrival",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "JustWarned",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ArrivalArmed",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "ArrivalTime",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    },
+    {
+     "$struct": "CPlugFxSystem.Variable",
+     "props": {
+      "Name": "SecondsSinceWarning",
+      "Type": 2,
+      "U08": 0,
+      "U02": 0,
+      "U09": 0,
+      "U10": 0
+     }
+    }
+   ],
+   "HasSource": false
+  },
+  "chunks": {
+   "0x0915C000": {
+    "Version": 2,
+    "U01": 0
+   }
+  }
+ }
+}

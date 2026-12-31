@@ -871,6 +871,13 @@ class TM_PT_ItemCollection_Lightmap(Panel):
         if current_collection is None or getattr(current_collection, CollectionProp.COLLECTION_TYPE) != COLLECTION_TYPE_DEFAULT:
             return
         plan = getattr(current_collection, CollectionProp.ANALYZED_FBXGBX_PLAN, None)
+        item_override = getattr(current_collection, CollectionProp.ITEM_OVERRIDE_LIGHTMAP_SIZE)
+        row = layout.row(align=True)
+        row.prop(current_collection, CollectionProp.ITEM_OVERRIDE_LIGHTMAP_SIZE, text="Override Entire Item",
+                 icon=ICON_DAYTIME, toggle=True)
+        field = row.row(align=True)
+        field.enabled = item_override
+        field.prop(current_collection, CollectionProp.ITEM_LIGHTMAP_SIZE, text="")
         layout.operator("view3d.analyze_groups", text="Analyze Lightmap Groups", icon='FILE_REFRESH')
         draw_task_status(layout, "view3d.analyze_groups", show_bar=True)
 
@@ -940,6 +947,7 @@ class TM_PT_ItemCollection_Lightmap(Panel):
             if not g.shared_part:
                 # own line: in the header the toggle and field squeezed the group name and buttons
                 size_row = box.row(align=True)
+                size_row.enabled = not item_override
                 size_row.separator(factor=2)
                 size_row.prop(g, "override_lightmap_size", text="Override Lightmap Size", icon=ICON_DAYTIME, toggle=True)
                 field = size_row.row(align=True)
