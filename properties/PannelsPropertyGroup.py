@@ -322,7 +322,8 @@ class PannelsPropertyGroup(bpy.types.PropertyGroup):
         description="A map can hold about 1000 particle emitters of different items, with more some effects keep glowing. "
                     "On: emitters with equal settings are saved once, in _Blendermania/GbxAssets/FxEmitters, "
                     "and count once for all items in the same folder (position, timing and colour can differ). "
-                    "The items need these files, like their textures. Off: every item holds its own copies",
+                    "The items need these files, like their textures. Off: every item holds its own copies, "
+                    "except items with FX Color Skins, they always need the files",
         default=True)
     CB_discardAttachedCollision : BoolProperty(name="Discard collision of relative groups",
         description="Moving groups with a Parent Group have no collision in the game. On: their collision shape is left out "

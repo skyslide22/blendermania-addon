@@ -2,11 +2,11 @@ import json
 import re
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..utils.LastFolders import StartFolderMixin, remember_folder, start_folder
-from . import bridge, codec, curves, race_start
+from . import bridge, codec, color_skins, curves, race_start
 from .codec import ROOT_CLASS
 from .props import class_name_of, get_schema, settings_of
 
@@ -371,7 +371,151 @@ class TMFX_OT_race_start(_Base):
         return {"FINISHED"}
 
 
-_CLASSES = (TMFX_OT_race_start, TMFX_OT_override, TMFX_OT_source, TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
+def _get_color(self):
+    return color_skins.hue_to_rgb(self.hue, self.lightness)
+
+
+def _set_color(self, value):
+    self.hue, self.lightness = color_skins.rgb_to_hue(value, self.hue)
+
+
+class _ColorMixin:
+    """hue + lightness, all the game knows about an fx colour, also as colour field"""
+    hue: FloatProperty(name="Hue", default=0.8, min=0.0, max=1.0, precision=3, description="0 red, 0.2 yellow, 0.35 green, 0.5 aqua, 0.6 blue, 0.8 purple")
+    lightness: FloatProperty(name="Lightness", default=0.5, min=0.0, max=1.0, precision=3, description="0.5 = full color, 1 = white, lower = darker")
+    color: FloatVectorProperty(name="Color", size=3, subtype="COLOR_GAMMA", min=0.0, max=1.0, get=_get_color, set=_set_color,
+                               options={"SKIP_SAVE"}, description="Picks hue and lightness. FX have no pale or greyish colors")
+
+    def draw_color(self, layout):
+        col = layout.column(align=True)
+        col.prop(self, "color")
+        col.prop(self, "hue", slider=True)
+        col.prop(self, "lightness", slider=True)
+
+
+def _skins_dir():
+    """the game's Skins folder, None if the game folder is unknown"""
+    from pathlib import Path
+    from ..utils.Functions import get_game_doc_path_or_empty
+    root = get_game_doc_path_or_empty()
+    return Path(root, "Skins") if root else None
+
+
+class TMFX_OT_create_color_skin(_ColorMixin, bpy.types.Operator):
+    bl_idname, bl_label = "tm_fx.create_color_skin", "New Custom Skin"
+    bl_description = ("Create your own color for the map editor. It is saved in Skins/Stadium/Sparkler and can be picked for "
+                      "items with FX Color Skins and for Nadeo's sparklers")
+    bl_options = {"REGISTER"}
+
+    name: StringProperty(name="Name", description="Name in the map editor", options={"SKIP_SAVE"})
+    url: StringProperty(name="Download Link", options={"SKIP_SAVE"},
+                        description="Optional: direct link to the same zip on the web. Other players' games load the skin from there, "
+                                    "without it they see the FX in their own color")
+
+    @classmethod
+    def poll(cls, context):
+        if _skins_dir() is None:
+            cls.poll_message_set("Trackmania user folder unknown: select the game in the Blendermania settings")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Create")
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.prop(self, "name")
+        self.draw_color(lay)
+        lay.prop(self, "url")
+        error = (color_skins.name_error(self.name) if self.name else "") or color_skins.url_error(self.url)
+        if error:
+            lay.label(text=error, icon="ERROR")
+        elif self.name:
+            skin = color_skins.skin_path(_skins_dir(), self.name)
+            if skin.exists():
+                lay.label(text=f"{skin.name} exists and will be replaced", icon="ERROR")
+                if not self.url.strip() and color_skins.link_path(skin).exists():
+                    lay.label(text="Its download link stays: upload the new file there", icon="INFO")
+
+    def execute(self, context):
+        error = color_skins.name_error(self.name) or color_skins.url_error(self.url)
+        if error:
+            self.report({"ERROR"}, error)
+            return {"CANCELLED"}
+        skin = color_skins.skin_path(_skins_dir(), self.name)
+        try:
+            color_skins.write_skin(skin, self.hue, self.lightness, self.url)
+        except OSError as e:
+            self.report({"ERROR"}, f"{skin} can't be written: {e.strerror or e}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Color skin saved: {skin}")
+        return {"FINISHED"}
+
+
+class _EmitterAction(_Base):
+    """changes the emitters of the active fx empty itself"""
+    @classmethod
+    def poll(cls, context):
+        s = settings_of(context)
+        return s is not None and s.source is None and context.object.library is None
+
+
+def _ramp_text(ramps: int) -> str:
+    return f", {ramps} keep the colors of their color ramp" if ramps else ""
+
+
+class TMFX_OT_enable_color_skins(_EmitterAction):
+    bl_idname, bl_label = "tm_fx.enable_color_skins", "Enable FX Color Skins"
+    bl_description = ("Let the color of this FX be picked in the map editor: turns on Use Hue Shift + Use Emitter Hue for all its "
+                      "emitters and FX Color Skins for the item. Without a skin the FX look as before")
+
+    def execute(self, context):
+        from . import api
+        from ..properties.PropertyIdentifiers import CollectionProp
+        from ..utils.Constants import COLLECTION_TYPE_DEFAULT
+        from ..utils.FunctionsV2 import get_item_root
+        obj = context.object
+        items = {get_item_root(c, context.scene) for c in obj.users_collection if c != context.scene.collection}
+        items = [c for c in items if c is not None and c.library is None
+                 and getattr(c, CollectionProp.COLLECTION_TYPE) == COLLECTION_TYPE_DEFAULT]
+        takes, ramps = api.enable_color_skins(obj)
+        if not takes:
+            self.report({"WARNING"}, "No emitter can take a color" + _ramp_text(ramps))
+            return {"FINISHED"}
+        for col in items:
+            setattr(col, CollectionProp.FX_COLOR_SKINS, True)
+        others = sorted({o.name for c in items for o in c.all_objects if o != obj and api.is_fx_node(o) and not api.has_color_emitter(o)})
+        text = f"{takes} emitter(s) take the color skin" + _ramp_text(ramps)
+        if not items:
+            self.report({"WARNING"}, text + ". This FX is in no item: turn on FX Color Skins for its item")
+        elif others:
+            self.report({"WARNING"}, text + ". Other FX of the item keep their color: " + ", ".join(others))
+        else:
+            self.report({"INFO"}, text)
+        return {"FINISHED"}
+
+
+class TMFX_OT_set_color(_ColorMixin, _EmitterAction):
+    bl_idname, bl_label = "tm_fx.set_color", "Set Color"
+    bl_description = "Give all emitters of this FX the same color. Replaces their Hue and Hue Lightness, also animated ones"
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=300)
+
+    def draw(self, context):
+        self.layout.use_property_split = True
+        self.draw_color(self.layout)
+
+    def execute(self, context):
+        from . import api
+        takes, ramps = api.set_emitter_color(context.object, self.hue, self.lightness)
+        self.report({"INFO"} if takes else {"WARNING"},
+                    (f"Color set for {takes} emitter(s)" if takes else "No emitter can take a color") + _ramp_text(ramps))
+        return {"FINISHED"}
+
+
+_CLASSES = (TMFX_OT_create_color_skin, TMFX_OT_enable_color_skins, TMFX_OT_set_color, TMFX_OT_race_start, TMFX_OT_override, TMFX_OT_source, TMFX_OT_import, TMFX_OT_import_gbx, TMFX_OT_export, TMFX_OT_template, TMFX_OT_add, TMFX_OT_item,
             TMFX_OT_reset, TMFX_OT_edit, TMFX_OT_goto)
 
 

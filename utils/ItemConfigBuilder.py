@@ -46,6 +46,8 @@ def generate_item_config(item: ExportedItem) -> ItemConfig:
 
 
 def _generate_item_config(item: ExportedItem) -> ItemConfig:
+    from ..FX import api as fx_api
+    from ..FX.color_skins import SPARKLER_SKINS
     cfg = ItemConfig()
     tm_props = get_global_props()
 
@@ -96,28 +98,36 @@ def _generate_item_config(item: ExportedItem) -> ItemConfig:
     cfg.MovingMeshSharing = MovingMeshSharingMode(getattr(collection, CollectionProp.MOVING_MESH_SHARING, "Auto"))
     cfg.DiscardAttachedCollision = tm_props.CB_discardAttachedCollision
     cfg.Assets = list(assets.values())
-    if cfg.ParticleFx and tm_props.CB_shareFxEmitters:
-        cfg.FxEmitterFolder = _get_fx_emitter_folder(cfg.Assets)
+    color_skins = getattr(collection, CollectionProp.FX_COLOR_SKINS, False)
+    if cfg.ParticleFx and (tm_props.CB_shareFxEmitters or color_skins):
+        cfg.FxEmitterFolder, all_shared = _get_fx_emitter_folder(cfg.Assets)
+        if color_skins and all_shared:
+            cfg.SkinFolder = SPARKLER_SKINS
+            fx_api.enable_emitter_hue([fx.Fx for fx in cfg.ParticleFx])
+        elif color_skins:       # never skins with an emitter inside the item: it disappears, shadows crash the game
+            _warn("FX Color Skins", "left out, the emitters can't be saved as files of their own (is the .blend saved?)")
     return cfg
 
 
-def _get_fx_emitter_folder(assets: list[AssetConfig]) -> str | None:
+def _get_fx_emitter_folder(assets: list[AssetConfig]) -> tuple[str | None, bool]:
     """folder for the emitter files shared by the items of this .blend (named like the one of its light animations) or of
-    its project (one folder: the files are named by content), with a folder link to every texture folder the item uses"""
+    its project (one folder: the files are named by content), with a folder link to every texture folder the item uses.
+    Second value: every emitter can be saved there"""
     from .AssetFolderLinks import link_texture_folder
     from .LightAnimations import shared_strip_dir
     from .Projects import active_project
     root = gbx_assets_sub(FX_EMITTERS)
     if root is None or not bpy.data.filepath:
-        return None
+        return None, False
     folder = root if active_project() else root / shared_strip_dir(root, bpy.data.filepath).name
     folder.mkdir(parents=True, exist_ok=True)
     write_readme()
-    base = os.path.realpath(folder)
+    base, all_shared = os.path.realpath(folder), True
     for textures in dict.fromkeys(os.path.dirname(os.path.realpath(a.Path)) for a in assets if a.Type == AssetType.Bitmap):
         if problem := link_texture_folder(base, textures):
             _warn("Share FX emitters", f"{problem}. The emitters with these textures are copied into the item")
-    return base
+            all_shared = False
+    return base, all_shared
 
 
 # -----------------------------

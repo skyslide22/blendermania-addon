@@ -131,6 +131,7 @@ class CollectionProp(StrEnum):
     ITEM_LIGHTMAP_SIZE = "tm_item_lightmap_size"
 
     DISABLE_AUTO_CREATE_SOUND = "tm_disable_auto_create_sound"
+    FX_COLOR_SKINS = "tm_fx_color_skins"          # colour of the fx can be picked in the map editor, as for Nadeo's sparklers
 
     MOVING_MESH_SHARING = "tm_moving_mesh_sharing"   # MovingMeshSharingMode of the converter
 

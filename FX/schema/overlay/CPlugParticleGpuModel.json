@@ -121,7 +121,7 @@
    "label": "Energy colour over life",
    "group": "Colour",
    "status": "verified",
-   "tooltip": "Colour goes white -> red over the life like cooling sparks, tested in game. Nadeo: main sparkler emitters. Colour over life (bitmap) wins over it."
+   "tooltip": "Colour goes white -> red over the life like cooling sparks; with a hue or a colour skin white -> that colour. Tested in game. Nadeo: main sparkler emitters. Colour over life (bitmap) wins over it."
   },
   "UseHueShift": {
    "group": "Colour",

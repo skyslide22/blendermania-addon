@@ -479,6 +479,14 @@ def register_collection_properties():
     setattr(bpy.types.Collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, BoolProperty(
         name="Disable Auto Create Sound", default=False, description="Disable automatic creation of 'woosh' sound fx when driving past."))
 
+    setattr(bpy.types.Collection, CollectionProp.FX_COLOR_SKINS, BoolProperty(
+        name="FX Color Skins", default=False,
+        description="The color of this item's FX can be picked in the map editor, like for Nadeo's sparklers (same skins). "
+                    "Without a skin the FX keep their own color. Emitters with Use Hue Shift + Use Emitter Hue take the "
+                    "color; if no emitter of the item has both on, all of them do. Emitters with a color ramp "
+                    "(Use Color Over Life) keep their colors. Always shares the FX emitters of this item, the game "
+                    "can crash without"))
+
     setattr(bpy.types.Collection, CollectionProp.MOVING_MESH_SHARING, EnumProperty(
         name="Share Moving Meshes",
         description="How moving groups with the same mesh, but a different anchor to it, store that mesh",

@@ -471,6 +471,99 @@ def _effect_nodes(node):
             yield from _effect_nodes(c)
 
 
+def _gpu_models(node):
+    """props of every gpu model below a wire node"""
+    if isinstance(node, dict):
+        if node.get("$class") == "CPlugParticleGpuModel":
+            yield node.setdefault("props", {})
+        node = list(node.values())
+    if isinstance(node, list):
+        for child in node:
+            yield from _gpu_models(child)
+
+
+def _same_look_hue(gpus: list) -> tuple[str, str]:
+    """(hue, lightness) that keep the look of an emitter without node hue once it reads one"""
+    hue = next((g.get("Hue", 0.0) for g in gpus if g.get("UseHueShift")), None)     # colour of the gpu model itself
+    if hue is not None:
+        return f"{float(hue) % 1.0:.4f}", "0.5"
+    return "0", "0.5" if any(g.get("UseEnergyOverLife") for g in gpus) else "1"
+
+
+def _emitters(obj) -> list:
+    """(effect node, [gpu model]) property groups of every particle emitter of ``obj``'s own fx system"""
+    out = []
+    for pg, cname in bridge.walk(_settings(obj).vfx, ROOT_CLASS):
+        if cname == f"{ROOT_CLASS}.EffectNode" and str(pg.Type) == "4":
+            out.append((pg, [g for g, c in bridge.walk(pg, cname) if c == _GPU_MODEL]))
+    return out
+
+
+_GPU_MODEL = "CPlugParticleGpuModel"
+
+
+def _takes_hue(gpus: list) -> bool:
+    """a colour ramp wins over every hue"""
+    return any(not (g.UseColorOverLife and g.BitmapOverLife) for g in gpus)
+
+
+def _switch_hue_on(gpus: list) -> None:
+    for g in gpus:
+        for key in ("UseHueShift", "UseEmitterHue"):
+            bridge.set_written(g, _GPU_MODEL, key, True)
+
+
+def enable_color_skins(obj) -> tuple[int, int]:
+    """every emitter of ``obj`` takes the colour skin of the map editor, its look without a skin stays the same.
+    Returns (emitters that take it, emitters left alone because of their colour ramp)"""
+    takes = ramps = 0
+    for node, gpus in _emitters(obj):
+        if not _takes_hue(gpus):
+            ramps += bool(gpus)
+            continue
+        takes += 1
+        if all(g.UseHueShift and g.UseEmitterHue for g in gpus):
+            continue
+        node.U14, node.U15 = _same_look_hue([{k: getattr(g, k) for k in ("UseHueShift", "Hue", "UseEnergyOverLife")} for g in gpus])
+        _switch_hue_on(gpus)
+    touch(obj)
+    return takes, ramps
+
+
+def set_emitter_color(obj, hue: float, lightness: float) -> tuple[int, int]:
+    """the same colour for every emitter of ``obj``, returns the counts of enable_color_skins"""
+    takes = ramps = 0
+    for node, gpus in _emitters(obj):
+        if not _takes_hue(gpus):
+            ramps += bool(gpus)
+            continue
+        takes += 1
+        node.U14, node.U15 = f"{hue:.3f}", f"{lightness:.3f}"
+        _switch_hue_on(gpus)
+    touch(obj)
+    return takes, ramps
+
+
+def has_color_emitter(obj) -> bool:
+    """an emitter of ``obj`` (or its master) reads the hue of its node"""
+    return any(g.UseHueShift and g.UseEmitterHue for _, gpus in _emitters(fx_source(obj)) for g in gpus)
+
+
+def enable_emitter_hue(docs: list) -> None:
+    """Lets the colour skins of the map editor (they set LinearHue01 + HueLightness of the emitter nodes) colour the
+    exported fx documents of an item. Emitters that read both already are left alone, and then the others too: the
+    author chose which ones have a colour. Else all of them get it, with a default that looks as before:
+    white, or red for Energy Over Life (it goes from white to the hue, red without one)."""
+    emitters = [(p, list(_gpu_models(p.get("Emitter")))) for doc in docs
+                for p in _effect_nodes((doc["vfx"].get("props") or {}).get("Root")) if p.get("Type") == 4]
+    if any(g.get("UseHueShift") and g.get("UseEmitterHue") for _, gpus in emitters for g in gpus):
+        return
+    for p, gpus in emitters:
+        p["U14"], p["U15"] = _same_look_hue(gpus)
+        for g in gpus:
+            g["UseHueShift"] = g["UseEmitterHue"] = True
+
+
 def expression_problems(vfx: dict) -> tuple[list, list]:
     """(errors, warnings) of every expression of an fx system wire tree (sub fx systems included).
     errors crash the game in tests: unknown function / name, undeclared UpdateVar target, nesting > 128."""

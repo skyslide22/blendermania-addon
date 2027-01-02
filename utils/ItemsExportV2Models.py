@@ -697,6 +697,7 @@ class ItemConfig:
     VegetTrees: list[VegetTreeConfig] = field(default_factory=list)
     ParticleFx: list[ParticleFxConfig] = field(default_factory=list)
     FxEmitterFolder: str | None = None   # equal emitters are saved once there (None: embedded)
+    SkinFolder: str | None = None        # skins to pick in the map editor, needs FxEmitterFolder for items with fx
     LodParameters: LodParameters | None = None
     IconBadges: IconBadgeConfig | None = None
     ConversionOptions: ItemConversionOptions = ItemConversionOptions.None_

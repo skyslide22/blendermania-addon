@@ -158,6 +158,30 @@ def read_node(pg, cname, asset_ref=None):
     return codec.node_to_wire(get_schema(), cname, _read_values(pg, cs, asset_ref), enabled, _extra(pg))
 
 
+def walk(pg, cname):
+    """(property group, class name) of ``pg`` and every node / struct below it that is written"""
+    yield pg, cname
+    cs = get_schema()[cname]
+    lookup = make_lookup(pg, cs)
+    for f in cs.fields:
+        if f.type not in ("node", "struct") or not S.is_visible(f, lookup):
+            continue
+        children = getattr(pg, f.key) if f.is_list else [child_pg(pg, f)]
+        for child in children:
+            if child is not None:
+                yield from walk(child, f.ref)
+
+
+def set_written(pg, cname, key, value):
+    """set a field and switch on the chunk that holds it"""
+    cs = get_schema()[cname]
+    if cs.kind == "node":
+        for m in cs.modules:
+            if any(f.key == key for f in m.fields):
+                setattr(pg, m.en_key, True)
+    setattr(pg, key, value)
+
+
 def read_struct(pg, qname, asset_ref=None):
     cs = get_schema()[qname]
     return codec.struct_to_wire(get_schema(), qname, _read_values(pg, cs, asset_ref), _extra(pg))

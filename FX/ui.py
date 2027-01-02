@@ -198,8 +198,8 @@ class TMFX_PT_main(_Panel, bpy.types.Panel):
         row.operator("tm_fx.import_gbx", text="Import GBX", icon="IMPORT")
         row.operator("tm_fx.import_json", text="Import JSON", icon="IMPORT")
         row.operator("tm_fx.export_json", text="Export JSON", icon="EXPORT")
-        row = draw_template_buttons(lay, TL.KIND_PARTICLE_FX, text="Insert Template...")
-        op = row.operator("tm.template_pick", text="Add as Emitter", icon="ADD")
+        row = draw_template_buttons(lay, TL.KIND_PARTICLE_FX, text="Replace with Template...")
+        op = row.operator("tm.template_pick", text="Add Template...", icon="ADD")
         op.kind, op.action = TL.KIND_PARTICLE_FX, "ADD"
         draw_template_buttons(lay, TL.KIND_FX_VARIABLES, action="ADD", text="Insert Variables...")
         _draw_race_start(lay, obj)
@@ -269,6 +269,17 @@ class _OwnData(_Panel):
         return s is not None and s.source is None
 
 
+class TMFX_PT_actions(_OwnData, bpy.types.Panel):
+    """changes of many emitters at once"""
+    bl_label, bl_idname, bl_parent_id = "Quick Actions", "TMFX_PT_actions", "TMFX_PT_main"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        col.operator("tm_fx.enable_color_skins", icon="COLOR")
+        col.operator("tm_fx.set_color", text="Set Color...", icon="BRUSH_DATA")
+
+
 class TMFX_PT_tree(_OwnData, bpy.types.Panel):
     bl_label, bl_idname, bl_parent_id = "Structure", "TMFX_PT_tree", "TMFX_PT_main"
     bl_options = set()
@@ -304,7 +315,7 @@ class TMFX_PT_node(_OwnData, bpy.types.Panel):
         draw_node(self.layout, pg, s, s.selected_path)
 
 
-_CLASSES = (TMFX_UL_outline, TMFX_PT_main, TMFX_PT_tree, TMFX_PT_node)
+_CLASSES = (TMFX_UL_outline, TMFX_PT_main, TMFX_PT_actions, TMFX_PT_tree, TMFX_PT_node)
 
 
 def register():

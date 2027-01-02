@@ -230,7 +230,7 @@ def _warn_emitters(content: MapContent, warnings: list[str]) -> None:
         if exported is not None and exported.is_file():
             folder = shared_emitter_folder(str(exported))
         else:       # not exported yet: as the export would write it
-            shares = get_global_props().CB_shareFxEmitters
+            shares = get_global_props().CB_shareFxEmitters or getattr(col, CollectionProp.FX_COLOR_SKINS, False)
             folder = f"to export: {os.path.dirname(get_coll_relative_path(col))}" if shares else ""
         emitters[col.name_full] = (keys, folder)
         if message := get_item_emitter_warning(objs):

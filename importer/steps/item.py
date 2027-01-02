@@ -9,9 +9,11 @@ import bpy
 
 from ...properties.PropertyIdentifiers import CollectionProp, ObjectProp
 from ...utils import Constants
+from ...FX.color_skins import SPARKLER_SKINS
 from ..config import parse_vec3
 
-SECTIONS = ("Name", "Description", "LodParameters", "Waypoint", "DisableAutoCreateSound")
+SECTIONS = ("Name", "Description", "LodParameters", "Waypoint", "DisableAutoCreateSound",
+            "SkinFolder")
 
 _WAYPOINT_TYPES = {
     "Checkpoint": Constants.WAYPOINT_NAME_CHECKPOINT,
@@ -38,6 +40,11 @@ def apply(ctx) -> None:
 
     if cfg.get("DisableAutoCreateSound"):
         setattr(col, CollectionProp.DISABLE_AUTO_CREATE_SOUND, True)
+    if skins := cfg.get("SkinFolder"):
+        if skins.lower() == SPARKLER_SKINS.lower():
+            setattr(col, CollectionProp.FX_COLOR_SKINS, True)
+        else:
+            ctx.warn(f"skin folder '{skins}' is not supported, the item loses its skins")
 
     origin = bpy.data.objects.new("Origin", None)
     origin.empty_display_type = "PLAIN_AXES"

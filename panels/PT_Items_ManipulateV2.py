@@ -717,6 +717,9 @@ class TM_PT_ItemCollection_Advanced(Panel):
         layout.enabled = not getattr(current_collection, CollectionProp.IGNORE)
         row = layout.row(align=True)
         row.prop(current_collection, CollectionProp.DISABLE_AUTO_CREATE_SOUND, text="Disable Auto Sound FX", toggle=True, icon=ICON_SOUND_FX)
+        row = layout.row(align=True)
+        row.prop(current_collection, CollectionProp.FX_COLOR_SKINS, toggle=True, icon="COLOR")
+        row.operator("tm_fx.create_color_skin", text="New Custom Skin...", icon="ADD")
 
         row = layout.row(align=True)
         row.prop(current_collection, CollectionProp.SHARED_PARTS, text="Shared Parts (separate files)", toggle=True, icon="LINKED")
